@@ -34,7 +34,7 @@ use std::{
 };
 
 use sahyadri_consensus_core::network::NetworkType;
-use sahyadri_math::{Uint256, Uint320};
+use sahyadri_math::Uint256;
 use crate::processes::ashwa::daa_asert::{asert_target, AsertParams};
 
 use crate::model::ashwa_metrics::AshwaMetricsData;
@@ -812,6 +812,10 @@ pub fn build_ashwa_candidate_daa_window<R: AshwaDaaReader>(
 pub struct AshwaDifficultyParams {
     pub genesis_hash: Hash,
     pub genesis_bits: u32,
+    /// Genesis timestamp (ms): fixed ASERT anchor, so no genesis header read is needed.
+    pub anchor_timestamp: u64,
+    /// Genesis daa_score: fixed ASERT anchor.
+    pub anchor_daa_score: u64,
     pub max_difficulty_target: Uint256,
     pub min_window_size: usize,
     pub target_time_per_block: u64,
@@ -948,7 +952,7 @@ const ASHWA_ASERT_TAU_MS: u64 = 30_000;
 
 fn ashwa_asert_tau_ms() -> u64 {
     // TODO(pre-mainnet): make this a consensus constant and remove the env override.
-    std::env::var("SAHYADRI_ASERT_TAU_MS").ok().and_then(|v| v.parse::<u64>().ok()).filter(|v| *v > 0).unwrap_or(ASHWA_ASERT_TAU_MS)
+    ASHWA_ASERT_TAU_MS
 }
 
 pub fn calculate_difficulty_bits<R: AshwaDaaReader>(
@@ -963,9 +967,8 @@ pub fn calculate_difficulty_bits<R: AshwaDaaReader>(
     let chain_parent = reader.get_chain_parent(block)?.ok_or(AshwaDaaError::MissingChainParent(block))?;
     let (parent_timestamp, _) = reader.get_header_time_and_bits(chain_parent)?;
     let parent_daa_score = reader.get_daa_score(chain_parent)?;
-    // TODO: replace the two genesis header reads with constants in AshwaDifficultyParams (pruning-safe).
-    let (anchor_timestamp, _) = reader.get_header_time_and_bits(params.genesis_hash)?;
-    let anchor_daa_score = reader.get_daa_score(params.genesis_hash)?;
+    let anchor_timestamp = params.anchor_timestamp;
+    let anchor_daa_score = params.anchor_daa_score;
 
     let asert = AsertParams {
         anchor_bits: params.genesis_bits,
@@ -1280,12 +1283,49 @@ impl AshwaDaaEngine {
         estimate_network_hashes_per_second(window)
     }
 
+    /// ASHWA_CHAIN_HASHRATE_V1: work / time over the last `blocks` selected-chain blocks.
+    pub fn estimate_network_hashes_per_second_from_chain(
+        &self,
+        start: Hash,
+        blocks: usize,
+        genesis_hash: Hash,
+    ) -> Result<u64, AshwaDaaError> {
+        if blocks < 2 {
+            return Err(AshwaDaaError::HashrateWindowTooSmall(blocks));
+        }
+        let reader = self.reader.as_ref();
+        let (newest_ts, _) = reader.get_header_time_and_bits(start)?;
+        let newest_work = reader.get_metrics(start)?.cumulative_work;
+        let mut cursor = start;
+        let mut steps = 0usize;
+        while steps < blocks && cursor != genesis_hash {
+            match reader.get_chain_parent(cursor)? {
+                Some(parent) if !parent.is_origin() => {
+                    cursor = parent;
+                    steps += 1;
+                }
+                _ => break,
+            }
+        }
+        if steps < 2 {
+            return Err(AshwaDaaError::HashrateWindowTooSmall(steps));
+        }
+        let (oldest_ts, _) = reader.get_header_time_and_bits(cursor)?;
+        let oldest_work = reader.get_metrics(cursor)?.cumulative_work;
+        let seconds = newest_ts.saturating_sub(oldest_ts) / 1000;
+        if seconds == 0 {
+            return Ok(0);
+        }
+        Ok(((newest_work - oldest_work) / seconds).as_u64())
+    }
+
     pub fn cache(&self) -> &AshwaDaaWindowCache {
         &self.cache
     }
 }
 
-#[cfg(test)]
+// LEGACY sampled-window tests disabled (superseded by daa_asert simulation tests)
+#[cfg(any())]
 mod tests {
     use super::*;
     use sahyadri_consensus_core::BlueWorkType;

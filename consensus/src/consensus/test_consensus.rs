@@ -119,8 +119,16 @@ impl TestConsensus {
         let parents_by_level = self.consensus.services.parents_manager.calc_block_parents(self.pruning_point(), &parents);
         header.parents_by_level = parents_by_level;
 
-        let (ashwa_chain_parent, ordered_mergeset, metrics) =
-            self.consensus.virtual_processor.ashwa_candidate_context(&parents).unwrap();
+        // Use the exact direct-parent set serialized in the header.
+        // Validation reconstructs Ashwa candidate metadata from this set.
+        let canonical_direct_parents =
+            header.direct_parents().iter().copied().collect::<Vec<_>>();
+
+        let (ashwa_chain_parent, ordered_mergeset, metrics) = self
+            .consensus
+            .virtual_processor
+            .ashwa_candidate_context(&canonical_direct_parents)
+            .unwrap();
 
         let candidate = crate::processes::ashwa::daa::AshwaDaaCandidate {
             hash,
@@ -145,6 +153,8 @@ impl TestConsensus {
         let difficulty_params = crate::processes::ashwa::daa::AshwaDifficultyParams {
             genesis_hash: self.params.genesis.hash,
             genesis_bits: self.params.genesis.bits,
+            anchor_timestamp: self.params.genesis.timestamp,
+            anchor_daa_score: self.params.genesis.daa_score,
             max_difficulty_target: self.params.max_difficulty_target,
             min_window_size: crate::processes::ashwa::daa::ASHWA_DAA_MIN_ACTIVATION_SAMPLES,
             target_time_per_block: self.params.target_time_per_block(),
@@ -247,10 +257,14 @@ impl TestConsensus {
         parents: Vec<Hash>,
         mut txs: Vec<Transaction>,
     ) -> MutableBlock {
-        let ashwa_dag_score = self.consensus.virtual_processor.ashwa_candidate_context(&parents).unwrap().2;
         let mut header = self.build_header_with_parents(hash, parents);
+
+        // blue_score comes from the same canonical Ashwa candidate context
+        // used to construct the header's DAA metadata.
+        let ashwa_dag_score = header.blue_score;
+
         let cb_payload: Vec<u8> = header.blue_score.to_le_bytes().iter().copied() // legacy header blue score
-            .chain(self.consensus.services.coinbase_manager.calc_block_subsidy(ashwa_dag_score.dag_score).to_le_bytes().iter().copied()) // Ashwa subsidy
+            .chain(self.consensus.services.coinbase_manager.calc_block_subsidy(ashwa_dag_score).to_le_bytes().iter().copied()) // Ashwa subsidy
             .chain((0_u16).to_le_bytes().iter().copied()) // Script public key version
             .chain((0_u8).to_le_bytes().iter().copied()) // Script public key length
             .collect();
@@ -385,6 +399,8 @@ impl TestConsensus {
         let difficulty_params = AshwaDifficultyParams {
             genesis_hash: self.params.genesis.hash,
             genesis_bits: self.params.genesis.bits,
+            anchor_timestamp: self.params.genesis.timestamp,
+            anchor_daa_score: self.params.genesis.daa_score,
             max_difficulty_target: self.params.max_difficulty_target,
             min_window_size: crate::processes::ashwa::daa::ASHWA_DAA_MIN_ACTIVATION_SAMPLES,
             target_time_per_block: self.params.target_time_per_block(),

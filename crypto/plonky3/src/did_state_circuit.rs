@@ -19,8 +19,9 @@ use sahyadri_smt::{EMPTY, H256};
 use sha3::{Digest, Sha3_256};
 
 use crate::account_state_circuit::{
-    BLOCK_STATE_STATEMENT_LEN, BlockStateProofNode, BlockStateStatement, alloc_u8_checked, bytes8_to_u16_limbs,
-    constrain_u64_add, u16_limbs_to_u32_pair, u64_to_u16_limbs,
+    AccountTransitionProver, BLOCK_STATE_STATEMENT_LEN, BlockStateProofNode, BlockStateStatement, alloc_u8_checked,
+    bytes8_to_u16_limbs, compose_two_block_state_nodes, constrain_u64_add, fold_state_subtree_fixed_height,
+    u16_limbs_to_u32_pair, u64_to_u16_limbs,
 };
 use crate::chain_recursion::build_chain_recursion_config;
 use crate::config::{EF, F};
@@ -34,6 +35,14 @@ use crate::smt_update_circuit::{
 pub const DID_STATE_DOMAIN: &[u8] = b"SAHYADRI_DID_STATE_V1";
 pub const DID_PREFIX_BYTES: &[u8] = b"did:sahyadri:";
 pub const DID_KEY_TAG_BYTES: &[u8] = b"DID1";
+
+/// Canonical SMT key hash for a signatureless DID address (`DID1 || did:sahyadri:<addr>`).
+pub fn did_key_hash(csm_address: &str) -> H256 {
+    let mut bytes = DID_KEY_TAG_BYTES.to_vec();
+    bytes.extend_from_slice(DID_PREFIX_BYTES);
+    bytes.extend_from_slice(csm_address.as_bytes());
+    sahyadri_smt::hash_key(&bytes)
+}
 
 /// Fixed canonical tail for signatureless DIDs:
 /// `purposes = ["authentication", "zkPreimageAuth"]`, `services = []` (44 bytes).
@@ -377,11 +386,15 @@ impl DidTransitionProver {
         let pub_old = [pis[0], pis[1], pis[2], pis[3]];
         let pub_new = [pis[10], pis[11], pis[12], pis[13]];
 
-        // Escrow, coinbase, and cutoff are unchanged by DID transitions; step_count == 1
+        let step_active = builder.alloc_private_input("did_step_active");
+        builder.assert_bool(step_active);
+        let step_inactive = builder.sub(one, step_active);
+
+        // Escrow, coinbase, and daa_score are unchanged by DID transitions; step_count == step_active
         for k in 4..10 {
             assert_eq_ef(&mut builder, pis[k], pis[k + 10]);
         }
-        assert_eq_ef(&mut builder, pis[20], one);
+        assert_eq_ef(&mut builder, pis[20], step_active);
 
         let pub_old_ef = (
             pack_pair(&mut builder, pub_old[0], pub_old[1], false)?,
@@ -402,18 +415,19 @@ impl DidTransitionProver {
 
         let op_sum = builder.add(is_create, is_update);
         let op_sum = builder.add(op_sum, is_deactivate);
-        assert_eq_ef(&mut builder, op_sum, one);
+        assert_eq_ef(&mut builder, op_sum, step_active);
 
         let not_create = builder.sub(one, is_create);
+        let is_upd_or_deact = builder.add(is_update, is_deactivate);
 
         let old_active = builder.alloc_private_input("did_old_active");
         let new_active = builder.alloc_private_input("did_new_active");
         builder.assert_bool(old_active);
         builder.assert_bool(new_active);
 
-        // Update/Deactivate require old.active == 1
+        // Update/Deactivate require old.active == 1 (disabled on identity step)
         let not_old_active = builder.sub(one, old_active);
-        let must_be_active = builder.mul(not_create, not_old_active);
+        let must_be_active = builder.mul(is_upd_or_deact, not_old_active);
         builder.assert_zero(must_be_active);
 
         // new.active == 1 on Create/Update, 0 on Deactivate
@@ -463,7 +477,7 @@ impl DidTransitionProver {
 
         // On Update / Deactivate: old_version + 1 == new_version (no u64 overflow)
         let zeros4 = [zero; 4];
-        constrain_u64_add(&mut builder, &old_ver_u16, &zeros4, &new_ver_u16, one, not_create, "did_ver_c");
+        constrain_u64_add(&mut builder, &old_ver_u16, &zeros4, &new_ver_u16, one, is_upd_or_deact, "did_ver_c");
 
         // Timestamps:
         // - Always: new_updated_at == daa_score
@@ -672,10 +686,21 @@ impl DidTransitionProver {
             );
         }
 
-        assert_eq_ef(&mut builder, cur_old.0, pub_old_ef.0);
-        assert_eq_ef(&mut builder, cur_old.1, pub_old_ef.1);
-        assert_eq_ef(&mut builder, cur_new.0, pub_new_ef.0);
-        assert_eq_ef(&mut builder, cur_new.1, pub_new_ef.1);
+        for (a, b) in [
+            (cur_old.0, pub_old_ef.0),
+            (cur_old.1, pub_old_ef.1),
+            (cur_new.0, pub_new_ef.0),
+            (cur_new.1, pub_new_ef.1),
+        ] {
+            let diff = builder.sub(a, b);
+            let gated = builder.mul(step_active, diff);
+            builder.assert_zero(gated);
+        }
+        for k in 0..4 {
+            let rdiff = builder.sub(pub_new[k], pub_old[k]);
+            let rgated = builder.mul(step_inactive, rdiff);
+            builder.assert_zero(rgated);
+        }
 
         let exports: Vec<StatementExport> = pis.into_iter().map(StatementExport::Base).collect();
         let schema = builder.set_statement_exports::<F>(&exports).map_err(|e| format!("did statement exports: {e:?}"))?;
@@ -775,6 +800,7 @@ impl DidTransitionProver {
         let is_update = w.op == DidOpKind::Update;
         let is_deactivate = w.op == DidOpKind::Deactivate;
 
+        push_b(&mut priv_f, true); // did_step_active = 1
         push_b(&mut priv_f, is_create);
         push_b(&mut priv_f, is_update);
         push_b(&mut priv_f, is_deactivate);
@@ -863,6 +889,127 @@ impl DidTransitionProver {
 
         Ok(BlockStateProofNode { proof, statement, verifier: self.verifier() })
     }
+
+    /// Prove a strict zero-step identity DID transition preserving `(root, escrow, coinbase, daa_score)`
+    /// under the exact same verifier artifact as `prove()`.
+    pub fn prove_identity(
+        &self,
+        root: H256,
+        escrow: u64,
+        coinbase: u64,
+        daa_score: u64,
+    ) -> Result<BlockStateProofNode, String> {
+        let statement = BlockStateStatement {
+            old_root: root,
+            new_root: root,
+            escrow_start: escrow,
+            escrow_end: escrow,
+            coinbase_start: coinbase,
+            coinbase_end: coinbase,
+            daa_score,
+            step_count: 0,
+        };
+        let pub_fields: Vec<EF> = statement.to_base_fields().into_iter().map(EF::from).collect();
+
+        let mut priv_f: Vec<EF> = Vec::new();
+        let push_b = |v: &mut Vec<EF>, b: bool| v.push(if b { EF::ONE } else { EF::ZERO });
+
+        // did_step_active=0, is_create=0, is_update=0, is_deactivate=0, old_active=0, new_active=0
+        for _ in 0..6 {
+            push_b(&mut priv_f, false);
+        }
+
+        let dummy_addr = "0".repeat(self.addr_len);
+        for b in dummy_addr.as_bytes() {
+            priv_f.push(EF::from(F::from_u64(*b as u64)));
+        }
+
+        let z8 = [0u8; 8];
+        let daa = daa_score.to_le_bytes();
+        for i in 0..8 {
+            priv_f.push(EF::from(F::from_u64(z8[i] as u64))); // old_ver
+            priv_f.push(EF::from(F::from_u64(z8[i] as u64))); // new_ver
+            priv_f.push(EF::from(F::from_u64(z8[i] as u64))); // old_crt
+            priv_f.push(EF::from(F::from_u64(z8[i] as u64))); // new_crt
+            priv_f.push(EF::from(F::from_u64(z8[i] as u64))); // old_upd
+            priv_f.push(EF::from(F::from_u64(daa[i] as u64))); // new_upd == daa_b
+            priv_f.push(EF::from(F::from_u64(daa[i] as u64))); // daa_b
+        }
+
+        // Carries for version add (gated off since is_upd_or_deact == 0)
+        for _ in 0..3 {
+            priv_f.push(EF::ZERO);
+        }
+
+        let ps_bytes = canonical_purposes_services_bytes();
+        let push_did_tail = |v: &mut Vec<EF>, upd_at: u64| {
+            for i in 0..=self.max_doc_bytes {
+                push_b(v, i == 0);
+            }
+            v.push(EF::ZERO);
+            v.push(EF::ZERO);
+            let mut tail = vec![0u8; self.max_doc_bytes + FIXED_SUFFIX_LEN];
+            tail[17..25].copy_from_slice(&upd_at.to_le_bytes());
+            tail[25..69].copy_from_slice(&ps_bytes);
+            for b in tail {
+                v.push(EF::from(F::from_u64(b as u64)));
+            }
+        };
+        push_did_tail(&mut priv_f, 0);
+        push_did_tail(&mut priv_f, daa_score);
+
+        // key_bits must match did_key_hash(&dummy_addr)
+        let dummy_key = did_key_hash(&dummy_addr);
+        for i in 0..FULL_SMT_DEPTH {
+            push_b(&mut priv_f, smt_key_bit(&dummy_key, i));
+        }
+        // other_key_bits(256) + other_val(4) + is_split(1) + max_depth * (old_act + new_act + sib(4))
+        for _ in 0..(FULL_SMT_DEPTH + 4 + 1 + self.max_depth * 6) {
+            priv_f.push(EF::ZERO);
+        }
+
+        let mut runner = self.circuit.runner();
+        runner.set_public_inputs(&pub_fields).map_err(|e| format!("set did identity pub: {e:?}"))?;
+        runner.set_private_inputs(&priv_f).map_err(|e| format!("set did identity priv: {e:?}"))?;
+        let traces = runner.run().map_err(|e| format!("run did identity witness: {e:?}"))?;
+        let proof = self.prepared.prove(&traces).map_err(|e| format!("prove did identity: {e:?}"))?;
+
+        Ok(BlockStateProofNode { proof, statement, verifier: self.verifier() })
+    }
+}
+
+/// Build a constant-verifier-shape `BlockStateProofNode` for a single block by folding
+/// Account/FLASH/Coinbase transitions (exact height `acct_height`) followed by DID transitions
+/// (exact height `did_height`), matching consensus execution order.
+pub fn compose_block_state_fixed_height(
+    acct_prover: &AccountTransitionProver,
+    did_prover: &DidTransitionProver,
+    acct_nodes: Vec<BlockStateProofNode>,
+    did_nodes: Vec<BlockStateProofNode>,
+    acct_height: usize,
+    did_height: usize,
+    parent_root: H256,
+    daa_score: u64,
+) -> Result<BlockStateProofNode, String> {
+    let acct_tree = fold_state_subtree_fixed_height(
+        acct_nodes,
+        acct_height,
+        parent_root,
+        0,
+        0,
+        daa_score,
+        |r, e, c, d| acct_prover.prove_identity(r, e, c, d),
+    )?;
+    let did_tree = fold_state_subtree_fixed_height(
+        did_nodes,
+        did_height,
+        acct_tree.statement.new_root,
+        acct_tree.statement.escrow_end,
+        acct_tree.statement.coinbase_end,
+        daa_score,
+        |r, e, c, d| did_prover.prove_identity(r, e, c, d),
+    )?;
+    compose_two_block_state_nodes(&acct_tree, &did_tree)
 }
 
 #[cfg(test)]
@@ -1057,5 +1204,130 @@ mod tests {
                 .is_err(),
             "skipping DID version must be rejected"
         );
+    }
+
+    #[test]
+    fn test_constant_shape_block_state_verifier_and_identity_noop() {
+        let acct_prover = AccountTransitionProver::build(8, 2).expect("build acct prover");
+        let did_prover = DidTransitionProver::build(8, 24, 64).expect("build did prover");
+
+        // 1. Empty block (0 account ops, 0 DID ops)
+        let empty_block = compose_block_state_fixed_height(
+            &acct_prover,
+            &did_prover,
+            vec![],
+            vec![],
+            1,
+            1,
+            EMPTY,
+            100,
+        )
+        .expect("prove empty constant-shape block");
+        assert_eq!(empty_block.statement.old_root, EMPTY);
+        assert_eq!(empty_block.statement.new_root, EMPTY);
+        assert_eq!(empty_block.statement.step_count, 0);
+        assert_eq!(empty_block.statement.daa_score, 100);
+        empty_block.verify().expect("verify empty block");
+
+        // 2. Active block with 1 coinbase account op + 1 DID create op
+        let acct_key = [0x22u8; 32];
+        let old_acct = AccountSnapshot::default();
+        let new_acct = AccountSnapshot { balance: 1_000, recent_flashes: vec![] };
+        let smt_acct = SmtUpdateWitness {
+            key: acct_key,
+            old_value: EMPTY,
+            new_value: new_acct.content_hash(),
+            old_is_absent: true,
+            new_is_absent: false,
+            is_split: false,
+            is_collapse: false,
+            other_key: EMPTY,
+            other_value: EMPTY,
+            old_depth: 0,
+            new_depth: 0,
+            siblings: vec![],
+        };
+        let n_acct = acct_prover
+            .prove(&AccountTransitionWitness {
+                op: AccountOpKind::CoinbaseReward,
+                delta: 1_000,
+                old_account: old_acct,
+                new_account: new_acct.clone(),
+                new_flash: None,
+                escrow_start: 0,
+                coinbase_start: 0,
+                daa_score: 250,
+                smt: smt_acct,
+            })
+            .expect("prove acct op");
+
+        let addr = "sahyadri:qp0123456789abc";
+        let did_key = did_key_hash(addr);
+        let did_doc = DidSnapshot {
+            csm_address: addr.to_string(),
+            document: r#"{"v":1}"#.to_string(),
+            active: true,
+            version: 1,
+            created_at: 250,
+            updated_at: 250,
+        };
+        let mut div = 0usize;
+        while smt_key_bit(&did_key, div) == smt_key_bit(&acct_key, div) {
+            div += 1;
+        }
+        let mut sibs = vec![EMPTY; div + 1];
+        sibs[div] = circuit_hash_leaf(&acct_key, &new_acct.content_hash());
+        let smt_did = SmtUpdateWitness {
+            key: did_key,
+            old_value: EMPTY,
+            new_value: did_doc.content_hash(),
+            old_is_absent: true,
+            new_is_absent: false,
+            is_split: true,
+            is_collapse: false,
+            other_key: acct_key,
+            other_value: new_acct.content_hash(),
+            old_depth: 0,
+            new_depth: div + 1,
+            siblings: sibs,
+        };
+        let n_did = did_prover
+            .prove(&DidTransitionWitness {
+                op: DidOpKind::Create,
+                old_doc: None,
+                new_doc: did_doc,
+                daa_score: 250,
+                escrow: 0,
+                coinbase: 1_000,
+                smt: smt_did,
+            })
+            .expect("prove did op");
+
+        let active_block = compose_block_state_fixed_height(
+            &acct_prover,
+            &did_prover,
+            vec![n_acct],
+            vec![n_did],
+            1,
+            1,
+            EMPTY,
+            250,
+        )
+        .expect("prove active constant-shape block");
+        assert_eq!(active_block.statement.old_root, EMPTY);
+        assert_ne!(active_block.statement.new_root, EMPTY);
+        assert_eq!(active_block.statement.step_count, 2);
+        assert_eq!(active_block.statement.daa_score, 250);
+        active_block.verify().expect("verify active block");
+
+        // Constant verifier identity check: 0-op block and mixed Account+DID block have IDENTICAL verifier bytes!
+        let vk_empty = empty_block.export_verifier_artifact().expect("vk empty");
+        let vk_active = active_block.export_verifier_artifact().expect("vk active");
+        assert_eq!(vk_empty, vk_active, "constant-shape BlockStateProofNode verifier must be identical across 0-op and active blocks");
+
+        // Tampered statement on identity block MUST be rejected
+        let mut tampered = empty_block;
+        tampered.statement.new_root[0] ^= 1;
+        assert!(tampered.verify().is_err(), "tampered identity block root must fail verification");
     }
 }

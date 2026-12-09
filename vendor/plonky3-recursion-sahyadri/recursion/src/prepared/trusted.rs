@@ -530,6 +530,132 @@ where
         Self::new_with_composition(left, right, output_config, backend, params, Some(layout))
     }
 
+    /// Prepare a reusable trusted aggregation with a caller-supplied circuit binding
+    /// between the two verified child statements, exporting `output_schema`.
+    #[allow(
+        clippy::needless_pass_by_value,
+        reason = "prepared-owner constructors deliberately consume output configuration authority"
+    )]
+    pub fn new_custom_composition<FBind>(
+        left: TrustedPreparedSource<'left_air, '_, InSC, A1>,
+        right: TrustedPreparedSource<'right_air, '_, InSC, A2>,
+        output_config: OutSC,
+        backend: B,
+        params: ProveNextLayerParams,
+        output_schema: p3_circuit::StatementSchema,
+        bind: FBind,
+    ) -> Result<Self, VerificationError>
+    where
+        FBind: FnOnce(
+            &mut CircuitBuilder<InSC::Challenge>,
+            &[p3_circuit::ExprId],
+            &[p3_circuit::ExprId],
+        ) -> Result<Vec<p3_circuit::ExprId>, p3_circuit::CircuitBuilderError>,
+    {
+        preflight_trusted_source::<InSC, A1, B, D>(&backend, &left)?;
+        preflight_trusted_source::<InSC, A2, B, D>(&backend, &right)?;
+
+        let left = TrustedConstruction::<InSC, A1>::new(left)?;
+        let right = TrustedConstruction::<InSC, A2>::new(right)?;
+        let left_statement = trusted_child_statement_layout(&left.authority)?;
+        let right_statement = trusted_child_statement_layout(&right.authority)?;
+        let left_prev = left.authority.recursion_input(&left.input)?;
+        let right_prev = right.authority.recursion_input(&right.input)?;
+        let left_contract = capture_trusted_input_contract::<InSC, A1, B, D>(
+            &backend,
+            &left.authority,
+            &left.input,
+            &left_prev,
+        )?;
+        let right_contract = capture_trusted_input_contract::<InSC, A2, B, D>(
+            &backend,
+            &right.authority,
+            &right.input,
+            &right_prev,
+        )?;
+
+        let mut builder = CircuitBuilder::new();
+        <B as PcsRecursionBackend<InSC, A1, D>>::prepare_circuit(
+            &backend,
+            left.authority.config(),
+            &mut builder,
+        )?;
+        <B as PcsRecursionBackend<InSC, A2, D>>::prepare_circuit(
+            &backend,
+            right.authority.config(),
+            &mut builder,
+        )?;
+        let left_result = build_trusted_child::<InSC, A1, B, D>(
+            &backend,
+            &left.authority,
+            &left.input,
+            &left_prev,
+            &mut builder,
+        )?;
+        let right_result = build_trusted_child::<InSC, A2, B, D>(
+            &backend,
+            &right.authority,
+            &right.input,
+            &right_prev,
+            &mut builder,
+        )?;
+        <B as TrustedPcsRecursionBackend<InSC, A1, D>>::constrain_trusted_preprocessing(
+            &backend,
+            &mut builder,
+            &left_result,
+            left.authority.expected_preprocessed(),
+        )?;
+        <B as TrustedPcsRecursionBackend<InSC, A2, D>>::constrain_trusted_preprocessing(
+            &backend,
+            &mut builder,
+            &right_result,
+            right.authority.expected_preprocessed(),
+        )?;
+        let left_targets =
+            <B as TrustedPcsRecursionBackend<InSC, A1, D>>::verified_statement_targets(
+                &backend,
+                &left_result,
+                &left_statement,
+                &builder,
+            )?;
+        let right_targets =
+            <B as TrustedPcsRecursionBackend<InSC, A2, D>>::verified_statement_targets(
+                &backend,
+                &right_result,
+                &right_statement,
+                &builder,
+            )?;
+        VerifiedStatementTargets::install_custom_composition::<Val<InSC>, _>(
+            left_targets,
+            right_targets,
+            &mut builder,
+            &output_schema,
+            bind,
+        )?;
+        let circuit = builder.build().map_err(VerificationError::CircuitBuilder)?;
+        let prep = prepare_prover_with_statement::<OutSC, BatchOnly, B, D>(
+            &circuit,
+            &output_config,
+            &backend,
+            &params,
+            &output_schema,
+        )?;
+
+        Ok(Self {
+            left: left.authority,
+            right: right.authority,
+            left_contract,
+            right_contract,
+            circuit,
+            left_result,
+            right_result,
+            backend,
+            params,
+            prep,
+            state_transition_layout: None,
+        })
+    }
+
     #[allow(
         clippy::needless_pass_by_value,
         reason = "shared constructor consumes output configuration authority"

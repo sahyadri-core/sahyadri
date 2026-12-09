@@ -440,6 +440,8 @@ impl VirtualStateProcessor {
             ashwa_difficulty_params: crate::processes::ashwa::daa::AshwaDifficultyParams {
                 genesis_hash: params.genesis.hash,
                 genesis_bits: params.genesis.bits,
+                anchor_timestamp: params.genesis.timestamp,
+                anchor_daa_score: params.genesis.daa_score,
                 max_difficulty_target: params.max_difficulty_target,
                 min_window_size: crate::processes::ashwa::daa::ASHWA_DAA_MIN_ACTIVATION_SAMPLES,
                 target_time_per_block: params.target_time_per_block(),
@@ -2841,13 +2843,16 @@ impl VirtualStateProcessor {
 
         let state_context = self.resolve_state_context_for_virtual_candidate(&virtual_state.parents)?;
 
-        self.build_block_template_from_virtual_state_internal(
+        let mut template = self.build_block_template_from_virtual_state_internal(
             virtual_state,
             miner_data,
             txs,
             calculated_fees,
             Some((state_context, ashwa_dag_score.dag_score)),
-        )
+        )?;
+
+        self.apply_authoritative_ashwa_daa_to_template(&mut template)?;
+        Ok(template)
     }
 
     /// Template entry point for a context already derived from the
@@ -2861,13 +2866,80 @@ impl VirtualStateProcessor {
         state_context: crate::model::ashwa_state_context::AshwaStateContextData,
         ashwa_dag_score: u64,
     ) -> Result<BlockTemplate, RuleError> {
-        self.build_block_template_from_virtual_state_internal(
+        let mut template = self.build_block_template_from_virtual_state_internal(
             virtual_state,
             miner_data,
             txs,
             calculated_fees,
             Some((state_context, ashwa_dag_score)),
-        )
+        )?;
+
+        self.apply_authoritative_ashwa_daa_to_template(&mut template)?;
+        Ok(template)
+    }
+
+    /// Recalculate header DAA metadata from the exact canonical direct-parent
+    /// set serialized in the block template.
+    ///
+    /// This is shared by mining templates and test templates so that the
+    /// template producer and header validator use identical Ashwa metadata.
+    fn apply_authoritative_ashwa_daa_to_template(
+        &self,
+        template: &mut BlockTemplate,
+    ) -> Result<(), RuleError> {
+        let direct_parents = template
+            .block
+            .header
+            .direct_parents()
+            .iter()
+            .copied()
+            .collect::<Vec<_>>();
+
+        let (chain_parent, ordered_mergeset, metrics) =
+            self.ashwa_candidate_context(&direct_parents)?;
+
+        let candidate = crate::processes::ashwa::daa::AshwaDaaCandidate {
+            hash: template.block.header.hash,
+            chain_parent: (
+                chain_parent != sahyadri_consensus_core::blockhash::ORIGIN
+            )
+                .then_some(chain_parent),
+            ordered_mergeset,
+            metrics,
+            timestamp: template.block.header.timestamp,
+            bits: template.block.header.bits,
+            persisted_daa_score: None,
+        };
+
+        let window = self
+            .ashwa_daa_engine
+            .build_candidate_window_uncached(
+                &candidate,
+                self.ashwa_daa_params,
+            )
+            .map_err(|error| {
+                RuleError::AshwaConsensusFailed(format!(
+                    "template Ashwa DAA score calculation failed: {error:?}"
+                ))
+            })?;
+
+        let expected_bits = self
+            .ashwa_daa_engine
+            .calculate_candidate_difficulty_bits(
+                &candidate,
+                &window,
+                self.ashwa_difficulty_params,
+            )
+            .map_err(|error| {
+                RuleError::AshwaConsensusFailed(format!(
+                    "template ASERT difficulty calculation failed: {error:?}"
+                ))
+            })?;
+
+        template.block.header.daa_score = window.daa_score;
+        template.block.header.bits = expected_bits;
+
+        Ok(())
     }
 
     fn build_block_template_from_virtual_state_internal(

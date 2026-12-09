@@ -92,3 +92,83 @@ mod tests {
         assert_eq!(asert_bits(&p, 1_234_567, 321), asert_bits(&p, 1_234_567, 321));
     }
 }
+
+#[cfg(test)]
+mod simulation_tests {
+    use super::*;
+
+    fn bits_to_f64(bits: u32) -> f64 {
+        let exp = (bits >> 24) as i32;
+        let mant = (bits & 0x007f_ffff) as f64;
+        mant * 256f64.powi(exp - 3)
+    }
+
+    fn sim_params() -> AsertParams {
+        let anchor_bits = 0x1e0f_ffff;
+        let anchor = Uint256::from_compact_target_bits(anchor_bits);
+        AsertParams {
+            anchor_bits,
+            anchor_timestamp: 5_000_000,
+            anchor_daa_score: 0,
+            ideal_ms_per_block: 1000,
+            tau_ms: 30_000,
+            pow_limit: anchor << 8u32,
+        }
+    }
+
+    /// Mean-field run: expected interval = 1000ms * (anchor_target / target) / hashrate_mult.
+    /// Returns (intervals, final timestamp, final daa_score).
+    fn run(p: &AsertParams, hashrate_mult: f64, start_ts: u64, start_score: u64, blocks: usize) -> (Vec<f64>, u64, u64) {
+        let anchor_f = bits_to_f64(p.anchor_bits);
+        let (mut ts, mut score) = (start_ts, start_score);
+        let mut intervals = Vec::with_capacity(blocks);
+        for _ in 0..blocks {
+            let target_f = bits_to_f64(asert_bits(p, ts, score));
+            let interval = 1000.0 * (anchor_f / target_f) / hashrate_mult;
+            ts += interval.round().max(1.0) as u64;
+            score += 1;
+            intervals.push(interval);
+        }
+        (intervals, ts, score)
+    }
+
+    fn avg(v: &[f64]) -> f64 {
+        v.iter().sum::<f64>() / v.len() as f64
+    }
+
+    fn near(a: f64, b: f64, tol: f64) -> bool {
+        (a - b).abs() <= b * tol
+    }
+
+    #[test]
+    fn stable_hashrate_stays_flat() {
+        let p = sim_params();
+        let (iv, _, _) = run(&p, 1.0, p.anchor_timestamp, 0, 300);
+        assert!(iv.iter().all(|x| near(*x, 1000.0, 0.01)));
+    }
+
+    #[test]
+    fn hashrate_4x_step_converges() {
+        let p = sim_params();
+        let (iv, _, _) = run(&p, 4.0, p.anchor_timestamp, 0, 400);
+        assert!(iv[0] < 400.0, "first block should be fast right after the step");
+        assert!(near(avg(&iv[300..400]), 1000.0, 0.05), "avg={}", avg(&iv[300..400]));
+    }
+
+    #[test]
+    fn hashrate_drop_to_quarter_converges() {
+        let p = sim_params();
+        let (iv, _, _) = run(&p, 0.25, p.anchor_timestamp, 0, 600);
+        assert!(near(avg(&iv[500..600]), 1000.0, 0.05), "avg={}", avg(&iv[500..600]));
+    }
+
+    #[test]
+    fn one_hour_stall_clamps_then_recovers() {
+        let p = sim_params();
+        let (_, ts, score) = run(&p, 1.0, p.anchor_timestamp, 0, 100);
+        let ts = ts + 3_600_000;
+        assert_eq!(asert_target(&p, ts, score), p.pow_limit);
+        let (iv, _, _) = run(&p, 1.0, ts, score, 8000);
+        assert!(near(avg(&iv[7900..8000]), 1000.0, 0.05), "avg={}", avg(&iv[7900..8000]));
+    }
+}

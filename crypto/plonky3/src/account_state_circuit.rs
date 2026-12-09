@@ -19,6 +19,7 @@ use p3_circuit_prover::{
 };
 use p3_field::{Field, PrimeCharacteristicRing};
 use p3_recursion::builtin_config::fixed_goldilocks_poseidon2_8;
+use p3_recursion::artifact::{ArtifactLimits, PortableArtifactExport};
 use p3_recursion::{
     BatchOnly, FriRecursionBackend, ProveNextLayerParams, TrustedPreparedAggregation, TrustedPreparedInput, TrustedPreparedSource,
 };
@@ -36,7 +37,7 @@ use crate::smt_update_circuit::{
 
 pub const ACCOUNT_STATE_DOMAIN: &[u8] = b"SAHYADRI_ACCOUNT_STATE_V1";
 pub const FLASH_PRUNE_BUFFER: u64 = 50;
-/// Unified block state width: `[smt_root(4), escrow(2), coinbase(2), cutoff(2)]`.
+/// Unified block state width: `[smt_root(4), escrow(2), coinbase(2), daa_score(2)]`.
 pub const BLOCK_STATE_WIDTH: usize = 10;
 pub const BLOCK_STATE_COUNT_BITS: u8 = 32;
 pub const BLOCK_STATE_STATEMENT_LEN: usize = BLOCK_STATE_WIDTH * 2 + 1;
@@ -80,6 +81,23 @@ pub struct BlockStateProofNode {
     pub proof: BatchStarkProof<RecursionConfig>,
     pub statement: BlockStateStatement,
     pub verifier: CircuitVerifier<RecursionConfig>,
+}
+
+impl BlockStateProofNode {
+    /// Verify this O(1) block state proof against its claimed statement.
+    pub fn verify(&self) -> Result<(), String> {
+        let expected = self.statement.to_base_fields();
+        self.verifier
+            .verify(&self.proof, &expected)
+            .map_err(|e| format!("block state proof verify failed: {e:?}"))
+    }
+
+    /// Export canonical verifier artifact bytes for constant-shape verifier pinning checks.
+    pub fn export_verifier_artifact(&self) -> Result<Vec<u8>, String> {
+        self.verifier
+            .encode_verifier_artifact(ArtifactLimits::default())
+            .map_err(|e| format!("encode block state verifier artifact: {e}"))
+    }
 }
 
 /// Canonical flash entry committed in `AccountState` (`block_hash` excluded).
@@ -431,7 +449,10 @@ impl AccountTransitionProver {
         let pub_cu_end_hi = pis[19];
         let pub_step = pis[20];
 
-        assert_eq_ef(&mut builder, pub_step, one);
+        let step_active = builder.alloc_private_input("acct_step_active");
+        builder.assert_bool(step_active);
+        let step_inactive = builder.sub(one, step_active);
+        assert_eq_ef(&mut builder, pub_step, step_active);
         assert_eq_ef(&mut builder, pub_cu_lo, pub_cu_end_lo);
         assert_eq_ef(&mut builder, pub_cu_hi, pub_cu_end_hi);
 
@@ -454,10 +475,10 @@ impl AccountTransitionProver {
         builder.assert_bool(is_coinbase);
         builder.assert_bool(has_new_flash);
 
-        // Exactly one op kind active
+        // Exactly one op kind when active == 1; all zero when active == 0 (identity)
         let op_sum = builder.add(is_debit, is_credit_escrow);
         let op_sum = builder.add(op_sum, is_coinbase);
-        assert_eq_ef(&mut builder, op_sum, one);
+        assert_eq_ef(&mut builder, op_sum, step_active);
         // New flash only permitted on Debit
         let not_debit = builder.sub(one, is_debit);
         let nf_gate = builder.mul(has_new_flash, not_debit);
@@ -523,11 +544,12 @@ impl AccountTransitionProver {
         constrain_u64_add(&mut builder, &ee_u16, &delta_u16, &es_u16, zero, is_credit_escrow, "esc_dec_c");
         constrain_u64_add(&mut builder, &cs_u16, &delta_u16, &ce_u16, zero, is_coinbase, "cb_inc_c");
 
-        // Unchanged counters when op doesn't touch them
+        // Unchanged counters when op doesn't touch them (including identity mode)
         let not_coinbase = builder.sub(one, is_coinbase);
+        let esc_unch_flag = builder.add(is_coinbase, step_inactive);
         for k in 0..4 {
             let esc_diff = builder.sub(ee_u16[k], es_u16[k]);
-            let esc_unch = builder.mul(is_coinbase, esc_diff);
+            let esc_unch = builder.mul(esc_unch_flag, esc_diff);
             builder.assert_zero(esc_unch);
 
             let cb_diff = builder.sub(ce_u16[k], cs_u16[k]);
@@ -879,10 +901,23 @@ impl AccountTransitionProver {
             );
         }
 
-        assert_eq_ef(&mut builder, cur_old.0, pub_old_ef.0);
-        assert_eq_ef(&mut builder, cur_old.1, pub_old_ef.1);
-        assert_eq_ef(&mut builder, cur_new.0, pub_new_ef.0);
-        assert_eq_ef(&mut builder, cur_new.1, pub_new_ef.1);
+        // Active transition: SMT roots must match public old/new roots.
+        // Identity transition (step_active == 0): strict no-op pub_old == pub_new.
+        for (a, b) in [
+            (cur_old.0, pub_old_ef.0),
+            (cur_old.1, pub_old_ef.1),
+            (cur_new.0, pub_new_ef.0),
+            (cur_new.1, pub_new_ef.1),
+        ] {
+            let diff = builder.sub(a, b);
+            let gated = builder.mul(step_active, diff);
+            builder.assert_zero(gated);
+        }
+        for k in 0..4 {
+            let rdiff = builder.sub(pub_new[k], pub_old[k]);
+            let rgated = builder.mul(step_inactive, rdiff);
+            builder.assert_zero(rgated);
+        }
 
         let exports: Vec<StatementExport> = pis.into_iter().map(StatementExport::Base).collect();
         let schema = builder.set_statement_exports::<F>(&exports).map_err(|e| format!("acct statement exports: {e:?}"))?;
@@ -1056,6 +1091,7 @@ impl AccountTransitionProver {
         let is_coinbase = w.op == AccountOpKind::CoinbaseReward;
         let has_new_flash = w.new_flash.is_some();
 
+        push_b(&mut priv_f, true); // acct_step_active = 1
         push_b(&mut priv_f, is_debit);
         push_b(&mut priv_f, is_credit_escrow);
         push_b(&mut priv_f, is_coinbase);
@@ -1210,6 +1246,168 @@ impl AccountTransitionProver {
 
         Ok(BlockStateProofNode { proof, statement, verifier: self.verifier() })
     }
+
+    /// Prove a strict zero-step identity state transition preserving `(root, escrow, coinbase, daa_score)`
+    /// under the exact same verifier artifact as `prove()`.
+    pub fn prove_identity(
+        &self,
+        root: H256,
+        escrow: u64,
+        coinbase: u64,
+        daa_score: u64,
+    ) -> Result<BlockStateProofNode, String> {
+        let statement = BlockStateStatement {
+            old_root: root,
+            new_root: root,
+            escrow_start: escrow,
+            escrow_end: escrow,
+            coinbase_start: coinbase,
+            coinbase_end: coinbase,
+            daa_score,
+            step_count: 0,
+        };
+        let pub_fields: Vec<EF> = statement.to_base_fields().into_iter().map(EF::from).collect();
+
+        let mut priv_f: Vec<EF> = Vec::new();
+        let push_b = |v: &mut Vec<EF>, b: bool| v.push(if b { EF::ONE } else { EF::ZERO });
+        let push_u64_u16 = |v: &mut Vec<EF>, x: u64| {
+            for l in u64_to_u16_limbs(x) {
+                v.push(EF::from(F::from_u64(l as u64)));
+            }
+        };
+        let push_u64_add_carries = |v: &mut Vec<EF>, a: u64, b: u64, c_in: u64, active: bool| {
+            let al = u64_to_u16_limbs(a);
+            let bl = u64_to_u16_limbs(b);
+            let mut cy = if active { c_in } else { 0 };
+            for k in 0..3 {
+                let sum = if active { al[k] as u64 + bl[k] as u64 + cy } else { 0 };
+                cy = sum >> 16;
+                push_b(v, cy != 0);
+            }
+        };
+
+        // acct_step_active = 0, op flags = 0, has_new_flash = 0
+        for _ in 0..5 {
+            push_b(&mut priv_f, false);
+        }
+
+        // delta = 0, es = ee = escrow, cs = ce = coinbase
+        push_u64_u16(&mut priv_f, 0);
+        push_u64_u16(&mut priv_f, escrow);
+        push_u64_u16(&mut priv_f, escrow);
+        push_u64_u16(&mut priv_f, coinbase);
+        push_u64_u16(&mut priv_f, coinbase);
+
+        // daa_score & cutoff derivation
+        let cutoff = daa_score.saturating_sub(FLASH_PRUNE_BUFFER);
+        let ge_buf = daa_score >= FLASH_PRUNE_BUFFER;
+        let lt_diff = if ge_buf { 0 } else { FLASH_PRUNE_BUFFER - daa_score - 1 };
+        push_u64_u16(&mut priv_f, daa_score);
+        push_u64_u16(&mut priv_f, cutoff);
+        push_b(&mut priv_f, ge_buf);
+        push_u64_u16(&mut priv_f, lt_diff);
+        push_u64_add_carries(&mut priv_f, cutoff, FLASH_PRUNE_BUFFER, 0, ge_buf);
+        push_u64_add_carries(&mut priv_f, daa_score, lt_diff, 1, !ge_buf);
+
+        // old_bal_b = 0, new_bal_b = 0 (16 bytes) + 5 * 3 carries = 15 zeros
+        for _ in 0..(16 + 15) {
+            priv_f.push(EF::ZERO);
+        }
+
+        // New flash: id(32) + exp(8) + nf_keep(1) + nf_gt(1) + diff_u16(4) + carries(3) = 49 zeros
+        for _ in 0..49 {
+            priv_f.push(EF::ZERO);
+        }
+
+        // Old flash table: for each slot i in 0..max_flashes:
+        // act(1) + id(32) + exp(8) + gt(1) + gt_diff(4) + gt_carries(3) + h256_ne_inv(8) = 57
+        // plus if i > 0: h256_lt (16 diffs + 15 carries = 31)
+        for i in 0..self.max_flashes {
+            for _ in 0..57 {
+                priv_f.push(EF::ZERO);
+            }
+            if i > 0 {
+                for _ in 0..31 {
+                    priv_f.push(EF::ZERO);
+                }
+            }
+        }
+
+        // New flash table: for each slot j in 0..max_flashes:
+        // act(1) + id(32) + exp(8) = 41, plus if j > 0: 31
+        for j in 0..self.max_flashes {
+            for _ in 0..41 {
+                priv_f.push(EF::ZERO);
+            }
+            if j > 0 {
+                for _ in 0..31 {
+                    priv_f.push(EF::ZERO);
+                }
+            }
+        }
+
+        // Bijection: is_inserted(max_flashes) + match matrix(max_flashes * max_flashes)
+        for _ in 0..(self.max_flashes + self.max_flashes * self.max_flashes) {
+            priv_f.push(EF::ZERO);
+        }
+
+        // old_is_absent = 1, new_is_absent = 1; empty_inv = 0 (5 each * 2 = 10)
+        push_b(&mut priv_f, true);
+        push_b(&mut priv_f, true);
+        for _ in 0..10 {
+            priv_f.push(EF::ZERO);
+        }
+
+        // SMT witness: key_bits(256) + other_key_bits(256) + other_val(4) + is_split(1) + is_collapse(1)
+        // + max_depth * (old_act(1) + new_act(1) + sib(4))
+        for _ in 0..(FULL_SMT_DEPTH * 2 + 4 + 2 + self.max_depth * 6) {
+            priv_f.push(EF::ZERO);
+        }
+
+        let mut runner = self.circuit.runner();
+        runner.set_public_inputs(&pub_fields).map_err(|e| format!("set acct identity pub: {e:?}"))?;
+        runner.set_private_inputs(&priv_f).map_err(|e| format!("set acct identity priv: {e:?}"))?;
+        let traces = runner.run().map_err(|e| format!("run acct identity witness: {e:?}"))?;
+        let proof = self.prepared.prove(&traces).map_err(|e| format!("prove acct identity: {e:?}"))?;
+
+        Ok(BlockStateProofNode { proof, statement, verifier: self.verifier() })
+    }
+}
+
+/// Pad a slice of leaf `BlockStateProofNode`s with right-side identity leaves to exact power-of-two
+/// width `1 << height` and fold pairwise into a single constant-shape `BlockStateProofNode`.
+pub fn fold_state_subtree_fixed_height<FId>(
+    mut leaves: Vec<BlockStateProofNode>,
+    height: usize,
+    start_root: H256,
+    start_escrow: u64,
+    start_coinbase: u64,
+    daa_score: u64,
+    make_identity: FId,
+) -> Result<BlockStateProofNode, String>
+where
+    FId: Fn(H256, u64, u64, u64) -> Result<BlockStateProofNode, String>,
+{
+    let target_leaves = 1usize.checked_shl(height as u32).ok_or("fixed height overflow")?;
+    if leaves.len() > target_leaves {
+        return Err(format!("leaf count {} exceeds fixed-height capacity {target_leaves}", leaves.len()));
+    }
+    let (pad_root, pad_escrow, pad_coinbase) = if let Some(last) = leaves.last() {
+        if leaves[0].statement.old_root != start_root
+            || leaves[0].statement.escrow_start != start_escrow
+            || leaves[0].statement.coinbase_start != start_coinbase
+            || leaves[0].statement.daa_score != daa_score
+        {
+            return Err("first state leaf does not match expected start state".into());
+        }
+        (last.statement.new_root, last.statement.escrow_end, last.statement.coinbase_end)
+    } else {
+        (start_root, start_escrow, start_coinbase)
+    };
+    while leaves.len() < target_leaves {
+        leaves.push(make_identity(pad_root, pad_escrow, pad_coinbase, daa_score)?);
+    }
+    fold_block_state_nodes(leaves)
 }
 
 pub fn verify_block_state_node(node: &BlockStateProofNode) -> Result<(), String> {

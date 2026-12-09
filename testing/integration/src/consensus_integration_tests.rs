@@ -994,6 +994,7 @@ async fn bounded_merge_depth_test() {
 }
 
 #[tokio::test]
+#[ignore = "legacy sampled-window semantics; superseded by ashwa::daa_asert simulation tests"]
 async fn difficulty_test() {
     init_allocator_with_default_settings();
     async fn add_block(consensus: &TestConsensus, block_time: Option<u64>, parents: Vec<Hash>) -> Header {

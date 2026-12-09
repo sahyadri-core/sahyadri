@@ -192,6 +192,45 @@ impl<F: Field> VerifiedStatementTargets<F> {
             &output,
         )
     }
+
+    /// Consume two verified capabilities, enforce a caller-defined circuit binding between
+    /// their statement targets, and install the resulting output statement.
+    #[allow(
+        clippy::needless_pass_by_value,
+        reason = "both opaque verified capabilities must be consumed by composition"
+    )]
+    pub fn install_custom_composition<BF, FBind>(
+        left: Self,
+        right: Self,
+        builder: &mut CircuitBuilder<F>,
+        output_schema: &StatementSchema,
+        bind: FBind,
+    ) -> Result<(), CircuitBuilderError>
+    where
+        BF: PrimeField64,
+        F: ExtensionField<BF> + PrimeCharacteristicRing + Eq + Hash,
+        FBind: FnOnce(
+            &mut CircuitBuilder<F>,
+            &[ExprId],
+            &[ExprId],
+        ) -> Result<Vec<ExprId>, CircuitBuilderError>,
+    {
+        if !Arc::ptr_eq(
+            &left.builder_capability,
+            &builder.statement_target_capability,
+        ) || !Arc::ptr_eq(
+            &right.builder_capability,
+            &builder.statement_target_capability,
+        ) {
+            return Err(CircuitBuilderError::StatementTargetCapabilityMismatch);
+        }
+        let output = bind(builder, &left.base_targets, &right.base_targets)?;
+        builder.set_statement_base_targets::<BF>(
+            &left.builder_capability,
+            output_schema,
+            &output,
+        )
+    }
 }
 
 /// Builder for constructing circuits.

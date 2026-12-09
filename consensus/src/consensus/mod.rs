@@ -450,30 +450,18 @@ impl Consensus {
     }
 
     fn estimate_network_hashes_per_second_impl(&self, start_hash: Hash, window_size: usize) -> ConsensusResult<u64> {
-        // ASHWA_NETWORK_HASHRATE_AUTHORITY_V1
-        // A varying legacy window used sample_rate=1. Preserve that request
-        // shape while sourcing samples from Ashwa's canonical chain-parent DAG.
-        let params = crate::processes::ashwa::daa::AshwaDaaParams {
-            genesis_hash: self.services.depth_manager.genesis_hash(),
-            window_size,
-            sample_rate: 1,
-        };
-
-        let ashwa_window = self.services.ashwa_daa_engine.build_window(start_hash, params).map_err(|error| match error {
-            crate::processes::ashwa::daa::AshwaDaaError::InsufficientDaaWindowSize(size)
-            | crate::processes::ashwa::daa::AshwaDaaError::HashrateWindowTooSmall(size) => {
-                ConsensusError::DifficultyError(DifficultyError::InsufficientWindowData(size))
-            }
-            other => panic!("unexpected Ashwa hashrate-window error: {other}"),
-        })?;
-
-        self.services.ashwa_daa_engine.estimate_network_hashes_per_second(&ashwa_window).map_err(|error| match error {
-            crate::processes::ashwa::daa::AshwaDaaError::InsufficientDaaWindowSize(size)
-            | crate::processes::ashwa::daa::AshwaDaaError::HashrateWindowTooSmall(size) => {
-                ConsensusError::DifficultyError(DifficultyError::InsufficientWindowData(size))
-            }
-            other => panic!("unexpected Ashwa hashrate calculation error: {other}"),
-        })
+        // ASHWA_CHAIN_HASHRATE_V1: chain work / time over the last `window_size` selected-chain blocks.
+        let genesis_hash = self.services.depth_manager.genesis_hash();
+        self.services
+            .ashwa_daa_engine
+            .estimate_network_hashes_per_second_from_chain(start_hash, window_size, genesis_hash)
+            .map_err(|error| match error {
+                crate::processes::ashwa::daa::AshwaDaaError::InsufficientDaaWindowSize(size)
+                | crate::processes::ashwa::daa::AshwaDaaError::HashrateWindowTooSmall(size) => {
+                    ConsensusError::DifficultyError(DifficultyError::InsufficientWindowData(size))
+                }
+                other => panic!("unexpected Ashwa hashrate error: {other}"),
+            })
     }
 
     fn pruning_point_compact_headers(&self) -> Vec<(Hash, CompactHeaderData)> {
