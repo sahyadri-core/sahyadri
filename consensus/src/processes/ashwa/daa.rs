@@ -35,6 +35,7 @@ use std::{
 
 use sahyadri_consensus_core::network::NetworkType;
 use sahyadri_math::{Uint256, Uint320};
+use crate::processes::ashwa::daa_asert::{asert_target, AsertParams};
 
 use crate::model::ashwa_metrics::AshwaMetricsData;
 use crate::model::stores::{
@@ -1120,126 +1121,45 @@ pub fn verify_persisted_daa_score<R: AshwaDaaReader>(
 /// - target_time_per_block * sample_rate * remaining_sample_count;
 /// - Testnet-only genesis difficulty floor;
 /// - configured maximum target.
+// ASHWA_ASERT_DIFFICULTY_V1
+/// ASERT-style O(1) difficulty: depends only on the chain parent's
+/// (timestamp, daa_score) and a fixed genesis anchor. No window scan.
+const ASHWA_ASERT_TAU_MS: u64 = 30_000;
+
+fn ashwa_asert_tau_ms() -> u64 {
+    // TODO(pre-mainnet): make this a consensus constant and remove the env override.
+    std::env::var("SAHYADRI_ASERT_TAU_MS").ok().and_then(|v| v.parse::<u64>().ok()).filter(|v| *v > 0).unwrap_or(ASHWA_ASERT_TAU_MS)
+}
+
 pub fn calculate_difficulty_bits<R: AshwaDaaReader>(
     reader: &R,
     block: Hash,
-    window: &AshwaDaaWindow,
+    _window: &AshwaDaaWindow,
     params: AshwaDifficultyParams,
 ) -> Result<u32, AshwaDaaError> {
-    if params.sample_rate == 0 {
-        return Err(AshwaDaaError::InvalidSampleRate);
-    }
-
-    let chain_parent = reader.get_chain_parent(block)?.ok_or(AshwaDaaError::MissingChainParent(block))?;
-
-    if window.samples.len() < params.min_window_size || window.samples.len() < 2 {
-        if chain_parent == params.genesis_hash {
-            return Ok(params.genesis_bits);
-        }
-
-        let (_, bits) = reader.get_header_time_and_bits(chain_parent)?;
-        return Ok(bits);
-    }
-
-    let min_index = window
-        .samples
-        .iter()
-        .enumerate()
-        .min_by(|(_, a), (_, b)| {
-            a.timestamp.cmp(&b.timestamp).then_with(|| a.cumulative_work.cmp(&b.cumulative_work)).then_with(|| a.hash.cmp(&b.hash))
-        })
-        .map(|(index, _)| index)
-        .ok_or(AshwaDaaError::InvalidDifficultyParameters)?;
-
-    let min_timestamp = window.samples[min_index].timestamp;
-    let max_timestamp =
-        window.samples.iter().map(|sample| sample.timestamp).max().ok_or(AshwaDaaError::InvalidDifficultyParameters)?;
-
-    let remaining_count = window.samples.len().saturating_sub(1);
-    if remaining_count == 0 {
-        let (_, bits) = reader.get_header_time_and_bits(chain_parent)?;
-        return Ok(bits);
-    }
-
-    let targets_sum: Uint320 = window
-        .samples
-        .iter()
-        .enumerate()
-        .filter(|(index, _)| *index != min_index)
-        .map(|(_, sample)| Uint320::from(Uint256::from_compact_target_bits(sample.bits)))
-        .sum();
-
-    let remaining_count_u64 = u64::try_from(remaining_count).map_err(|_| AshwaDaaError::InvalidDifficultyParameters)?;
-
-    let average_target = targets_sum / remaining_count_u64;
-    let measured_duration = max_timestamp.saturating_sub(min_timestamp).max(1);
-
-    let expected_duration = params
-        .target_time_per_block
-        .checked_mul(params.sample_rate)
-        .and_then(|value| value.checked_mul(remaining_count_u64))
-        .ok_or(AshwaDaaError::InvalidDifficultyParameters)?;
-
-    if expected_duration == 0 {
+    if params.target_time_per_block == 0 {
         return Err(AshwaDaaError::InvalidDifficultyParameters);
     }
+    let chain_parent = reader.get_chain_parent(block)?.ok_or(AshwaDaaError::MissingChainParent(block))?;
+    let (parent_timestamp, _) = reader.get_header_time_and_bits(chain_parent)?;
+    let parent_daa_score = reader.get_daa_score(chain_parent)?;
+    // TODO: replace the two genesis header reads with constants in AshwaDifficultyParams (pruning-safe).
+    let (anchor_timestamp, _) = reader.get_header_time_and_bits(params.genesis_hash)?;
+    let anchor_daa_score = reader.get_daa_score(params.genesis_hash)?;
 
-    let new_target = average_target * measured_duration / expected_duration;
-
-    let genesis_target = Uint320::from(Uint256::from_compact_target_bits(params.genesis_bits));
-
-    let capped_target = if params.network_type == NetworkType::Testnet { new_target.max(genesis_target) } else { new_target };
-
-    let maximum_target = Uint320::from(params.max_difficulty_target);
-    let final_target = capped_target.min(maximum_target);
-    let final_bits =
-        Uint256::try_from(final_target).expect("configured maximum difficulty target must fit Uint256").compact_target_bits();
-
-    if std::env::var_os("SAHYADRI_DAA_DIFFICULTY_TRACE").is_some() {
-        static TRACE_CALLS: std::sync::atomic::AtomicUsize =
-            std::sync::atomic::AtomicUsize::new(0);
-
-        let call = TRACE_CALLS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        let cap = std::env::var("SAHYADRI_DAA_DIFFICULTY_TRACE_CAP")
-            .ok()
-            .and_then(|value| value.parse::<usize>().ok())
-            .unwrap_or(4000);
-
-        if call < cap {
-            let sample_trace = window.samples.iter().enumerate()
-                .map(|(index, sample)| {
-                    format!(
-                        "{}:{:?}:ts={}:bits={:#010x}:work={:?}",
-                        index,
-                        sample.hash,
-                        sample.timestamp,
-                        sample.bits,
-                        sample.cumulative_work,
-                    )
-                })
-                .collect::<Vec<_>>()
-                .join("|");
-
-            log::warn!(
-                "ASHWA_DAA_DIFFICULTY_TRACE call={} block={:?} chain_parent={:?} sample_count={} min_index={} min_ts={} max_ts={} measured_ms={} expected_ms={} average_target={:?} new_target={:?} final_bits={:#010x} samples=[{}]",
-                call,
-                block,
-                chain_parent,
-                window.samples.len(),
-                min_index,
-                min_timestamp,
-                max_timestamp,
-                measured_duration,
-                expected_duration,
-                average_target,
-                new_target,
-                final_bits,
-                sample_trace,
-            );
-        }
+    let asert = AsertParams {
+        anchor_bits: params.genesis_bits,
+        anchor_timestamp,
+        anchor_daa_score,
+        ideal_ms_per_block: params.target_time_per_block,
+        tau_ms: ashwa_asert_tau_ms(),
+        pow_limit: params.max_difficulty_target,
+    };
+    let mut target = asert_target(&asert, parent_timestamp, parent_daa_score);
+    if params.network_type == NetworkType::Testnet {
+        target = target.max(Uint256::from_compact_target_bits(params.genesis_bits));
     }
-
-    Ok(final_bits)
+    Ok(target.compact_target_bits())
 }
 
 /// Preserve the existing sampled past-median-time rule:

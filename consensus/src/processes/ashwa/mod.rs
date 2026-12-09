@@ -26,3 +26,4 @@ pub use validation::{AshwaValidationError, validate_order_result};
 
 pub mod daa;
 pub mod depth;
+pub mod daa_asert;
