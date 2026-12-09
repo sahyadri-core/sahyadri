@@ -240,212 +240,32 @@ pub struct AshwaDaaWindowBuilder;
 
 impl AshwaDaaWindowBuilder {
     pub fn build<R: AshwaDaaReader>(reader: &R, block: Hash, params: AshwaDaaParams) -> Result<AshwaDaaWindow, AshwaDaaError> {
-        // ASHWA_DAA_PROFILE_V1: optional low-overhead in-process profiling.
-        let profile_enabled = std::env::var_os("SAHYADRI_DAA_PROFILE").is_some();
-        let profile_started = profile_enabled.then(std::time::Instant::now);
-
-        static PROFILE_CALLS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-
-        let profile_call =
-            if profile_enabled { Some(PROFILE_CALLS.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1) } else { None };
-
-        let mut profile_segments = 0usize;
-        let mut profile_early_stop = false;
-
-        if params.sample_rate == 0 {
-            return Err(AshwaDaaError::InvalidSampleRate);
-        }
-
-        let window_size_u64 = u64::try_from(params.window_size).map_err(|_| AshwaDaaError::WindowSizeOverflow)?;
-
-        let full_window_size = window_size_u64.checked_mul(params.sample_rate).ok_or(AshwaDaaError::WindowSizeOverflow)?;
-
-        let mut heap: BinaryHeap<Reverse<HeapEntry>> = BinaryHeap::new();
-        let mut seen_past_blocks = HashSet::new();
-        let mut non_daa = HashSet::new();
-
+        // ASHWA_FAST_DAA_SCORE_V1: ASERT difficulty needs no sampled window.
+        // daa_score = chain parent's score + 1 (the parent) + canonical mergeset size.
         let chain_parent = match reader.get_chain_parent(block)? {
             Some(parent) => parent,
             None if block == params.genesis_hash => {
-                return Ok(AshwaDaaWindow { samples: Vec::new(), daa_score: reader.get_daa_score(block)?, mergeset_non_daa: non_daa });
+                return Ok(AshwaDaaWindow { samples: Vec::new(), daa_score: reader.get_daa_score(block)?, mergeset_non_daa: HashSet::new() });
             }
             None => return Err(AshwaDaaError::MissingChainParent(block)),
         };
-
-        // Preserve the existing zero-sized-window behavior: no non-DAA
-        // blocks are filtered because the window builder has no samples.
-        if params.window_size == 0 {
-            let parent_daa = reader.get_daa_score(chain_parent)?;
-            let mergeset = reader.get_ordered_mergeset(block)?;
-
-            let mut unique = HashSet::new();
-            for merge in &mergeset {
-                if *merge == block || *merge == chain_parent || !unique.insert(*merge) {
-                    return Err(AshwaDaaError::DuplicateMergesetBlock(*merge));
-                }
-            }
-
-            let mergeset_count = u64::try_from(mergeset.len()).map_err(|_| AshwaDaaError::DaaScoreOverflow)?;
-            let added = mergeset_count
-                .checked_add(1) // Include the chain parent.
-                .ok_or(AshwaDaaError::DaaScoreOverflow)?;
-
-            return Ok(AshwaDaaWindow {
-                samples: Vec::new(),
-                daa_score: parent_daa.checked_add(added).ok_or(AshwaDaaError::DaaScoreOverflow)?,
-                mergeset_non_daa: HashSet::new(),
-            });
-        }
-
         if chain_parent.is_origin() {
             return Err(AshwaDaaError::InsufficientDaaWindowSize(0));
         }
-
         let parent_daa_score = reader.get_daa_score(chain_parent)?;
-
-        // Legacy sampled-window behavior special-cases a direct genesis
-        // parent: genesis is treated as non-DAA and the window is empty.
-        if chain_parent == params.genesis_hash {
-            non_daa.insert(chain_parent);
-
-            let ordered_mergeset = reader.get_ordered_mergeset(block)?;
-            let mut unique = HashSet::with_capacity(ordered_mergeset.len());
-
-            for merge in &ordered_mergeset {
-                if *merge == block || *merge == chain_parent || !unique.insert(*merge) {
-                    return Err(AshwaDaaError::DuplicateMergesetBlock(*merge));
-                }
-            }
-
-            let mergeset_daa_count = u64::try_from(ordered_mergeset.len()).map_err(|_| AshwaDaaError::DaaScoreOverflow)?;
-
-            let daa_score = parent_daa_score.checked_add(mergeset_daa_count).ok_or(AshwaDaaError::DaaScoreOverflow)?;
-
-            return Ok(AshwaDaaWindow { samples: Vec::new(), daa_score, mergeset_non_daa: non_daa });
-        }
-
-        // Process the candidate's chain parent and canonical mergeset.
-        // Also retain the chain-parent metrics: they bound the cumulative
-        // work of every block in the chain parent's strict past.
-        let (candidate_daa_count, mut cursor_metrics) = Self::process_segment(
-            reader,
-            block,
-            chain_parent,
-            full_window_size,
-            params,
-            true,
-            &mut heap,
-            &mut seen_past_blocks,
-            &mut non_daa,
-        )?;
-        profile_segments += 1;
-
-        let daa_score = parent_daa_score.checked_add(candidate_daa_count).ok_or(AshwaDaaError::DaaScoreOverflow)?;
-
-        // Walk the candidate's chain-parent ancestry. Unlike legacy GHOSTDAG,
-        // Ashwa's chain parent is not assumed to be the maximum-work member of
-        // every mergeset, so this reference version does not early-stop based
-        // on only the chain-parent work value.
-        //
-        // A later optimized version must prove a bound over the entire
-        // canonical mergeset frontier before pruning this traversal.
-        let mut cursor = chain_parent;
-        let mut chain_seen = HashSet::new();
-        chain_seen.insert(block);
-        chain_seen.insert(cursor);
-
-        loop {
-            if cursor == params.genesis_hash {
-                break;
-            }
-
-            // Exact ancestry-pruning bound:
-            //
-            // cumulative_work(cursor) represents the work in cursor's
-            // complete strict past. Every block in that past has its own
-            // cumulative_work bounded by this value.
-            //
-            // The heap retains the greatest `window_size` sample keys.
-            // If its weakest retained sample has strictly more work than
-            // this bound, no older block can displace it. Strict comparison
-            // is required because equal-work blocks can win the hash tie-break.
-            if heap.len() == params.window_size {
-                if let Some(Reverse(minimum)) = heap.peek() {
-                    if minimum.key.cumulative_work > cursor_metrics.cumulative_work {
-                        profile_early_stop = true;
-                        break;
-                    }
-                }
-            }
-
-            let cursor_parent = reader.get_chain_parent(cursor)?.ok_or(AshwaDaaError::MissingChainParent(cursor))?;
-
-            if cursor_parent.is_origin() {
-                if heap.len() < params.window_size {
-                    return Err(AshwaDaaError::InsufficientDaaWindowSize(heap.len()));
-                }
-                break;
-            }
-
-            if cursor_parent == params.genesis_hash {
-                break;
-            }
-
-            if !chain_seen.insert(cursor_parent) {
-                return Err(AshwaDaaError::ChainCycle(cursor_parent));
-            }
-
-            // process_segment returns the next cursor's metrics, avoiding
-            // another RocksDB metrics lookup on the following iteration.
-            let (_, next_cursor_metrics) = Self::process_segment(
-                reader,
-                cursor,
-                cursor_parent,
-                full_window_size,
-                params,
-                false,
-                &mut heap,
-                &mut seen_past_blocks,
-                &mut non_daa,
-            )?;
-            profile_segments += 1;
-
-            cursor = cursor_parent;
-            cursor_metrics = next_cursor_metrics;
-        }
-
-        let mut samples: Vec<AshwaDaaSample> = heap
-            .into_iter()
-            .map(|Reverse(entry)| AshwaDaaSample {
-                hash: entry.key.hash,
-                cumulative_work: entry.key.cumulative_work,
-                timestamp: entry.timestamp,
-                bits: entry.bits,
-            })
-            .collect();
-
-        // Same deterministic ordering as the old sortable-block contract:
-        // work descending, then hash descending.
-        samples.sort_by(|a, b| b.cumulative_work.cmp(&a.cumulative_work).then_with(|| b.hash.cmp(&a.hash)));
-
-        if let (Some(call), Some(started)) = (profile_call, profile_started) {
-            if call % 10 == 0 {
-                log::warn!(
-                    "ASHWA_DAA_PROFILE call={} window={} sample_rate={} elapsed_ms={} segments={} visited={} samples={} early_stop={} daa_score={}",
-                    call,
-                    params.window_size,
-                    params.sample_rate,
-                    started.elapsed().as_millis(),
-                    profile_segments,
-                    seen_past_blocks.len(),
-                    samples.len(),
-                    profile_early_stop,
-                    daa_score,
-                );
+        let ordered_mergeset = reader.get_ordered_mergeset(block)?;
+        let mut unique = HashSet::with_capacity(ordered_mergeset.len());
+        for merge in &ordered_mergeset {
+            if *merge == block || *merge == chain_parent || !unique.insert(*merge) {
+                return Err(AshwaDaaError::DuplicateMergesetBlock(*merge));
             }
         }
-
-        Ok(AshwaDaaWindow { samples, daa_score, mergeset_non_daa: non_daa })
+        let added = u64::try_from(ordered_mergeset.len())
+            .map_err(|_| AshwaDaaError::DaaScoreOverflow)?
+            .checked_add(1)
+            .ok_or(AshwaDaaError::DaaScoreOverflow)?;
+        let daa_score = parent_daa_score.checked_add(added).ok_or(AshwaDaaError::DaaScoreOverflow)?;
+        Ok(AshwaDaaWindow { samples: Vec::new(), daa_score, mergeset_non_daa: HashSet::new() })
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -1164,13 +984,34 @@ pub fn calculate_difficulty_bits<R: AshwaDaaReader>(
 
 /// Preserve the existing sampled past-median-time rule:
 /// average up to 11 timestamps nearest the center of the sorted window.
-pub fn calculate_past_median_time<R: AshwaDaaReader>(reader: &R, block: Hash, window: &AshwaDaaWindow) -> Result<u64, AshwaDaaError> {
-    if window.samples.is_empty() {
-        let parent = reader.get_chain_parent(block)?.unwrap_or(block);
-        return Ok(reader.get_header_time_and_bits(parent)?.0);
+// ASHWA_CHAIN_PMT_V1
+/// Past median time: median timestamp of up to 11 selected-chain ancestors
+/// starting at the chain parent. Constant cost, no sampled window.
+pub fn calculate_past_median_time<R: AshwaDaaReader>(reader: &R, block: Hash, _window: &AshwaDaaWindow) -> Result<u64, AshwaDaaError> {
+    const PMT_CHAIN_SAMPLES: usize = 11;
+    let Some(mut cursor) = reader.get_chain_parent(block)? else {
+        return Ok(reader.get_header_time_and_bits(block)?.0);
+    };
+    let mut timestamps: Vec<u64> = Vec::with_capacity(PMT_CHAIN_SAMPLES);
+    timestamps.push(reader.get_header_time_and_bits(cursor)?.0);
+    while timestamps.len() < PMT_CHAIN_SAMPLES {
+        let parent = match reader.get_chain_parent(cursor) {
+            Ok(Some(parent)) => parent,
+            Ok(None) | Err(StoreError::KeyNotFound(_)) => break,
+            Err(error) => return Err(error.into()),
+        };
+        if parent.is_origin() {
+            break;
+        }
+        match reader.get_header_time_and_bits(parent) {
+            Ok((timestamp, _)) => timestamps.push(timestamp),
+            Err(StoreError::KeyNotFound(_)) => break,
+            Err(error) => return Err(error.into()),
+        }
+        cursor = parent;
     }
-
-    calculate_past_median_time_from_window(window)
+    timestamps.sort_unstable();
+    Ok(timestamps[timestamps.len() / 2])
 }
 
 /// Network hashrate estimator equivalent in shape to the existing
