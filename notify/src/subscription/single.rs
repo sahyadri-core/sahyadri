@@ -3,10 +3,10 @@ use crate::{
     error::Result,
     events::EventType,
     listener::ListenerId,
-    scope::{Scope, RegistryChangedScope, VirtualChainChangedScope},
+    scope::{RegistryChangedScope, Scope, VirtualChainChangedScope},
     subscription::{
-        BroadcastingSingle, Command, DynSubscription, Mutation, MutationOutcome, MutationPolicies, Single, Subscription,
-        RegistryChangedMutationPolicy, context::SubscriptionContext,
+        BroadcastingSingle, Command, DynSubscription, Mutation, MutationOutcome, MutationPolicies, RegistryChangedMutationPolicy,
+        Single, Subscription, context::SubscriptionContext,
     },
 };
 use itertools::Itertools;

@@ -13,9 +13,7 @@ use p3_batch_stark::{prove_batch, verify_batch, BatchProof, ProverData, StarkIns
 use p3_matrix::dense::RowMajorMatrix;
 
 use crate::config::{build_stark_config, SahyadriStarkConfig, F};
-use crate::sahyadrix_pow::blake3_block::{
-    Blake3BlockAir, build_blake3_block_trace, blake3_compress_native,
-};
+use crate::sahyadrix_pow::blake3_block::{blake3_compress_native, build_blake3_block_trace, Blake3BlockAir};
 
 const TOTAL_COLS: usize = 1685;
 
@@ -33,24 +31,30 @@ pub fn compute_chain_n(cv_init: &[u8; 32], blocks: &[[u8; 64]]) -> Vec<[u8; 32]>
 }
 
 /// Pack public inputs for a Blake3 block instance.
-fn pack_public_inputs(
-    cv: &[u8; 32],
-    block: &[u8; 64],
-    output: &[u8; 32],
-) -> Vec<F> {
+fn pack_public_inputs(cv: &[u8; 32], block: &[u8; 64], output: &[u8; 32]) -> Vec<F> {
     let mut pi = Vec::with_capacity(144);
-    for &b in cv { pi.push(F::new(b as u64)); }
-    for &b in block { pi.push(F::new(b as u64)); }
+    for &b in cv {
+        pi.push(F::new(b as u64));
+    }
+    for &b in block {
+        pi.push(F::new(b as u64));
+    }
     // counter = 0 (8 bytes)
-    for _ in 0..8 { pi.push(F::new(0u64)); }
+    for _ in 0..8 {
+        pi.push(F::new(0u64));
+    }
     // block_len = 64 (4 bytes LE)
     pi.push(F::new(64u64));
     pi.push(F::new(0u64));
     pi.push(F::new(0u64));
     pi.push(F::new(0u64));
     // flags = 0 (4 bytes)
-    for _ in 0..4 { pi.push(F::new(0u64)); }
-    for &b in output { pi.push(F::new(b as u64)); }
+    for _ in 0..4 {
+        pi.push(F::new(0u64));
+    }
+    for &b in output {
+        pi.push(F::new(b as u64));
+    }
     assert_eq!(pi.len(), 144);
     pi
 }
@@ -81,10 +85,7 @@ pub struct ChainBatchProof {
 }
 
 /// Prove 100 Blake3 blocks in ONE batched proof.
-pub fn prove_chain_batch(
-    cv_init: &[u8; 32],
-    blocks: &[[u8; 64]],
-) -> ChainBatchProof {
+pub fn prove_chain_batch(cv_init: &[u8; 32], blocks: &[[u8; 64]]) -> ChainBatchProof {
     assert!(!blocks.is_empty(), "batch cannot be empty");
     let config = build_stark_config();
     let air = Blake3BlockAir;
@@ -110,27 +111,14 @@ pub fn prove_chain_batch(
     let instances: Vec<StarkInstance<'_, SahyadriStarkConfig, Blake3BlockAir>> = traces
         .iter()
         .zip(public_inputs.iter())
-        .map(|(trace, pi)| StarkInstance {
-            air: &air,
-            trace,
-            public_values: pi.clone(),
-        })
+        .map(|(trace, pi)| StarkInstance { air: &air, trace, public_values: pi.clone() })
         .collect();
 
-    let prover_data = ProverData::from_instances(&config, &instances)
-        .expect("ProverData::from_instances failed");
+    let prover_data = ProverData::from_instances(&config, &instances).expect("ProverData::from_instances failed");
 
-    let proof = prove_batch(&config, &instances, &prover_data)
-        .expect("prove_batch failed");
+    let proof = prove_batch(&config, &instances, &prover_data).expect("prove_batch failed");
 
-    ChainBatchProof {
-        proof,
-        prover_data,
-        public_inputs,
-        cv_init: *cv_init,
-        blocks: blocks.to_vec(),
-        cvs,
-    }
+    ChainBatchProof { proof, prover_data, public_inputs, cv_init: *cv_init, blocks: blocks.to_vec(), cvs }
 }
 
 /// Verify a 100-block batched proof.
@@ -154,14 +142,7 @@ pub fn verify_chain_batch(batch: &ChainBatchProof) -> bool {
     // CommonData comes from prover_data.common (field name confirmed from smt batch)
     let common = &batch.prover_data.common;
 
-    verify_batch(
-        &config,
-        &airs,
-        &batch.proof,
-        &batch.public_inputs,
-        common,
-    )
-    .is_ok()
+    verify_batch(&config, &airs, &batch.proof, &batch.public_inputs, common).is_ok()
 }
 
 // ═══════════════════════════════════════════════════════════════
@@ -175,12 +156,14 @@ mod tests {
     #[test]
     fn chain_batch_prove_verify() {
         let cv_init = [0x11u8; 32];
-        let blocks: Vec<[u8; 64]> = (0..100).map(|i| {
-            let mut b = [0x22u8; 64];
-            b[0] = (i & 0xFF) as u8;
-            b[1] = ((i >> 8) & 0xFF) as u8;
-            b
-        }).collect();
+        let blocks: Vec<[u8; 64]> = (0..100)
+            .map(|i| {
+                let mut b = [0x22u8; 64];
+                b[0] = (i & 0xFF) as u8;
+                b[1] = ((i >> 8) & 0xFF) as u8;
+                b
+            })
+            .collect();
 
         let batch = prove_chain_batch(&cv_init, &blocks);
         let ok = verify_chain_batch(&batch);
@@ -188,15 +171,17 @@ mod tests {
     }
 
     #[test]
-    #[ignore]  // Slow test — run with --ignored
+    #[ignore] // Slow test — run with --ignored
     fn chain_batch_prove_verify_1000() {
         let cv_init = [0x33u8; 32];
-        let blocks: Vec<[u8; 64]> = (0..1000).map(|i| {
-            let mut b = [0x44u8; 64];
-            b[0] = (i & 0xFF) as u8;
-            b[1] = ((i >> 8) & 0xFF) as u8;
-            b
-        }).collect();
+        let blocks: Vec<[u8; 64]> = (0..1000)
+            .map(|i| {
+                let mut b = [0x44u8; 64];
+                b[0] = (i & 0xFF) as u8;
+                b[1] = ((i >> 8) & 0xFF) as u8;
+                b
+            })
+            .collect();
 
         let batch = prove_chain_batch(&cv_init, &blocks);
         let ok = verify_chain_batch(&batch);

@@ -6,9 +6,11 @@
 //! GF(2^16) — quadratic extension of GF(2^8) with TAU = (0x20 left-shifted).
 
 use crate::frost_gkr::core::tower::{Bit, Block8};
-use crate::frost_gkr::core::{CanonicalDeserialize, CanonicalSerialize, SerializationError, TowerField};
-use serde::{Deserialize, Serialize};
+use crate::frost_gkr::core::{
+    CanonicalDeserialize, CanonicalSerialize, SerializationError, TowerField,
+};
 use core::ops::{Add, AddAssign, Mul, MulAssign, Sub, SubAssign};
+use serde::{Deserialize, Serialize};
 
 #[derive(Copy, Clone, Default, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[repr(transparent)]
@@ -192,4 +194,3 @@ impl From<Block8> for Block16 {
         Self(val.0 as u16)
     }
 }
-

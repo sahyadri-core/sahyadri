@@ -1,5 +1,5 @@
 use super::tx::MempoolTransaction;
-use sahyadri_consensus_core::tx::{TransactionId, RegistryRef};
+use sahyadri_consensus_core::tx::{RegistryRef, TransactionId};
 use std::collections::HashMap;
 
 /// MempoolTransactionCollection maps a transaction id to a mempool transaction

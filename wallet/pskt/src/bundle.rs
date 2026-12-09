@@ -6,7 +6,7 @@ use crate::pskt::{Inner as PSKTInner, PSKT};
 use sahyadri_addresses::{Address, Prefix};
 // use sahyadri_bip32::Prefix;
 use sahyadri_consensus_core::network::{NetworkId, NetworkType};
-use sahyadri_consensus_core::tx::{ScriptPublicKey, RegistryRef, RegistryUnit};
+use sahyadri_consensus_core::tx::{RegistryRef, RegistryUnit, ScriptPublicKey};
 
 use hex;
 use sahyadri_consensus_core::constants::UNACCEPTED_DAA_SCORE;
@@ -90,7 +90,10 @@ impl Bundle {
                 result.push_str(&format!("Input #{:02}\r\n", key_inner + 1));
 
                 if let Some(registry_unit_entry) = &input.registry_unit_entry {
-                    result.push_str(&format!("  amount: {}\r\n", kana_formatter(registry_unit_entry.amount, &NetworkType::from(network_id))));
+                    result.push_str(&format!(
+                        "  amount: {}\r\n",
+                        kana_formatter(registry_unit_entry.amount, &NetworkType::from(network_id))
+                    ));
                     result.push_str(&format!(
                         "  address: {}\r\n",
                         extract_script_pub_key_address(&registry_unit_entry.script_public_key, Prefix::from(network_id))
@@ -234,8 +237,10 @@ pub fn unlock_registry_unit(
         .redeem_script(script_sig.to_vec())
         .build()?;
 
-    let output =
-        OutputBuilder::default().amount(registry_unit_entry.amount - priority_fee_kana).script_public_key(script_public_key.clone()).build()?;
+    let output = OutputBuilder::default()
+        .amount(registry_unit_entry.amount - priority_fee_kana)
+        .script_public_key(script_public_key.clone())
+        .build()?;
 
     let pskt: PSKT<Constructor> = PSKT::<Creator>::default().constructor().input(input).output(output);
     Ok(pskt.into())
@@ -251,10 +256,14 @@ pub fn unlock_registry_unit_outputs_as_batch_transaction_pskb(
 ) -> Result<Bundle, Error> {
     let origin_spk = pay_to_address_script(start_address);
 
-    let registry_unit_entry = RegistryUnit { amount, script_public_key: origin_spk, block_daa_score: UNACCEPTED_DAA_SCORE, is_coinbase: false };
+    let registry_unit_entry =
+        RegistryUnit { amount, script_public_key: origin_spk, block_daa_score: UNACCEPTED_DAA_SCORE, is_coinbase: false };
 
-    let input =
-        InputBuilder::default().registry_unit_entry(registry_unit_entry.to_owned()).sig_op_count(1).redeem_script(script_sig.to_vec()).build()?;
+    let input = InputBuilder::default()
+        .registry_unit_entry(registry_unit_entry.to_owned())
+        .sig_op_count(1)
+        .redeem_script(script_sig.to_vec())
+        .build()?;
 
     let outputs: Vec<Output> = destination_outputs
         .iter()

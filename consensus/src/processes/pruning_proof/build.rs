@@ -1,14 +1,13 @@
 use std::{
     cmp::Reverse,
-    collections::{BinaryHeap, VecDeque},
-    ops::DerefMut,
+    collections::{BTreeMap, BTreeSet, BinaryHeap, HashSet, VecDeque},
     sync::Arc,
 };
 
 use itertools::Itertools;
-use parking_lot::RwLock;
+
 use sahyadri_consensus_core::{
-    BlockHashMap, BlockHashSet, BlockLevel, HashMapCustomHasher, KType,
+    BlockHashMap, BlockHashSet, BlockLevel, HashMapCustomHasher,
     blockhash::{BlockHashes, ORIGIN},
     header::Header,
     pruning::PruningPointProof,
@@ -22,128 +21,57 @@ use crate::{
     model::{
         services::reachability::ReachabilityService,
         stores::{
+            ashwa_metrics::AshwaMetricsStoreReader,
+            ashwa_relations::DbAshwaRelationsStore,
             headers::{HeaderStoreReader, HeaderWithBlockLevel},
             pruning::{PruningProofDescriptor, PruningStoreReader},
-            reachability::{DbReachabilityStore, ReachabilityStoreReader},
             relations::{DbRelationsStore, RelationsStoreReader},
-            sahyadri_consensus::{DbSahyadriConsensusStore, SahyadriConsensusStore, SahyadriConsensusStoreReader},
         },
     },
     processes::{
-        pruning_proof::{ProofInternalError, SahyadriConsensusReaderExt},
-        reachability::inquirer as reachability,
+        ashwa::{AshwaOriginalParentsReader, AshwaShadowRunner},
+        pruning_proof::ProofInternalError,
         relations::RelationsStoreExtensions,
-        sahyadri_consensus::{ordering::SortableBlock, protocol::SahyadriConsensusManager},
     },
 };
 
 use super::{ProofInternalResult, PruningProofManager};
-use crate::model::services::reachability::MTReachabilityService;
 
 #[derive(Clone)]
 struct LevelProofContext {
-    sahyadri_consensus_store: Arc<DbSahyadriConsensusStore>,
+    chain_parents: BTreeMap<Hash, Option<Hash>>,
+    dag_scores: BTreeMap<Hash, u64>,
     tip: Hash,
     root: Hash,
     count: u64,
 }
 
-/// A relations-store reader restricted to the future of a fixed root block (including the root).
-///
-/// Only parents and children that lie within the root’s future are exposed.
-/// This provides a consistent, root-relative view of relations when operating on
-/// proofs or subgraphs confined to that region of the DAG.
-#[derive(Clone)]
-struct FutureIntersectRelations<T: RelationsStoreReader, U: ReachabilityService> {
-    relations_store: T,
-    reachability_service: U,
-    root: Hash,
-}
+impl LevelProofContext {
+    /// Finds the closest chain-parent ancestor at least `depth`
+    /// DAG-score units below the selected tip.
+    fn block_at_depth(&self, depth: u64) -> Option<Hash> {
+        let tip_score = self.dag_scores.get(&self.tip).copied()?;
+        let target_score = tip_score.saturating_sub(depth);
 
-impl<T: RelationsStoreReader, U: ReachabilityService> FutureIntersectRelations<T, U> {
-    fn new(relations_store: T, reachability_service: U, root: Hash) -> Self {
-        Self { relations_store, reachability_service, root }
-    }
-}
+        let mut current = self.tip;
+        let mut visited = BTreeSet::new();
 
-impl<T: RelationsStoreReader, U: ReachabilityService> RelationsStoreReader for FutureIntersectRelations<T, U> {
-    fn get_parents(&self, hash: Hash) -> Result<BlockHashes, StoreError> {
-        self.relations_store.get_parents(hash).map(|hashes| {
-            hashes
-                .iter()
-                .copied()
-                .filter(|&h| self.reachability_service.try_is_dag_ancestor_of(self.root, h).optional().unwrap().unwrap_or(false))
-                .collect_vec()
-                .into()
-        })
-    }
+        loop {
+            if !visited.insert(current) {
+                return None;
+            }
 
-    fn get_children(&self, hash: Hash) -> StoreResult<ReadLock<BlockHashSet>> {
-        assert!(self.reachability_service.is_dag_ancestor_of(self.root, hash), "future(root) invariant violated");
-        self.relations_store.get_children(hash)
-    }
+            let current_score = self.dag_scores.get(&current).copied()?;
 
-    fn has(&self, hash: Hash) -> Result<bool, StoreError> {
-        Ok(self.relations_store.has(hash)? && self.reachability_service.is_dag_ancestor_of(self.root, hash))
-    }
+            if current_score <= target_score {
+                return Some(current);
+            }
 
-    fn counts(&self) -> Result<(usize, usize), StoreError> {
-        unreachable!("not expected to be called in this context")
-    }
-}
-
-/// Utility for creating retry-indexed temporary sahyadri_consensus stores.
-///
-/// Each call to `new_store` returns a fresh temporary `DbSahyadriConsensusStore` for the
-/// given level, using an incrementing retry index to avoid namespace collisions.
-/// This is used when multiple sahyadri_consensus attempts may be required for the same level.
-struct SahyadriConsensusStoreFactory {
-    db: Arc<DB>,
-    cache_policy: CachePolicy,
-    level: BlockLevel,
-    retries: u8,
-}
-
-impl SahyadriConsensusStoreFactory {
-    fn new(db: Arc<DB>, cache_policy: CachePolicy, level: BlockLevel) -> Self {
-        Self { db, cache_policy, level, retries: 0 }
-    }
-
-    /// Creates a fresh temporary sahyadri_consensus store for the next retry attempt
-    fn new_store(&mut self) -> Arc<DbSahyadriConsensusStore> {
-        self.retries += 1;
-        Arc::new(DbSahyadriConsensusStore::new_temp(
-            self.db.clone(),
-            self.level,
-            self.cache_policy,
-            self.cache_policy,
-            self.retries - 1,
-        ))
-    }
-}
-
-/// Utility for creating retry-indexed temporary reachability stores.
-struct ReachabilityStoreFactory {
-    db: Arc<DB>,
-    cache_policy: CachePolicy,
-    level: BlockLevel,
-    retries: u8,
-}
-
-impl ReachabilityStoreFactory {
-    fn new(db: Arc<DB>, cache_policy: CachePolicy, level: BlockLevel) -> Self {
-        Self { db, cache_policy, level, retries: 0 }
-    }
-
-    fn new_store(&mut self) -> Arc<RwLock<DbReachabilityStore>> {
-        self.retries += 1;
-        Arc::new(RwLock::new(DbReachabilityStore::with_block_level_retry(
-            self.db.clone(),
-            self.cache_policy,
-            self.cache_policy,
-            self.level,
-            self.retries - 1,
-        )))
+            match self.chain_parents.get(&current).copied().flatten() {
+                Some(parent) if parent != ORIGIN => current = parent,
+                _ => return Some(self.root),
+            }
+        }
     }
 }
 
@@ -152,85 +80,163 @@ impl PruningProofManager {
     /// collecting the headers in `future(root) ∩ past(tip)` for each level.
     /// Temporary stores are used during construction, and headers are shared (via arcs)
     /// across levels in the final proof.
-    pub(crate) fn build_pruning_point_proof(&self, pp: Hash) -> PruningPointProof {
-        let descriptor = self.pruning_point_store.read().pruning_proof_descriptor().optional().unwrap();
-        if let Some(descriptor) = descriptor.as_ref() {
-            // Use a locally built descriptor (when it matches the current pruning point) for fast reconstruction.
-            // Otherwise, recalculate the descriptor to optimize proof size.
-            if descriptor.pruning_point == pp && !descriptor.external {
-                return self.proof_from_descriptor(descriptor);
-            }
-        }
 
-        let new_descriptor = match pp == self.genesis_hash {
-            true => {
-                // Genesis case - create a proof where all levels hold genesis only
-                let (tips, roots, counts) = (0..=self.max_block_level).map(|_| (self.genesis_hash, self.genesis_hash, 1)).multiunzip();
-                PruningProofDescriptor::new(self.genesis_hash, tips, roots, counts)
-            }
-            false => {
-                // General case
-                self.calc_new_proof(pp, descriptor.as_deref())
-            }
+    pub(crate) fn build_pruning_point_proof(&self, pruning_point: Hash) -> PruningPointProof {
+        let previous_descriptor = self.pruning_point_store.read().pruning_proof_descriptor().optional().unwrap();
+
+        // A descriptor for the current pruning point may have been
+        // created by the former consensus implementation. Rebuild it
+        // instead of treating it as an Ashwa descriptor.
+        let previous_descriptor =
+            previous_descriptor.as_deref().filter(|descriptor| descriptor.pruning_point != pruning_point && !descriptor.external);
+
+        let descriptor = if pruning_point == self.genesis_hash {
+            let (tips, roots, counts) = (0..=self.max_block_level).map(|_| (self.genesis_hash, self.genesis_hash, 1)).multiunzip();
+
+            PruningProofDescriptor::new(self.genesis_hash, tips, roots, counts)
+        } else {
+            self.calc_new_proof(pruning_point, previous_descriptor)
         };
 
-        let proof = self.proof_from_descriptor(&new_descriptor);
-        self.pruning_point_store.write().set_pruning_proof_descriptor(new_descriptor).unwrap();
+        let proof = self.proof_from_descriptor(&descriptor);
+
+        self.pruning_point_store.write().set_pruning_proof_descriptor(descriptor).unwrap();
 
         proof
+    }
+
+    fn ashwa_dag_score(&self, hash: Hash) -> ProofInternalResult<u64> {
+        self.ashwa_metrics_store
+            .get_metrics(hash)
+            .map(|metrics| metrics.dag_score)
+            .map_err(|error| ProofInternalError::NotEnoughHeadersToBuildProof(format!("missing Ashwa metrics for {hash}: {error:?}")))
+    }
+
+    /// Selects the canonical tip of the supplied parent set using
+    /// the locally stored original-parent DAG.
+    fn select_ashwa_tip(&self, candidates: &[Hash]) -> ProofInternalResult<Hash> {
+        if candidates.is_empty() {
+            return Err(ProofInternalError::NotEnoughHeadersToBuildProof(
+                "no reachable parents are available for Ashwa selection".to_string(),
+            ));
+        }
+
+        let candidates = candidates.iter().copied().collect::<BTreeSet<_>>();
+
+        // Remove candidates that are ancestors of other candidates.
+        // The remaining set is the maximal tip set for their combined past.
+        let all_candidates = candidates.iter().copied().collect_vec();
+
+        let maximal_tips = all_candidates
+            .iter()
+            .copied()
+            .filter(|candidate| {
+                !all_candidates
+                    .iter()
+                    .any(|other| candidate != other && self.reachability_service.is_dag_ancestor_of(*candidate, *other))
+            })
+            .collect::<Vec<_>>();
+
+        if maximal_tips.is_empty() {
+            return Err(ProofInternalError::NotEnoughHeadersToBuildProof(
+                "Ashwa parent selection produced no maximal tips".to_string(),
+            ));
+        }
+
+        let max_blocks =
+            std::env::var("SAHYADRI_ASHWA_SHADOW_MAX_BLOCKS").ok().and_then(|value| value.parse::<usize>().ok()).unwrap_or(20_000);
+
+        let max_parent_edges = std::env::var("SAHYADRI_ASHWA_SHADOW_MAX_PARENT_EDGES")
+            .ok()
+            .and_then(|value| value.parse::<usize>().ok())
+            .unwrap_or(100_000);
+
+        let runner = AshwaShadowRunner::new(ORIGIN, max_blocks, max_parent_edges);
+
+        let original_parents = AshwaOriginalParentsReader::new(&*self.ashwa_relations_store);
+
+        let result = runner
+            .run(&original_parents, maximal_tips.iter().copied())
+            .map_err(|error| ProofInternalError::NotEnoughHeadersToBuildProof(format!("Ashwa parent selection failed: {error:?}")))?;
+
+        let selected_tip = result.ordering.selected_tip;
+
+        if !maximal_tips.contains(&selected_tip) {
+            return Err(ProofInternalError::NotEnoughHeadersToBuildProof(
+                "Ashwa selected a block outside the supplied parent set".to_string(),
+            ));
+        }
+
+        Ok(selected_tip)
     }
 
     /// Reconstructs the pruning proof described by `descriptor` by loading headers from storage
     /// and collecting, per level, the blocks in `future(root) ∩ past(tip)`.
     ///
     /// Uses a local header-arc cache to deduplicate headers shared across levels.
+
     fn proof_from_descriptor(&self, descriptor: &PruningProofDescriptor) -> PruningPointProof {
-        // The pruning proof can contain many duplicate headers (across levels), so we use a local cache in order
-        // to make sure we hold a single Arc per header
-        let mut cache: BlockHashMap<Arc<Header>> = BlockHashMap::with_capacity(4 * self.pruning_proof_m as usize);
+        let mut cache = BlockHashMap::<Arc<Header>>::with_capacity(4 * self.pruning_proof_m as usize);
+
         let mut get_header = |hash| cache.entry(hash).or_insert_with_key(|&hash| self.headers_store.get_header(hash).unwrap()).clone();
 
         let (_db_lifetime, temp_db) = sahyadri_database::create_temp_db!(ConnBuilder::default().with_files_limit(10));
+
         let cache_policy = CachePolicy::Count(2 * self.pruning_proof_m as usize);
 
         (0..=self.max_block_level)
             .map(|level| {
-                let level_idx = level as usize;
-                let tip = descriptor.tips[level_idx];
-                let root = descriptor.roots[level_idx];
-                let expected_count = descriptor.counts[level_idx];
+                let index = level as usize;
+                let tip = descriptor.tips[index];
+                let root = descriptor.roots[index];
+                let expected_count = descriptor.counts[index];
 
                 let mut headers = VecDeque::with_capacity(2 * self.pruning_proof_m as usize);
+
                 let mut relations_store = DbRelationsStore::new_temp(temp_db.clone(), level, 0, cache_policy, cache_policy);
 
-                let mut queue = BinaryHeap::<SortableBlock>::new();
+                // Reverse topological traversal. The global Ashwa score
+                // strictly increases from every DAG parent to its child.
+                let mut queue = BinaryHeap::<(u64, Hash)>::new();
                 let mut visited = BlockHashSet::new();
-                queue.push(SortableBlock::new(tip, get_header(tip).blue_work));
 
-                while let Some(SortableBlock { hash: current, .. }) = queue.pop() {
+                let tip_score = self.ashwa_dag_score(tip).unwrap_or_else(|error| panic!("cannot rebuild Ashwa proof: {error}"));
+
+                queue.push((tip_score, tip));
+
+                while let Some((_, current)) = queue.pop() {
                     if !visited.insert(current) {
                         continue;
                     }
 
-                    // We are only interested in the exact diamond future(root) ⋂ past(tip)
                     if !self.reachability_service.is_dag_ancestor_of(root, current) {
                         continue;
                     }
 
                     let header = get_header(current);
+
                     let parents: BlockHashes = self.reachable_parents_at_level(level, &header).collect::<Vec<_>>().into();
+
                     for parent in parents.iter().copied() {
-                        queue.push(SortableBlock::new(parent, get_header(parent).blue_work));
+                        let parent_score =
+                            self.ashwa_dag_score(parent).unwrap_or_else(|error| panic!("missing Ashwa parent metrics: {error}"));
+
+                        queue.push((parent_score, parent));
                     }
+
                     relations_store.insert(current, parents).unwrap();
                 }
 
-                // Bottom-up traversal from root using the relations collected above
-                let mut bottom_up_queue: BinaryHeap<_> = Default::default();
-                let mut bottom_up_visited = BlockHashSet::new();
-                bottom_up_queue.push(Reverse(SortableBlock::new(root, get_header(root).blue_work)));
+                // Emit headers from root to tip.
+                let mut bottom_up_queue = BinaryHeap::<Reverse<(u64, Hash)>>::new();
 
-                while let Some(Reverse(SortableBlock { hash: current, .. })) = bottom_up_queue.pop() {
+                let mut bottom_up_visited = BlockHashSet::new();
+
+                let root_score = self.ashwa_dag_score(root).unwrap_or_else(|error| panic!("missing Ashwa root metrics: {error}"));
+
+                bottom_up_queue.push(Reverse((root_score, root)));
+
+                while let Some(Reverse((_, current))) = bottom_up_queue.pop() {
                     if !bottom_up_visited.insert(current) {
                         continue;
                     }
@@ -241,19 +247,27 @@ impl PruningProofManager {
 
                     headers.push_back(get_header(current));
 
-                    for &child in relations_store.get_children(current).unwrap().read().iter() {
-                        bottom_up_queue.push(Reverse(SortableBlock::new(child, get_header(child).blue_work)));
+                    let children = relations_store.get_children(current).unwrap();
+
+                    let children = children.read().iter().copied().collect_vec();
+
+                    for child in children {
+                        let child_score =
+                            self.ashwa_dag_score(child).unwrap_or_else(|error| panic!("missing Ashwa child metrics: {error}"));
+
+                        bottom_up_queue.push(Reverse((child_score, child)));
                     }
                 }
 
                 assert_eq!(
                     expected_count,
                     headers.len() as u64,
-                    "rebuilt proof level {} count {} does not match the expected descriptor count {}",
+                    "rebuilt Ashwa proof level {} count {} does not match descriptor count {}",
                     level,
                     headers.len(),
-                    expected_count
+                    expected_count,
                 );
+
                 headers.into()
             })
             .collect()
@@ -261,42 +275,47 @@ impl PruningProofManager {
 
     /// Computes level-proof contexts for all levels, processing levels from high to low to satisfy
     /// MLS inter-level constraints, and aggregates the results into a pruning-proof descriptor.
-    fn calc_new_proof(&self, pp: Hash, prev_descriptor: Option<&PruningProofDescriptor>) -> PruningProofDescriptor {
-        let (_db_lifetime, temp_db) = sahyadri_database::create_temp_db!(ConnBuilder::default().with_files_limit(10));
-        let pp_header = self.headers_store.get_header_with_block_level(pp).unwrap();
 
-        let mut level_proof_ctxs: Vec<Option<LevelProofContext>> = vec![None; (self.max_block_level + 1).into()];
+    fn calc_new_proof(&self, pruning_point: Hash, previous_descriptor: Option<&PruningProofDescriptor>) -> PruningProofDescriptor {
+        let (_db_lifetime, temp_db) = sahyadri_database::create_temp_db!(ConnBuilder::default().with_files_limit(10));
+
+        let pp_header = self.headers_store.get_header_with_block_level(pruning_point).unwrap();
+
+        let mut contexts: Vec<Option<LevelProofContext>> = vec![None; self.max_block_level as usize + 1];
 
         for level in (0..=self.max_block_level).rev() {
-            let level_idx = level as usize;
-            let required_block = if level != self.max_block_level {
-                let LevelProofContext { sahyadri_consensus_store: next_level_gd_store, tip: next_level_tip, .. } =
-                    level_proof_ctxs[level_idx + 1].as_ref().unwrap();
+            let index = level as usize;
 
-                let block_at_depth_m_at_next_level = next_level_gd_store
-                    .block_at_depth(*next_level_tip, self.pruning_proof_m)
-                    .map_err(|err| format!("next level: {}, err: {}", level + 1, err))
-                    .unwrap();
-                Some(block_at_depth_m_at_next_level)
+            let required_block = if level != self.max_block_level {
+                let next_context = contexts[index + 1].as_ref().expect("the next proof level must already exist");
+
+                Some(
+                    next_context
+                        .block_at_depth(self.pruning_proof_m)
+                        .unwrap_or_else(|| panic!("Ashwa MLS depth lookup failed for level {}", level + 1,)),
+                )
             } else {
                 None
             };
-            level_proof_ctxs[level_idx] = Some(
-                self.calc_level_proof_context(
+
+            let context = self
+                .calc_level_proof_context(
                     &pp_header,
                     level,
                     required_block,
-                    prev_descriptor.as_ref().map(|d| d.tips[level_idx]),
-                    prev_descriptor.as_ref().map(|d| d.roots[level_idx]),
+                    previous_descriptor.map(|descriptor| descriptor.tips[index]),
+                    previous_descriptor.map(|descriptor| descriptor.roots[index]),
                     temp_db.clone(),
                 )
-                .unwrap_or_else(|e| panic!("calc_level_proof_context failed for level {level}: {e}")),
-            );
+                .unwrap_or_else(|error| panic!("Ashwa proof construction failed at level {}: {}", level, error,));
+
+            contexts[index] = Some(context);
         }
 
-        let (tips, roots, counts) = level_proof_ctxs.into_iter().map(Option::unwrap).map(|l| (l.tip, l.root, l.count)).multiunzip();
+        let (tips, roots, counts) =
+            contexts.into_iter().map(Option::unwrap).map(|context| (context.tip, context.root, context.count)).multiunzip();
 
-        PruningProofDescriptor::new(pp, tips, roots, counts)
+        PruningProofDescriptor::new(pruning_point, tips, roots, counts)
     }
 
     /// Computes a level-proof context by incrementally expanding the level relations subgraph and
@@ -320,187 +339,149 @@ impl PruningProofManager {
     /// MLS (mining-in-log-space) protocol. Since level proofs are computed from higher levels
     /// to lower ones, the caller already has this block available and supplies it here to
     /// constrain root selection and ensure inter-level consistency.
+
     fn calc_level_proof_context(
         &self,
-        pp_header: &HeaderWithBlockLevel,
+        pruning_point_header: &HeaderWithBlockLevel,
         level: BlockLevel,
         required_block: Option<Hash>,
-        prev_tip: Option<Hash>,
-        prev_root: Option<Hash>,
+        previous_tip: Option<Hash>,
+        previous_root: Option<Hash>,
         db: Arc<DB>,
     ) -> ProofInternalResult<LevelProofContext> {
-        // Select the tip at this level:
-        // - If the pruning point level >= level, use it.
-        // - Otherwise, use the approximate selected parent at level.
-        let tip = if pp_header.block_level >= level {
-            pp_header.header.hash
+        let tip = if pruning_point_header.block_level >= level {
+            pruning_point_header.header.hash
         } else {
-            // When advancing from a previous descriptor, require `prev_tip` to lie in the past of the new selected tip.
-            // This preserves monotonicity across successive proofs (see `prev_root` rationale below).
-            //
-            // Note: such a parent always exists because the new pruning point is in the future of previous pruning points.
-            self.reachable_parents_at_level(level, &pp_header.header)
-                .filter(|&p| prev_tip.is_none_or(|prev_tip| self.reachability_service.is_dag_ancestor_of(prev_tip, p)))
-                .map(|p| self.headers_store.get_header(p).expect("reachable"))
-                .max_by_key(|h| SortableBlock::new(h.hash, h.blue_work))
-                .ok_or_else(|| ProofInternalError::NotEnoughHeadersToBuildProof("no reachable parents".to_string()))?
-                .hash
+            let candidates = self
+                .reachable_parents_at_level(level, &pruning_point_header.header)
+                .filter(|parent| previous_tip.is_none_or(|previous| self.reachability_service.is_dag_ancestor_of(previous, *parent)))
+                .collect_vec();
+
+            self.select_ashwa_tip(&candidates)?
         };
 
-        // Base-level blue score of the selected tip, taken directly from the header.
-        // This is distinct from the *locally computed* blue score later derived from
-        // the temporary sahyadri_consensus instance at this level.
-        let tip_header_score = self.headers_store.get_blue_score(tip).unwrap();
+        let tip_dag_score = self.ashwa_dag_score(tip)?;
 
-        // Proof thresholds:
-        // - required_future_size gates root candidacy based on how much future mass a root covers.
-        // - required_base_level_depth is a base-level (header) blue-depth guard: if level 0
-        //   lacks sufficient blues here, we avoid premature sahyadri_consensus attempts.
         let mut required_future_size = 2 * self.pruning_proof_m;
-        let required_base_level_depth = (self.pruning_proof_m as f64 * 2.1) as u64; // ~= 2100 for M=1000
 
-        // If no explicit required block is provided, default to `tip`.
-        // Typically, `required_block` is the block at depth `M` from the *next* level, per the MLS protocol
+        let required_base_level_depth = (self.pruning_proof_m as f64 * 2.1) as u64;
+
         let required = required_block.unwrap_or(tip);
 
-        // Backward traversal from `tip` in reverse-topological order
-        // to maintain consistency for all derived computations.
-        let mut queue = BinaryHeap::<SortableBlock>::new();
+        let mut queue = BinaryHeap::<(u64, Hash)>::new();
         let mut visited = BlockHashSet::new();
-        queue.push(SortableBlock { hash: tip, blue_work: self.headers_store.get_header(tip).unwrap().blue_work });
+
+        queue.push((tip_dag_score, tip));
 
         let cache_policy = CachePolicy::Count(2 * self.pruning_proof_m as usize);
 
-        // A single shared relations store is maintained for the entire search of this level.
         let mut relations_store = DbRelationsStore::new_temp(db.clone(), level, 0, cache_policy, cache_policy);
 
-        // For each visited block, store the size of its (known) future up to `tip`.
         let mut future_sizes_map = BlockHashMap::<u64>::new();
 
-        // Each sahyadri_consensus attempt uses a fresh temp store namespace (indexed internally by `retries`).
-        let mut sahyadri_consensus_factory = SahyadriConsensusStoreFactory::new(db.clone(), cache_policy, level);
-        let mut reachability_factory = ReachabilityStoreFactory::new(db.clone(), cache_policy, level);
-
-        // Track a few high-future-size candidates for a final fallback pass
         let mut best_future_roots = TopK::<(u64, Hash), 8>::new();
 
-        // Try to realize a level-proof from a candidate root
-        let mut try_root = |relations_store: &DbRelationsStore, root: Hash, future_size: u64| -> Option<LevelProofContext> {
-            // Populate sahyadri_consensus for `future(root) ∩ past(tip)` and test depth requirements.
-            let (sahyadri_consensus_store, has_required_block, count) = self.populate_level_proof_sahyadri_consensus_data(
-                relations_store,
-                &mut sahyadri_consensus_factory,
-                &mut reachability_factory,
-                root,
-                tip,
-                required,
-                level,
-                self.sahyadri_consensus_k,
-            );
+        let try_root =
+            |relations: &DbRelationsStore, root: Hash, future_size: u64| -> ProofInternalResult<Option<LevelProofContext>> {
+                let Some((context, has_required_block)) =
+                    self.populate_level_proof_ashwa_data(relations, root, tip, required, level)?
+                else {
+                    return Ok(None);
+                };
 
-            // Realized blue depth for this root, computed from the level-specific sahyadri_consensus
-            let current_level_score = sahyadri_consensus_store.get_blue_score(tip).unwrap();
+                let realized_score = context.dag_scores.get(&tip).copied().ok_or_else(|| {
+                    ProofInternalError::NotEnoughHeadersToBuildProof(format!("Ashwa score for proof tip {tip} is missing"))
+                })?;
 
-            // Log all non-trivial cases
-            if tip != self.genesis_hash {
-                debug!(
-                    "level: {}, future: {}, blue score: {}, count: {}, retries: {}",
-                    level, future_size, current_level_score, count, sahyadri_consensus_factory.retries
-                );
-            }
+                if tip != self.genesis_hash {
+                    debug!(
+                        "Ashwa proof level: {}, future size: {}, DAG score: {}, blocks: {}",
+                        level, future_size, realized_score, context.count,
+                    );
+                }
 
-            // Success:
-            // - Must include the required block (the block at depth M from the next level)
-            // - If root is genesis, required-block inclusion is sufficient
-            // - Otherwise require at least `2M` blue depth at this level
-            if has_required_block && (root == self.genesis_hash || current_level_score >= 2 * self.pruning_proof_m) {
-                Some(LevelProofContext { sahyadri_consensus_store, tip, root, count })
-            } else {
-                None
-            }
-        };
+                let required_score = self.pruning_proof_m.checked_mul(2).ok_or_else(|| {
+                    ProofInternalError::NotEnoughHeadersToBuildProof("pruning proof DAG-score threshold overflow".to_string())
+                })?;
 
-        while let Some(SortableBlock { hash: current, .. }) = queue.pop() {
+                if has_required_block && (root == self.genesis_hash || realized_score >= required_score) {
+                    Ok(Some(context))
+                } else {
+                    Ok(None)
+                }
+            };
+
+        while let Some((current_score, current)) = queue.pop() {
             if !visited.insert(current) {
                 continue;
             }
 
-            if let Some(prev_root) = prev_root {
-                // When advancing from a previous descriptor, use `prev_root` as a boundary for root selection.
-                if !self.reachability_service.is_dag_ancestor_of(prev_root, current) {
+            if let Some(previous_root) = previous_root {
+                if !self.reachability_service.is_dag_ancestor_of(previous_root, current) {
                     continue;
                 }
             }
 
             let header = self.headers_store.get_header(current).unwrap();
 
-            // Collect reachable parents at this level
             let parents: BlockHashes = self.reachable_parents_at_level(level, &header).collect::<Vec<_>>().into();
 
-            // Persist relations for `current`
             relations_store.insert(current, parents.clone()).unwrap();
 
-            trace!("Level: {} | Counting future size of {}", level, current);
             let future_size = self.count_future_size(&relations_store, current, &future_sizes_map);
+
             future_sizes_map.insert(current, future_size);
-            trace!("Level: {} | Hash: {} | Future Size: {}", level, current, future_size);
 
-            // Base-level depth from `tip`, measured using *header* blue scores.
-            let base_level_depth = tip_header_score.saturating_sub(header.blue_score);
+            let base_level_depth = tip_dag_score.saturating_sub(current_score);
 
-            // Root candidacy conditions:
-            // - Must be in the past of `required`
-            // - And one of:
-            //   (a) genesis
-            //   (b) sufficiently large future and sufficiently deep base-level distance
             if self.reachability_service.is_dag_ancestor_of(current, required) {
-                // If the root appears immediately viable, attempt sahyadri_consensus now.
-                // A successful attempt requires ≥ 2M realized blues at this level.
                 if current == self.genesis_hash
                     || (future_size >= required_future_size && base_level_depth >= required_base_level_depth)
                 {
-                    let root = current;
-                    if let Some(level_ctx) = try_root(&relations_store, root, future_size) {
-                        return Ok(level_ctx);
+                    if let Some(context) = try_root(&relations_store, current, future_size)? {
+                        return Ok(context);
                     }
 
-                    // Large enough future with insufficient blue depth implies reds; increase the
-                    // future-size threshold and retry further in the past.
-                    required_future_size = (required_future_size as f64 * 1.1) as u64;
+                    required_future_size = ((required_future_size as f64 * 1.1) as u64).max(required_future_size.saturating_add(1));
                 } else if future_size >= 2 * self.pruning_proof_m {
-                    // Minimum precondition for reaching ≥ 2M blues is future_size ≥ 2M.
-                    // Defer sahyadri_consensus and keep as a fallback candidate.
                     best_future_roots.push((future_size, current));
                 }
             }
 
-            // Continue expanding the backward traversal.
-            for &p in parents.iter() {
-                queue.push(SortableBlock { hash: p, blue_work: self.headers_store.get_header(p).unwrap().blue_work });
+            for parent in parents.iter().copied() {
+                if parent == ORIGIN {
+                    continue;
+                }
+
+                let parent_score = self.ashwa_dag_score(parent)?;
+
+                if parent_score >= current_score {
+                    return Err(ProofInternalError::NotEnoughHeadersToBuildProof(format!(
+                        "Ashwa DAG score is not increasing from parent {parent} to block {current}",
+                    )));
+                }
+
+                queue.push((parent_score, parent));
             }
         }
 
-        // Use the previous proof's root as the fallback anchor when progressing proofs.
-        // With a fixed root, sahyadri_consensus selection is deterministic, and if the new tip is in the future of the
-        // previous tip then blue score/work can only increase — so once the 2M (or genesis) invariant holds,
-        // it continues to hold for all future progressions.
-        if let Some(root) = prev_root {
-            let future_size = *future_sizes_map.get(&root).expect("exhausted traversal");
-            if let Some(level_ctx) = try_root(&relations_store, root, future_size) {
-                return Ok(level_ctx);
+        if let Some(previous_root) = previous_root {
+            if let Some(future_size) = future_sizes_map.get(&previous_root).copied() {
+                if let Some(context) = try_root(&relations_store, previous_root, future_size)? {
+                    return Ok(context);
+                }
             }
         }
 
-        // Final fallback: give a last chance to a few high-future-size roots.
-        // This is only needed for migrating nodes without a stored descriptor yet, and can be removed
-        // once all nodes persist descriptors (along with the whole top-k fallback path).
         for (future_size, root) in best_future_roots.into_sorted_iter_ascending().collect_vec().into_iter().rev() {
-            if let Some(level_ctx) = try_root(&relations_store, root, future_size) {
-                return Ok(level_ctx);
+            if let Some(context) = try_root(&relations_store, root, future_size)? {
+                return Ok(context);
             }
         }
 
-        panic!("Failed to find sufficient root for level {level} after exhausting all known headers.");
+        Err(ProofInternalError::NotEnoughHeadersToBuildProof(format!(
+            "no Ashwa proof root satisfies the MLS requirements at level {level}",
+        )))
     }
 
     /// Given a current hash, count the blocks in its future.
@@ -560,108 +541,187 @@ impl PruningProofManager {
         count
     }
 
-    /// Forward-traverses from `root` toward `tip`, and inserts sahyadri_consensus data for each visited block.
-    ///
-    /// Traversal is restricted to `future(root) ∩ past(tip)` (i.e., blocks in the antipast of `tip` are ignored).
-    /// Returns `true` iff `required_block` was encountered during traversal.
-    fn populate_level_proof_sahyadri_consensus_data(
+    fn populate_level_proof_ashwa_data(
         &self,
         relations_store: &DbRelationsStore,
-        sahyadri_consensus_factory: &mut SahyadriConsensusStoreFactory,
-        reachability_factory: &mut ReachabilityStoreFactory,
         root: Hash,
         tip: Hash,
         required_block: Hash,
         level: BlockLevel,
-        sahyadri_consensus_k: KType,
-    ) -> (Arc<DbSahyadriConsensusStore>, bool, u64) {
-        debug!("Populating GD for root {} at level {} (retry {})", root, level, sahyadri_consensus_factory.retries.saturating_sub(1));
+    ) -> ProofInternalResult<Option<(LevelProofContext, bool)>> {
+        if root != tip && !self.reachability_service.is_dag_ancestor_of(root, tip) {
+            return Ok(None);
+        }
 
-        let sahyadri_consensus_store = sahyadri_consensus_factory.new_store();
-        let reachability_store = reachability_factory.new_store();
-        let reachability_service = MTReachabilityService::new(reachability_store.clone());
+        // Collect the exact root-relative subgraph that lies in the
+        // past of the selected tip.
+        let mut included = BTreeSet::new();
+        let mut queue = VecDeque::from([root]);
 
-        // Init reachability with ORIGIN and add root as its only child
-        reachability::init(reachability_store.write().deref_mut()).unwrap();
-        reachability::add_block(reachability_store.write().deref_mut(), root, ORIGIN, &mut [].into_iter()).unwrap();
+        while let Some(current) = queue.pop_front() {
+            if included.contains(&current) {
+                continue;
+            }
 
-        // Restrict relations to `future(root)` via level reachability
-        let relations_view = FutureIntersectRelations::new(relations_store, reachability_service.clone(), root);
+            if current != root && current != tip && !self.reachability_service.is_dag_ancestor_of(current, tip) {
+                continue;
+            }
 
-        // Create a sahyadri_consensus manager over the restricted relations view
-        let sahyadri_consensus_manager = SahyadriConsensusManager::with_level(
-            root,
-            sahyadri_consensus_k,
-            sahyadri_consensus_store.clone(),
-            &relations_view,
-            self.headers_store.clone(),
-            reachability_service.clone(),
-            level,
-            self.max_block_level,
+            included.insert(current);
+
+            let children = relations_store.get_children(current).unwrap();
+
+            let children = children.read().iter().copied().collect_vec();
+
+            queue.extend(children);
+        }
+
+        if !included.contains(&tip) {
+            return Ok(None);
+        }
+
+        // Every block in the local graph must have a complete parent
+        // record. The proof root becomes the local context genesis.
+        let (_db_lifetime, ashwa_db) = sahyadri_database::create_temp_db!(ConnBuilder::default().with_files_limit(10));
+
+        let cache_policy = CachePolicy::Count(2 * self.pruning_proof_m as usize);
+
+        let ashwa_relations = DbAshwaRelationsStore::new(ashwa_db, cache_policy);
+
+        ashwa_relations.insert(ORIGIN, BlockHashes::new(Vec::new())).map_err(|error| {
+            ProofInternalError::NotEnoughHeadersToBuildProof(format!("cannot initialise local Ashwa origin: {error:?}"))
+        })?;
+
+        ashwa_relations.insert(root, BlockHashes::new(vec![ORIGIN])).map_err(|error| {
+            ProofInternalError::NotEnoughHeadersToBuildProof(format!("cannot initialise local Ashwa root: {error:?}"))
+        })?;
+
+        for block in included.iter().copied() {
+            if block == root {
+                continue;
+            }
+
+            let parents = relations_store.get_parents(block).map_err(|error| {
+                ProofInternalError::NotEnoughHeadersToBuildProof(format!("missing level parents for {block}: {error:?}"))
+            })?;
+
+            let local_parents = parents.iter().copied().filter(|parent| included.contains(parent)).collect::<Vec<_>>();
+
+            if local_parents.is_empty() {
+                return Err(ProofInternalError::NotEnoughHeadersToBuildProof(format!(
+                    "block {block} has no parent inside the Ashwa proof context",
+                )));
+            }
+
+            ashwa_relations.insert(block, BlockHashes::new(local_parents)).map_err(|error| {
+                ProofInternalError::NotEnoughHeadersToBuildProof(format!("cannot store Ashwa parents for {block}: {error:?}"))
+            })?;
+        }
+
+        let max_blocks =
+            std::env::var("SAHYADRI_ASHWA_SHADOW_MAX_BLOCKS").ok().and_then(|value| value.parse::<usize>().ok()).unwrap_or(20_000);
+
+        let max_parent_edges = std::env::var("SAHYADRI_ASHWA_SHADOW_MAX_PARENT_EDGES")
+            .ok()
+            .and_then(|value| value.parse::<usize>().ok())
+            .unwrap_or(100_000);
+
+        let runner = AshwaShadowRunner::new(ORIGIN, max_blocks, max_parent_edges);
+
+        let original_parents = AshwaOriginalParentsReader::new(&ashwa_relations);
+
+        // Only the chain-parent path is needed for MLS depth. Query each
+        // block in its own inclusive-past context because DAGKnight ranks
+        // are contextual and must not be copied from a different tip.
+        let mut path = Vec::<(Hash, Hash, u64)>::new();
+        let mut visited = HashSet::new();
+        let mut current = tip;
+
+        while current != root {
+            if !visited.insert(current) {
+                return Err(ProofInternalError::NotEnoughHeadersToBuildProof(format!(
+                    "cycle in Ashwa proof chain-parent path at {current}",
+                )));
+            }
+
+            let results = runner.run_with_block_consensus(&original_parents, [tip], [current]).map_err(|error| {
+                ProofInternalError::NotEnoughHeadersToBuildProof(
+                    format!("DAGKnight could not order proof block {current}: {error:?}",),
+                )
+            })?;
+
+            let result = results.get(&current).ok_or_else(|| {
+                ProofInternalError::NotEnoughHeadersToBuildProof(format!("DAGKnight result for proof block {current} is missing",))
+            })?;
+
+            let chain_parent = match result.chain_parent {
+                Some(parent) if parent != ORIGIN => parent,
+                _ => return Ok(None),
+            };
+
+            if !included.contains(&chain_parent) {
+                return Ok(None);
+            }
+
+            let mut merge_blocks = BTreeSet::new();
+
+            for merge in result.ordered_mergeset.iter().copied() {
+                if merge == current || merge == chain_parent || !included.contains(&merge) || !merge_blocks.insert(merge) {
+                    return Err(ProofInternalError::NotEnoughHeadersToBuildProof(format!(
+                        "invalid canonical ORDER-DAG mergeset for {current}",
+                    )));
+                }
+            }
+
+            let merge_count = u64::try_from(merge_blocks.len()).map_err(|_| {
+                ProofInternalError::NotEnoughHeadersToBuildProof("Ashwa mergeset size does not fit in u64".to_string())
+            })?;
+
+            path.push((current, chain_parent, merge_count));
+            current = chain_parent;
+        }
+
+        // The root is the zero-score boundary of this proof context.
+        // Descendant scores are derived from the canonical chain parent
+        // and the size of each block's ORDER-DAG mergeset.
+        let mut chain_parents = BTreeMap::new();
+        let mut dag_scores = BTreeMap::new();
+
+        chain_parents.insert(root, None);
+        dag_scores.insert(root, 0u64);
+
+        for (block, parent, merge_count) in path.into_iter().rev() {
+            let parent_score = dag_scores.get(&parent).copied().ok_or_else(|| {
+                ProofInternalError::NotEnoughHeadersToBuildProof(format!("Ashwa score for chain parent {parent} is missing",))
+            })?;
+
+            let increment = merge_count
+                .checked_add(1)
+                .ok_or_else(|| ProofInternalError::NotEnoughHeadersToBuildProof("Ashwa DAG score increment overflow".to_string()))?;
+
+            let score = parent_score
+                .checked_add(increment)
+                .ok_or_else(|| ProofInternalError::NotEnoughHeadersToBuildProof("Ashwa DAG score overflow".to_string()))?;
+
+            chain_parents.insert(block, Some(parent));
+            dag_scores.insert(block, score);
+        }
+
+        if !dag_scores.contains_key(&tip) {
+            return Ok(None);
+        }
+
+        let count = u64::try_from(included.len())
+            .map_err(|_| ProofInternalError::NotEnoughHeadersToBuildProof("proof context size does not fit in u64".to_string()))?;
+
+        let has_required_block = included.contains(&required_block);
+
+        debug!(
+            "Built Ashwa proof context at level {}: root {}, tip {}, blocks {}, DAG score {}",
+            level, root, tip, count, dag_scores[&tip],
         );
 
-        // No need to initialize origin since we have a single root
-        sahyadri_consensus_store.insert(root, Arc::new(sahyadri_consensus_manager.genesis_sahyadri_consensus_data())).unwrap();
-
-        // Bottom-up topological traversal from `root` toward `tip`
-        let mut queue: BinaryHeap<_> = Default::default();
-        let mut visited = BlockHashSet::new();
-        let mut count = 1; // counting root
-        for child in relations_view.get_children(root).unwrap().read().iter().copied() {
-            queue.push(Reverse(SortableBlock { hash: child, blue_work: self.headers_store.get_header(child).unwrap().blue_work }));
-        }
-
-        let mut has_required_block = root == required_block;
-        let mut reachability_tip = root;
-
-        while let Some(Reverse(SortableBlock { hash: current, .. })) = queue.pop() {
-            if !visited.insert(current) {
-                continue;
-            }
-
-            // We only care about `future(root) ∩ past(tip)`
-            if !self.reachability_service.is_dag_ancestor_of(current, tip) {
-                continue;
-            }
-
-            has_required_block |= current == required_block;
-            count += 1;
-
-            let parents = relations_view.get_parents(current).unwrap();
-            assert!(!parents.is_empty(), "non-root blocks must have parents");
-
-            let sahyadri_consensus_data = Arc::new(sahyadri_consensus_manager.sahyadri_consensus(parents.as_slice()));
-            sahyadri_consensus_store.insert(current, sahyadri_consensus_data.clone()).unwrap();
-
-            reachability_tip = sahyadri_consensus_manager.find_selected_parent([reachability_tip, current]);
-
-            let mut level_reachability = reachability_store.write();
-            let mut reachability_mergeset = sahyadri_consensus_data
-                .unordered_mergeset_without_selected_parent()
-                .filter(|hash| level_reachability.has(*hash).unwrap())
-                .collect_vec()
-                .into_iter();
-
-            reachability::add_block(
-                level_reachability.deref_mut(),
-                current,
-                sahyadri_consensus_data.selected_parent,
-                &mut reachability_mergeset,
-            )
-            .unwrap();
-
-            if current == reachability_tip {
-                reachability::hint_virtual_selected_parent(level_reachability.deref_mut(), current).unwrap();
-            }
-            drop(level_reachability);
-
-            for child in relations_view.get_children(current).unwrap().read().iter().copied() {
-                queue.push(Reverse(SortableBlock { hash: child, blue_work: self.headers_store.get_header(child).unwrap().blue_work }));
-            }
-        }
-
-        // Returned for sanity testing by the caller
-        (sahyadri_consensus_store, has_required_block, count)
+        Ok(Some((LevelProofContext { chain_parents, dag_scores, tip, root, count }, has_required_block)))
     }
 
     /// Returns the header's parents at `level` that are reachable according to the reachability service,
@@ -682,5 +742,58 @@ impl PruningProofManager {
             // Filtering by header existence alone is not enough: we may store headers of past pruning points,
             // but those are not part of the reachable DAG for proof purposes.
             .filter(|&p| self.reachability_service.has_reachability_data(p))
+    }
+}
+
+#[cfg(test)]
+mod ashwa_level_context_tests {
+    use super::*;
+
+    fn hash(value: u64) -> Hash {
+        Hash::from(value)
+    }
+
+    #[test]
+    fn proof_depth_follows_chain_parent_scores() {
+        let root = hash(1);
+        let first = hash(2);
+        let second = hash(3);
+        let tip = hash(4);
+
+        let context = LevelProofContext {
+            chain_parents: BTreeMap::from([(root, None), (first, Some(root)), (second, Some(first)), (tip, Some(second))]),
+            dag_scores: BTreeMap::from([(root, 0), (first, 1), (second, 3), (tip, 5)]),
+            tip,
+            root,
+            count: 4,
+        };
+
+        assert_eq!(context.block_at_depth(0), Some(tip));
+        assert_eq!(context.block_at_depth(2), Some(second));
+        assert_eq!(context.block_at_depth(5), Some(root));
+        assert_eq!(context.block_at_depth(20), Some(root));
+    }
+
+    #[test]
+    fn proof_depth_does_not_follow_a_parallel_branch() {
+        let root = hash(11);
+        let selected_parent = hash(12);
+        let parallel_block = hash(13);
+        let tip = hash(14);
+
+        let context = LevelProofContext {
+            chain_parents: BTreeMap::from([
+                (root, None),
+                (selected_parent, Some(root)),
+                (parallel_block, Some(root)),
+                (tip, Some(selected_parent)),
+            ]),
+            dag_scores: BTreeMap::from([(root, 0), (selected_parent, 1), (parallel_block, 1), (tip, 4)]),
+            tip,
+            root,
+            count: 4,
+        };
+
+        assert_eq!(context.block_at_depth(3), Some(selected_parent),);
     }
 }

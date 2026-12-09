@@ -58,13 +58,15 @@ pub const COL_OUTPUT_BASE: usize = P2B_WIDTH + 4;
 pub struct SpongePermuteBusAir;
 
 impl<F> BaseAir<F> for SpongePermuteBusAir {
-    fn width(&self) -> usize { WIDTH }
-    fn num_public_values(&self) -> usize { 0 }
+    fn width(&self) -> usize {
+        WIDTH
+    }
+    fn num_public_values(&self) -> usize {
+        0
+    }
 }
 
-impl<AB: AirBuilder<F = BinaryField128> + BusInteractionBuilder> Air<AB>
-    for SpongePermuteBusAir
-{
+impl<AB: AirBuilder<F = BinaryField128> + BusInteractionBuilder> Air<AB> for SpongePermuteBusAir {
     fn eval(&self, b: &mut AB) {
         Poseidon2bAir.eval(b);
 
@@ -120,8 +122,14 @@ impl<AB: AirBuilder<F = BinaryField128> + BusInteractionBuilder> Air<AB>
             SC_SPONGE_PERMUTE,
             BusDirection::Push,
             [
-                s[0].clone(), s[1].clone(), s[2].clone(), s[3].clone(),
-                ns[0].clone(), ns[1].clone(), ns[2].clone(), ns[3].clone(),
+                s[0].clone(),
+                s[1].clone(),
+                s[2].clone(),
+                s[3].clone(),
+                ns[0].clone(),
+                ns[1].clone(),
+                ns[2].clone(),
+                ns[3].clone(),
             ],
             BusActivation::Boolean(active),
         );

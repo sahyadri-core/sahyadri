@@ -164,22 +164,30 @@ pub fn ntt_simd(a: &mut [i32; N]) {
     #[cfg(target_arch = "aarch64")]
     {
         // NEON is always available on AArch64
-        unsafe { ntt_neon(a); }
+        unsafe {
+            ntt_neon(a);
+        }
         return;
     }
     #[allow(unreachable_code)]
-    { crate::ntt::ntt(a); }
+    {
+        crate::ntt::ntt(a);
+    }
 }
 
 /// Runtime-detected inverse NTT dispatch (AArch64).
 pub fn invntt_simd(a: &mut [i32; N]) {
     #[cfg(target_arch = "aarch64")]
     {
-        unsafe { invntt_neon(a); }
+        unsafe {
+            invntt_neon(a);
+        }
         return;
     }
     #[allow(unreachable_code)]
-    { crate::ntt::invntt_tomont(a); }
+    {
+        crate::ntt::invntt_tomont(a);
+    }
 }
 
 #[cfg(test)]

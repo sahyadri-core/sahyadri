@@ -85,10 +85,7 @@ mod tests {
     }
 
     /// Build a well-formed Merkle path trace for the given tree and leaf index.
-    fn build_valid(
-        tree: &MerkleTree,
-        leaf_idx: usize,
-    ) -> (RowMajorMatrix<BinaryField128>, Vec<BinaryField128>) {
+    fn build_valid(tree: &MerkleTree, leaf_idx: usize) -> (RowMajorMatrix<BinaryField128>, Vec<BinaryField128>) {
         let depth = tree.depth();
         let mut rows = Vec::with_capacity(depth * WIDTH);
         let mut curr = tree.leaves[leaf_idx];
@@ -111,10 +108,7 @@ mod tests {
         }
 
         let root = tree.root();
-        (
-            RowMajorMatrix::new(rows, WIDTH),
-            vec![root],
-        )
+        (RowMajorMatrix::new(rows, WIDTH), vec![root])
     }
 
     #[test]

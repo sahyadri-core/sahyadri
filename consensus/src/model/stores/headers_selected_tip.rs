@@ -1,4 +1,4 @@
-use crate::processes::sahyadri_consensus::ordering::SortableBlock;
+use crate::processes::sortable_block::SortableBlock;
 use rocksdb::WriteBatch;
 use sahyadri_database::prelude::DB;
 use sahyadri_database::prelude::StoreResult;

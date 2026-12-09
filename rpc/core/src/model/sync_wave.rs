@@ -17,6 +17,8 @@ pub struct RpcSyncWaveMetadata {
     pub total_did_states: u64,
     pub chunk_size: u32,
     pub total_chunks: u32,
+    #[serde(default)]
+    pub chain_proof_wire: Option<Vec<u8>>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, BorshSerialize, BorshDeserialize)]
@@ -91,6 +93,7 @@ impl Serializer for RpcSyncWaveMetadata {
         store!(u64, &self.total_did_states, writer)?;
         store!(u32, &self.chunk_size, writer)?;
         store!(u32, &self.total_chunks, writer)?;
+        store!(Option<Vec<u8>>, &self.chain_proof_wire, writer)?;
         Ok(())
     }
 }
@@ -106,6 +109,7 @@ impl Deserializer for RpcSyncWaveMetadata {
             total_did_states: load!(u64, reader)?,
             chunk_size: load!(u32, reader)?,
             total_chunks: load!(u32, reader)?,
+            chain_proof_wire: load!(Option<Vec<u8>>, reader)?,
         })
     }
 }
@@ -146,10 +150,7 @@ impl Serializer for DownloadSyncWaveChunkRequest {
 
 impl Deserializer for DownloadSyncWaveChunkRequest {
     fn deserialize<R: std::io::Read>(reader: &mut R) -> std::io::Result<Self> {
-        Ok(Self {
-            block_hash: load!(RpcHash, reader)?,
-            chunk_index: load!(u32, reader)?,
-        })
+        Ok(Self { block_hash: load!(RpcHash, reader)?, chunk_index: load!(u32, reader)? })
     }
 }
 
@@ -164,11 +165,6 @@ impl Serializer for DownloadSyncWaveChunkResponse {
 
 impl Deserializer for DownloadSyncWaveChunkResponse {
     fn deserialize<R: std::io::Read>(reader: &mut R) -> std::io::Result<Self> {
-        Ok(Self {
-            data: load!(Vec<u8>, reader)?,
-            chunk_index: load!(u32, reader)?,
-            total_chunks: load!(u32, reader)?,
-        })
+        Ok(Self { data: load!(Vec<u8>, reader)?, chunk_index: load!(u32, reader)?, total_chunks: load!(u32, reader)? })
     }
 }
-

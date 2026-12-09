@@ -17,16 +17,16 @@ mod imports;
 mod input;
 mod outpoint;
 mod output;
+mod registry_unit;
 pub mod result;
 mod serializable;
 mod transaction;
-mod registry_unit;
 pub use input::*;
 pub use outpoint::*;
 pub use output::*;
+pub use registry_unit::*;
 pub use serializable::*;
 pub use transaction::*;
-pub use registry_unit::*;
 
 cfg_if::cfg_if! {
     if #[cfg(feature = "wasm32-sdk")] {

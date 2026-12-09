@@ -2,7 +2,7 @@ use super::{error::ConversionError, option::TryIntoOptionEx};
 use crate::pb as protowire;
 use sahyadri_consensus_core::{
     subnets::SubnetworkId,
-    tx::{ScriptPublicKey, Transaction, TransactionId, TransactionInput, RegistryRef, TransactionOutput, RegistryUnit},
+    tx::{RegistryRef, RegistryUnit, ScriptPublicKey, Transaction, TransactionId, TransactionInput, TransactionOutput},
 };
 use sahyadri_hashes::Hash;
 

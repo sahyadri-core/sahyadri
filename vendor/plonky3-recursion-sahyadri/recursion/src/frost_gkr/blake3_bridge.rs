@@ -11,12 +11,11 @@
 //!     --import_native--> [NativeBinaryMultiStarkInput]
 //!     --layer.prove--> [RecursionOutput<SC>] ← O(1)
 
-
 use p3_binary_field::BinaryField128;
-use p3_matrix::dense::RowMajorMatrix;
 use p3_matrix::Matrix;
+use p3_matrix::dense::RowMajorMatrix;
 
-use super::blake3_multi_stark::{build_blake3_trace, Blake3MultiStarkError, Blake3Params};
+use super::blake3_multi_stark::{Blake3MultiStarkError, Blake3Params, build_blake3_trace};
 
 /// Raw Blake3 binary trace width (vendor constant).
 pub const RAW_WIDTH: usize = 11_536;
@@ -90,10 +89,7 @@ pub fn build_padded_blake3_trace(
 }
 
 /// Top-level prove — bridge implementation lands in A2.3c.
-pub fn prove_blake3_compression(
-    cv_in: [u8; 32],
-    block: [u8; 64],
-) -> Result<(), Blake3BridgeError> {
+pub fn prove_blake3_compression(cv_in: [u8; 32], block: [u8; 64]) -> Result<(), Blake3BridgeError> {
     let _padded = build_padded_blake3_trace(cv_in, block)?;
     Err(Blake3BridgeError::NotYetWired(
         "A2.3c: MultiStarkProof::prove with concrete Blake3BinaryConfig",
@@ -101,9 +97,7 @@ pub fn prove_blake3_compression(
 }
 
 /// Bridge to recursive config SC — bridge body lands in A2.3d.
-pub fn bridge_to_recursive<SC>(
-    _proof_bytes: &[u8],
-) -> Result<(), Blake3BridgeError>
+pub fn bridge_to_recursive<SC>(_proof_bytes: &[u8]) -> Result<(), Blake3BridgeError>
 where
     SC: p3_uni_stark::StarkGenericConfig + Send + Sync + Clone + 'static,
 {

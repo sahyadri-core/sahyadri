@@ -65,7 +65,7 @@ fn domain_point(j: u128) -> F {
 ///
 /// Computed once natively at AIR construction.
 pub struct CompressedSumcheckAir {
-    lagrange: [[F; DOMAIN_LEN]; DOMAIN_LEN],  // [i][k]: coeff of x^k in L_i
+    lagrange: [[F; DOMAIN_LEN]; DOMAIN_LEN], // [i][k]: coeff of x^k in L_i
 }
 
 impl CompressedSumcheckAir {
@@ -81,7 +81,9 @@ impl CompressedSumcheckAir {
             let mut denom = F::ONE;
 
             for j in 0..DOMAIN_LEN {
-                if i == j { continue; }
+                if i == j {
+                    continue;
+                }
                 let j_f = domain_point(j as u128);
                 let i_plus_j = domain_point(i as u128) + j_f;
                 denom = denom * i_plus_j;
@@ -92,8 +94,12 @@ impl CompressedSumcheckAir {
                 for k in 0..=deg + 1 {
                     if k < DOMAIN_LEN {
                         let mut v = F::ZERO;
-                        if k >= 1 { v = v + poly[k - 1]; }
-                        if k <= deg { v = v + j_f * poly[k]; }
+                        if k >= 1 {
+                            v = v + poly[k - 1];
+                        }
+                        if k <= deg {
+                            v = v + j_f * poly[k];
+                        }
                         new_poly[k] = v;
                     }
                 }
@@ -112,8 +118,12 @@ impl CompressedSumcheckAir {
 }
 
 impl<Fb> BaseAir<Fb> for CompressedSumcheckAir {
-    fn width(&self) -> usize { WIDTH }
-    fn num_public_values(&self) -> usize { NUM_PUBLIC }
+    fn width(&self) -> usize {
+        WIDTH
+    }
+    fn num_public_values(&self) -> usize {
+        NUM_PUBLIC
+    }
 }
 
 impl<AB: AirBuilder<F = BinaryField128>> Air<AB> for CompressedSumcheckAir {
@@ -125,10 +135,10 @@ impl<AB: AirBuilder<F = BinaryField128>> Air<AB> for CompressedSumcheckAir {
         let cur = main.current_slice();
         let next = main.next_slice();
 
-        let e0: AB::Expr = cur[COL_EVALS0].into();  // h(0)
-        let e1: AB::Expr = cur[COL_EVALS1].into();  // h(2)
-        let e2: AB::Expr = cur[COL_EVALS2].into();  // h(3)
-        let e3: AB::Expr = cur[COL_EVALS3].into();  // h(4)
+        let e0: AB::Expr = cur[COL_EVALS0].into(); // h(0)
+        let e1: AB::Expr = cur[COL_EVALS1].into(); // h(2)
+        let e2: AB::Expr = cur[COL_EVALS2].into(); // h(3)
+        let e3: AB::Expr = cur[COL_EVALS3].into(); // h(4)
         let running_in: AB::Expr = cur[COL_RUNNING_IN].into();
         let running_out: AB::Expr = cur[COL_RUNNING_OUT].into();
         let alpha: AB::Expr = cur[COL_CHALLENGE].into();
@@ -146,16 +156,16 @@ impl<AB: AirBuilder<F = BinaryField128>> Air<AB> for CompressedSumcheckAir {
 
         // Build h(0)..h(4) expressions
         let h: [AB::Expr; 5] = [
-            e0.clone(),                              // h(0)
-            running_in.clone() + e0.clone(),         // h(1) = running_in + h(0)
-            e1,                                       // h(2)
-            e2,                                       // h(3)
-            e3,                                       // h(4)
+            e0.clone(),                      // h(0)
+            running_in.clone() + e0.clone(), // h(1) = running_in + h(0)
+            e1,                              // h(2)
+            e2,                              // h(3)
+            e3,                              // h(4)
         ];
 
         // C3: running_out = p(alpha) = sum_k alpha^k * (sum_i h_i * coeffs[i][k])
         let mut p_alpha: AB::Expr = zero.into();
-        let mut alpha_pow: AB::Expr = one.into();  // alpha^0 = 1
+        let mut alpha_pow: AB::Expr = one.into(); // alpha^0 = 1
         for k in 0..DOMAIN_LEN {
             let mut ck: AB::Expr = zero.into();
             for i in 0..DOMAIN_LEN {
@@ -197,7 +207,9 @@ mod tests {
     use p3_air::check_constraints;
     use p3_matrix::dense::RowMajorMatrix;
 
-    fn blk(n: u128) -> F { F::from_le_bytes(n.to_le_bytes()) }
+    fn blk(n: u128) -> F {
+        F::from_le_bytes(n.to_le_bytes())
+    }
 
     /// Native Lagrange interpolation for test data generation.
     fn lagrange_eval(h: [F; 5], alpha: F) -> F {
@@ -206,7 +218,9 @@ mod tests {
             let mut num = F::ONE;
             let mut den = F::ONE;
             for j in 0..5 {
-                if i == j { continue; }
+                if i == j {
+                    continue;
+                }
                 let aj = domain_point(j as u128);
                 let ai = domain_point(i as u128);
                 num = num * (alpha + aj);
@@ -220,15 +234,15 @@ mod tests {
 
     fn build_valid_trace() -> (RowMajorMatrix<F>, Vec<F>) {
         let air = CompressedSumcheckAir::new();
-        let _ = air;  // Just for consistency
+        let _ = air; // Just for consistency
 
         let mut values = vec![F::ZERO; 2 * WIDTH];
 
         // Row 0
-        let e0_r0 = blk(1);   // h(0)
-        let e1_r0 = blk(3);   // h(2)
-        let e2_r0 = blk(4);   // h(3)
-        let e3_r0 = blk(5);   // h(4)
+        let e0_r0 = blk(1); // h(0)
+        let e1_r0 = blk(3); // h(2)
+        let e2_r0 = blk(4); // h(3)
+        let e3_r0 = blk(5); // h(4)
         let r0_in = blk(10);
         let alpha_r0 = blk(100);
 
@@ -250,7 +264,7 @@ mod tests {
         let e1_r1 = blk(13);
         let e2_r1 = blk(14);
         let e3_r1 = blk(15);
-        let r1_in = r0_out;  // C4 satisfied
+        let r1_in = r0_out; // C4 satisfied
         let alpha_r1 = blk(200);
 
         let h_r1: [F; 5] = [e0_r1, r1_in + e0_r1, e1_r1, e2_r1, e3_r1];
@@ -265,7 +279,7 @@ mod tests {
         values[WIDTH + COL_CHALLENGE] = alpha_r1;
         values[WIDTH + COL_IS_LAST] = F::ONE;
 
-        let public = vec![r0_in, r1_out];  // [initial, final]
+        let public = vec![r0_in, r1_out]; // [initial, final]
         (RowMajorMatrix::new(values, WIDTH), public)
     }
 

@@ -12,41 +12,31 @@ fn main() {
 
     // Pre-generate 100 signatures for varied inputs
     let msgs: Vec<String> = (0..100).map(|i| format!("bench-msg-{}", i)).collect();
-    let sigs: Vec<Vec<u8>> = msgs
-        .iter()
-        .map(|m| sign_message(m, &keypair).expect("sign").as_bytes().to_vec())
-        .collect();
+    let sigs: Vec<Vec<u8>> = msgs.iter().map(|m| sign_message(m, &keypair).expect("sign").as_bytes().to_vec()).collect();
 
     // Build thread pool like consensus code
     let threads = num_cpus::get().saturating_sub(1).max(1);
-    let pool = rayon::ThreadPoolBuilder::new()
-        .num_threads(threads)
-        .thread_name(|i| format!("bench-verify-{}", i))
-        .build()
-        .expect("pool");
+    let pool =
+        rayon::ThreadPoolBuilder::new().num_threads(threads).thread_name(|i| format!("bench-verify-{}", i)).build().expect("pool");
 
     println!("Thread pool: {} threads", threads);
 
     // Warmup
     let _ = pool.install(|| {
-        (0..1000).into_par_iter().map(|i| {
-            sahyadri_dilithium::verify_signature_bytes(
-                &msgs[i % 100], &sigs[i % 100], &pk_bytes,
-            )
-        }).collect::<Vec<bool>>()
+        (0..1000)
+            .into_par_iter()
+            .map(|i| sahyadri_dilithium::verify_signature_bytes(&msgs[i % 100], &sigs[i % 100], &pk_bytes))
+            .collect::<Vec<bool>>()
     });
 
     // Benchmark: 100,000 verifications
     let n = 100_000u32;
     let t0 = Instant::now();
     let results: Vec<bool> = pool.install(|| {
-        (0..n).into_par_iter().map(|i| {
-            sahyadri_dilithium::verify_signature_bytes(
-                &msgs[(i as usize) % 100],
-                &sigs[(i as usize) % 100],
-                &pk_bytes,
-            )
-        }).collect()
+        (0..n)
+            .into_par_iter()
+            .map(|i| sahyadri_dilithium::verify_signature_bytes(&msgs[(i as usize) % 100], &sigs[(i as usize) % 100], &pk_bytes))
+            .collect()
     });
     let elapsed = t0.elapsed();
 

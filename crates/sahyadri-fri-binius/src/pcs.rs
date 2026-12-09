@@ -14,9 +14,7 @@ pub struct FriBiniusParams {
 
 impl Default for FriBiniusParams {
     fn default() -> Self {
-        Self {
-            fri: FriParams::default(),
-        }
+        Self { fri: FriParams::default() }
     }
 }
 
@@ -48,54 +46,25 @@ impl FriBiniusPcs {
     /// Commit to evaluation vector.
     pub fn commit(&self, evals: Vec<Block128>) -> (FriBiniusCommitment, MerkleTree) {
         let tree = MerkleTree::new(evals);
-        (
-            FriBiniusCommitment { root: tree.root() },
-            tree,
-        )
+        (FriBiniusCommitment { root: tree.root() }, tree)
     }
 
     /// Open at index: full FRI proof + direct Merkle path.
-    pub fn open(
-        &self,
-        tree: &MerkleTree,
-        index: usize,
-        seed: &[u8],
-    ) -> Result<FriBiniusOpening, FriBiniusError> {
+    pub fn open(&self, tree: &MerkleTree, index: usize, seed: &[u8]) -> Result<FriBiniusOpening, FriBiniusError> {
         if index >= tree.leaves.len() {
-            return Err(FriBiniusError::InvalidParams(format!(
-                "index {index} >= leaves {}",
-                tree.leaves.len()
-            )));
+            return Err(FriBiniusError::InvalidParams(format!("index {index} >= leaves {}", tree.leaves.len())));
         }
         let prover = FriProver::new(self.params.fri.clone());
         let fri_proof = prover.prove(tree.leaves.clone(), seed)?;
         let leaf_path = tree.path(index);
-        Ok(FriBiniusOpening {
-            fri_proof,
-            leaf: tree.leaves[index],
-            leaf_path,
-            leaf_index: index,
-        })
+        Ok(FriBiniusOpening { fri_proof, leaf: tree.leaves[index], leaf_path, leaf_index: index })
     }
 
     /// Verify opening.
-    pub fn verify(
-        &self,
-        commitment: &FriBiniusCommitment,
-        opening: &FriBiniusOpening,
-        seed: &[u8],
-    ) -> Result<(), FriBiniusError> {
+    pub fn verify(&self, commitment: &FriBiniusCommitment, opening: &FriBiniusOpening, seed: &[u8]) -> Result<(), FriBiniusError> {
         // 1. Direct leaf path
-        if !MerkleTree::verify_path(
-            opening.leaf,
-            opening.leaf_index,
-            &opening.leaf_path,
-            commitment.root,
-        ) {
-            return Err(FriBiniusError::Query {
-                query: opening.leaf_index,
-                msg: "leaf path verification failed".into(),
-            });
+        if !MerkleTree::verify_path(opening.leaf, opening.leaf_index, &opening.leaf_path, commitment.root) {
+            return Err(FriBiniusError::Query { query: opening.leaf_index, msg: "leaf path verification failed".into() });
         }
 
         // 2. FRI proof verification
@@ -114,13 +83,7 @@ mod tests {
     }
 
     fn small_params() -> FriBiniusParams {
-        FriBiniusParams {
-            fri: FriParams {
-                log_inv_rate: 2,
-                num_queries: 4,
-                pow_bits: 0,
-            },
-        }
+        FriBiniusParams { fri: FriParams { log_inv_rate: 2, num_queries: 4, pow_bits: 0 } }
     }
 
     #[test]

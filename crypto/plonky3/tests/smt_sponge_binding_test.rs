@@ -5,12 +5,8 @@ use p3_goldilocks::Goldilocks;
 
 use sahyadri_plonky3::config::build_stark_config;
 use sahyadri_plonky3::smt_stark::air::ALPHA_U64;
-use sahyadri_plonky3::smt_stark::{
-    prove_smt_state, verify_smt_state, SmtTraceInput,
-};
-use sahyadri_plonky3::smt_stark::sponge_bound::{
-    branch_chunks, leaf_chunks, prove_sponge_hash, verify_sponge_hash,
-};
+use sahyadri_plonky3::smt_stark::sponge_bound::{branch_chunks, leaf_chunks, prove_sponge_hash, verify_sponge_hash};
+use sahyadri_plonky3::smt_stark::{prove_smt_state, verify_smt_state, SmtTraceInput};
 
 type F = Goldilocks;
 
@@ -19,16 +15,11 @@ fn smt_sponge_fold_binding() {
     let config = build_stark_config();
 
     // SMT with depth 1: one leaf row + one branch row.
-    let key = [0x00u8; 32];   // first bit = 0
+    let key = [0x00u8; 32]; // first bit = 0
     let value = [0xAAu8; 32];
-    let sibling_hash = [0x80u8; 32];  // first bit = 1
+    let sibling_hash = [0x80u8; 32]; // first bit = 1
 
-    let smt_input = SmtTraceInput {
-        siblings: vec![sibling_hash],
-        key,
-        value,
-        is_absent: false,
-    };
+    let smt_input = SmtTraceInput { siblings: vec![sibling_hash], key, value, is_absent: false };
     let smt_proof = prove_smt_state(&config, &smt_input);
     verify_smt_state(&config, &smt_proof).expect("SMT verify failed");
 
@@ -50,19 +41,12 @@ fn smt_sponge_fold_binding() {
     let mut computed_fold = [F::ZERO; 4];
     for (i, out) in outputs.iter().enumerate() {
         for k in 0..4 {
-            computed_fold[k] = if i == 0 {
-                out[k]
-            } else {
-                computed_fold[k] * alpha + out[k]
-            };
+            computed_fold[k] = if i == 0 { out[k] } else { computed_fold[k] * alpha + out[k] };
         }
     }
 
     // Cross-binding: SMT fold must equal sponge fold.
-    assert_eq!(
-        smt_proof.public.hash_fold, computed_fold,
-        "SMT fold does not match sponge fold — binding failed",
-    );
+    assert_eq!(smt_proof.public.hash_fold, computed_fold, "SMT fold does not match sponge fold — binding failed",);
 }
 
 #[test]
@@ -73,12 +57,7 @@ fn smt_sponge_fold_binding_tamper_fails() {
     let value = [0xAAu8; 32];
     let sibling_hash = [0x80u8; 32];
 
-    let smt_input = SmtTraceInput {
-        siblings: vec![sibling_hash],
-        key,
-        value,
-        is_absent: false,
-    };
+    let smt_input = SmtTraceInput { siblings: vec![sibling_hash], key, value, is_absent: false };
     let smt_proof = prove_smt_state(&config, &smt_input);
 
     // Sponge proofs for a DIFFERENT value — should NOT match SMT fold.
@@ -95,17 +74,10 @@ fn smt_sponge_fold_binding_tamper_fails() {
     let mut computed_fold = [F::ZERO; 4];
     for (i, out) in outputs.iter().enumerate() {
         for k in 0..4 {
-            computed_fold[k] = if i == 0 {
-                out[k]
-            } else {
-                computed_fold[k] * alpha + out[k]
-            };
+            computed_fold[k] = if i == 0 { out[k] } else { computed_fold[k] * alpha + out[k] };
         }
     }
 
     // Should NOT match.
-    assert_ne!(
-        smt_proof.public.hash_fold, computed_fold,
-        "tampered fold should not match — but it did!",
-    );
+    assert_ne!(smt_proof.public.hash_fold, computed_fold, "tampered fold should not match — but it did!",);
 }

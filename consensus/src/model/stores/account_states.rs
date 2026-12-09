@@ -33,11 +33,7 @@ impl DbAccountStatesStore {
     pub fn new(db: Arc<sahyadri_database::prelude::DB>, cache_size: u64) -> Self {
         Self {
             db: db.clone(),
-            access: CachedDbAccess::new(
-                db,
-                CachePolicy::Count(cache_size as usize),
-                DatabaseStorePrefixes::AccountStates.into(),
-            ),
+            access: CachedDbAccess::new(db, CachePolicy::Count(cache_size as usize), DatabaseStorePrefixes::AccountStates.into()),
         }
     }
 
@@ -49,26 +45,16 @@ impl DbAccountStatesStore {
     /// waiting for the commit-time batch flush.
     pub fn insert_sync(&self, state_hash: Hash, state: &AccountState) -> StoreResult<()> {
         let mut batch = rocksdb::WriteBatch::default();
-        self.access.write(
-            BatchDbWriter::new(&mut batch),
-            state_hash,
-            state.clone(),
-        )?;
+        self.access.write(BatchDbWriter::new(&mut batch), state_hash, state.clone())?;
         self.db.write(batch)?;
         Ok(())
     }
-    
+
     /// SAHYADRI GC: iterate all state hashes.
     pub fn iter_hashes(&self) -> impl Iterator<Item = Hash> + '_ {
-        self.access.iterator().filter_map(|res| {
-            res.ok().and_then(|(k, _v)| {
-                if k.len() == 32 {
-                    Some(Hash::from_slice(&k))
-                } else {
-                    None
-                }
-            })
-        })
+        self.access
+            .iterator()
+            .filter_map(|res| res.ok().and_then(|(k, _v)| if k.len() == 32 { Some(Hash::from_slice(&k)) } else { None }))
     }
 
     /// SAHYADRI GC: batch-delete states by hash.

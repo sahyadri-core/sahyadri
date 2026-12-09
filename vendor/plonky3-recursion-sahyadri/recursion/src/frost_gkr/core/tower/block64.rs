@@ -5,10 +5,12 @@
 
 //! GF(2^64) — quadratic extension of GF(2^32).
 
-use crate::frost_gkr::core::tower::{Bit, Block16, Block32, Block8};
-use crate::frost_gkr::core::{CanonicalDeserialize, CanonicalSerialize, SerializationError, TowerField};
-use serde::{Deserialize, Serialize};
+use crate::frost_gkr::core::tower::{Bit, Block8, Block16, Block32};
+use crate::frost_gkr::core::{
+    CanonicalDeserialize, CanonicalSerialize, SerializationError, TowerField,
+};
 use core::ops::{Add, AddAssign, Mul, MulAssign, Sub, SubAssign};
+use serde::{Deserialize, Serialize};
 
 #[derive(Copy, Clone, Default, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[repr(transparent)]
@@ -183,4 +185,3 @@ impl From<Block32> for Block64 {
         Self(val.0 as u64)
     }
 }
-

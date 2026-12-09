@@ -28,20 +28,14 @@ fn make_proofs(n: usize) -> Vec<Proof<DilithiumStarkConfig>> {
     for i in 0..n {
         let msg = format!("agg-batch-{}", i);
         let sig = sign_message(&msg, &keypair).expect("sign");
-        batch
-            .add_and_verify(msg.as_bytes(), sig.as_bytes(), &pk_bytes)
-            .unwrap_or_else(|e| panic!("add {} failed: {:?}", i, e));
+        batch.add_and_verify(msg.as_bytes(), sig.as_bytes(), &pk_bytes).unwrap_or_else(|e| panic!("add {} failed: {:?}", i, e));
     }
 
     let batch_proof = generate_stark_proof(&mut batch).expect("prove");
-    let sig_proofs: Vec<DilithiumSigProof> =
-        bincode::deserialize(&batch_proof.proof_bytes).expect("deserialize sig_proofs");
+    let sig_proofs: Vec<DilithiumSigProof> = bincode::deserialize(&batch_proof.proof_bytes).expect("deserialize sig_proofs");
     assert_eq!(sig_proofs.len(), n, "expected {n} sig proofs");
 
-    sig_proofs
-        .into_iter()
-        .map(|sp| bincode::deserialize(&sp.mv_proof).expect("deser mv_proof"))
-        .collect()
+    sig_proofs.into_iter().map(|sp| bincode::deserialize(&sp.mv_proof).expect("deser mv_proof")).collect()
 }
 
 // ── Existing 2-to-1 test ────────────────────────────────────
@@ -53,11 +47,7 @@ fn test_aggregate_pair_runtime() {
 
     println!("Calling aggregate_pair...");
     let t0 = std::time::Instant::now();
-    let result = aggregate_pair(
-        &mv_proofs[0], &[],
-        &mv_proofs[1], &[],
-        &MatrixVecAir,
-    );
+    let result = aggregate_pair(&mv_proofs[0], &[], &mv_proofs[1], &[], &MatrixVecAir);
     let elapsed = t0.elapsed();
 
     match result {
@@ -84,8 +74,7 @@ fn test_aggregate_batch_4() {
     let publics: Vec<Vec<_>> = vec![Vec::new(); 4];
 
     let t0 = std::time::Instant::now();
-    let root = aggregate_batch(mv_proofs, publics, &MatrixVecAir, 6)
-        .expect("aggregate_batch N=4");
+    let root = aggregate_batch(mv_proofs, publics, &MatrixVecAir, 6).expect("aggregate_batch N=4");
     let elapsed = t0.elapsed();
 
     let root_bytes = bincode::serialize(&root.0).expect("serialize root");
@@ -142,8 +131,7 @@ fn test_mining_safe_pool_creates_and_aggregates() {
     // (Rayon doesn't expose "global pool threads" portably, so we assert we
     //  don't panic and the aggregation completes.)
     let t0 = std::time::Instant::now();
-    let root = aggregate_batch(mv_proofs, publics, &MatrixVecAir, 2)
-        .expect("aggregate_batch with local pool");
+    let root = aggregate_batch(mv_proofs, publics, &MatrixVecAir, 2).expect("aggregate_batch with local pool");
     let elapsed = t0.elapsed();
     println!("  Time (2 threads): {:.2}s", elapsed.as_secs_f64());
 
@@ -163,8 +151,7 @@ fn test_aggregate_batch_8() {
     let publics: Vec<Vec<_>> = vec![Vec::new(); 8];
 
     let t0 = std::time::Instant::now();
-    let root = aggregate_batch(mv_proofs, publics, &MatrixVecAir, 16)
-        .expect("aggregate_batch N=8");
+    let root = aggregate_batch(mv_proofs, publics, &MatrixVecAir, 16).expect("aggregate_batch N=8");
     let elapsed = t0.elapsed();
 
     let root_bytes = bincode::serialize(&root.0).expect("serialize root");
@@ -189,8 +176,7 @@ fn test_root_proof_rejects_tampered_proof() {
     // ── Positive control: honest pair verifies. ─────────
     {
         let honest = make_proofs(2);
-        let root = aggregate_batch(honest, vec![vec![]; 2], &MatrixVecAir, 16)
-            .expect("aggregate honest");
+        let root = aggregate_batch(honest, vec![vec![]; 2], &MatrixVecAir, 16).expect("aggregate honest");
         verify_root_proof(&root).expect("honest root must verify");
         println!("  Honest pair: verified");
     }
@@ -215,10 +201,7 @@ fn test_root_proof_rejects_tampered_proof() {
     let result = aggregate_batch(tampered, vec![vec![]; 2], &MatrixVecAir, 16);
     match result {
         Ok(root) => {
-            assert!(
-                verify_root_proof(&root).is_err(),
-                "TAMPERED PROOF VERIFIED — proof integrity binding is BROKEN!"
-            );
+            assert!(verify_root_proof(&root).is_err(), "TAMPERED PROOF VERIFIED — proof integrity binding is BROKEN!");
             println!("  Tampered proof: rejected at verify");
         }
         Err(e) => {
@@ -303,7 +286,9 @@ fn test_mining_hashrate_under_aggregation() {
                         local = local.wrapping_mul(0xff51afd7ed558ccd);
                     }
                     c.fetch_add(10_000, std::sync::atomic::Ordering::Relaxed);
-                    if s.load(std::sync::atomic::Ordering::Relaxed) { break; }
+                    if s.load(std::sync::atomic::Ordering::Relaxed) {
+                        break;
+                    }
                 }
             })
         })
@@ -314,11 +299,17 @@ fn test_mining_hashrate_under_aggregation() {
     let agg_time = t0.elapsed().as_secs_f64();
 
     mining_stop.store(true, std::sync::atomic::Ordering::Relaxed);
-    for h in handles { h.join().unwrap(); }
+    for h in handles {
+        h.join().unwrap();
+    }
     let mining_ops = mining_counter.load(std::sync::atomic::Ordering::Relaxed);
     let mining_rate = mining_ops as f64 / agg_time;
-    println!("  Agg threads=2:  agg={:.2}s, mining={:.0} ops/s ({:.1}% of baseline)",
-        agg_time, mining_rate, 100.0 * mining_rate / baseline_rate);
+    println!(
+        "  Agg threads=2:  agg={:.2}s, mining={:.0} ops/s ({:.1}% of baseline)",
+        agg_time,
+        mining_rate,
+        100.0 * mining_rate / baseline_rate
+    );
 
     // ── Case 2: aggregation threads=16 ──────────────────────
     let mv = make_proofs(2);
@@ -338,7 +329,9 @@ fn test_mining_hashrate_under_aggregation() {
                         local = local.wrapping_mul(0xff51afd7ed558ccd);
                     }
                     c.fetch_add(10_000, std::sync::atomic::Ordering::Relaxed);
-                    if s.load(std::sync::atomic::Ordering::Relaxed) { break; }
+                    if s.load(std::sync::atomic::Ordering::Relaxed) {
+                        break;
+                    }
                 }
             })
         })
@@ -349,11 +342,17 @@ fn test_mining_hashrate_under_aggregation() {
     let agg_time = t0.elapsed().as_secs_f64();
 
     mining_stop.store(true, std::sync::atomic::Ordering::Relaxed);
-    for h in handles { h.join().unwrap(); }
+    for h in handles {
+        h.join().unwrap();
+    }
     let mining_ops = mining_counter.load(std::sync::atomic::Ordering::Relaxed);
     let mining_rate = mining_ops as f64 / agg_time;
-    println!("  Agg threads=16: agg={:.2}s, mining={:.0} ops/s ({:.1}% of baseline)",
-        agg_time, mining_rate, 100.0 * mining_rate / baseline_rate);
+    println!(
+        "  Agg threads=16: agg={:.2}s, mining={:.0} ops/s ({:.1}% of baseline)",
+        agg_time,
+        mining_rate,
+        100.0 * mining_rate / baseline_rate
+    );
 
     println!("\n  Benchmark complete");
 }

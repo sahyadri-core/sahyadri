@@ -1,21 +1,27 @@
-//! DID state inside the account SMT.
-//! PHASE A: pure logic only. NOT called from consensus yet.
+//! Pure Signatureless Web5 DID state inside the account SMT (`DID_STARK`).
+//!
+//! Zero public keys and zero Dilithium/asymmetric signatures:
+//! - DID format: `did:sahyadri:<csm_address>` where `<csm_address>` is a Bech32m
+//!   `Version::SignaturelessStark` address (`csm:s...` / `csmtest:s...`) encoding the
+//!   32-byte Poseidon2 address derived from the user's 64-byte (512-bit) secret key `sk`.
+//! - Every DID op (`DCRT_STARK`, `DUPD_STARK`, `DDEC_STARK`) is authorized via a Plonky3
+//!   `SignaturelessAuthProof` bound to `sender_addr` and the SHA3-256 challenge hash.
 //!
 //! Leaf key   = hash_key("DID1" || did)
 //! Leaf value = content hash of the DidDocument (stored content-addressed)
-//! No wall-clock: created_at / updated_at carry the block DAA score.
 
 use crate::model::stores::did_store::DidDocument;
-use sahyadri_addresses::Prefix;
+use sahyadri_addresses::{Address, Prefix, Version};
 use sahyadri_database::prelude::StoreError;
 use sahyadri_hashes::Hash;
-use sahyadri_smt::{NodeStore, SmtError, H256};
+use sahyadri_plonky3::signatureless_auth::{decode_signatureless_auth_proof, verify_signatureless_auth};
+use sahyadri_smt::{self, H256, NodeStore, SmtError};
 use sha3::{Digest, Sha3_256};
 use std::collections::HashMap;
 
 pub const MAX_DID_DOC_BYTES: usize = 16 * 1024;
+pub const MAX_STARK_DID_PROOF_BYTES: usize = 4 * 1024 * 1024 + 64;
 const DID_PREFIX: &str = "did:sahyadri:";
-const PUBKEY_BYTES: usize = 1952;
 
 #[derive(Debug)]
 pub enum DidError {
@@ -78,48 +84,39 @@ pub fn did_content_hash(d: &DidDocument) -> Hash {
     Hash::from_slice(&h.finalize())
 }
 
-/// Binding hash — used ONLY for DCRT/DUPD signature binding.
-/// Excludes created_at/updated_at (which carry DAA score and are not
-/// known to the wallet at signing time). Binding covers:
-///   did + csm_address + public_key + document + version
-pub fn did_binding_hash(
-    did: &str,
-    csm_address: &str,
-    public_key_hex: &str,
-    document: &str,
-    version: u64,
-) -> Hash {
+/// Deterministic 32-byte challenge hash for signatureless STARK DID operations.
+pub fn did_stark_challenge_hash(op_tag: &str, did: &str, csm_address: &str, document: &str, version: u64, timestamp: u64) -> [u8; 32] {
     let mut out = Vec::with_capacity(256 + document.len());
+    put_str(&mut out, op_tag);
     put_str(&mut out, did);
     put_str(&mut out, csm_address);
-    put_str(&mut out, public_key_hex);
     put_str(&mut out, document);
     out.extend_from_slice(&version.to_le_bytes());
+    out.extend_from_slice(&timestamp.to_le_bytes());
 
     let mut h = Sha3_256::new();
-    h.update(b"SAHYADRI_DID_BIND_V1");
+    h.update(b"SAHYADRI_DID_STARK_CHALLENGE_V1");
     h.update(&out);
-    Hash::from_slice(&h.finalize())
+    h.finalize().into()
 }
 
-/// Derive CSM address from Dilithium pubkey with network-aware prefix.
-/// MUST match SDK's `pubkeyToAddress` in `sahyadri-sdk/src/address.ts`.
-fn derive_csm_address(pubkey: &[u8], prefix: Prefix) -> String {
-    use sha3::{Digest, Sha3_256};
-    use sahyadri_addresses::{Address, Version};
-
-    let hash = Sha3_256::digest(pubkey);
-    let hash20 = &hash[..20];
-    Address::new(prefix, Version::PubKeyDilithium, hash20).to_string()
+/// Decode a `Version::SignaturelessStark` (`csm:s...`) address for the given network prefix
+/// and return its underlying 32-byte Poseidon2 account address.
+pub fn parse_signatureless_csm_address(csm_address: &str, expected_prefix: Prefix) -> Option<[u8; 32]> {
+    let addr = Address::try_from(csm_address).ok()?;
+    if addr.prefix != expected_prefix || addr.version != Version::SignaturelessStark {
+        return None;
+    }
+    addr.payload.as_slice().try_into().ok()
 }
 
-// ── Payload parsing (same wire format as the current commit handlers) ──
+// ── Wire format for signatureless DID operations ──
 
 #[derive(Debug, Clone)]
 pub enum DidOp {
-    Create { pubkey: Vec<u8>, did: String, csm_address: String, document: String, timestamp: u64, sig: Vec<u8> },
-    Update { did: String, document: String, timestamp: u64, sig: Vec<u8> },
-    Deactivate { did: String, timestamp: u64, sig: Vec<u8> },
+    Create { did: String, csm_address: String, document: String, timestamp: u64, auth_proof: Vec<u8> },
+    Update { did: String, document: String, timestamp: u64, auth_proof: Vec<u8> },
+    Deactivate { did: String, timestamp: u64, auth_proof: Vec<u8> },
 }
 
 fn rd_bytes<'a>(p: &'a [u8], o: &mut usize, n: usize) -> Option<&'a [u8]> {
@@ -135,58 +132,97 @@ fn rd_str(p: &[u8], o: &mut usize) -> Option<String> {
     let n = rd_u32(p, o)?;
     String::from_utf8(rd_bytes(p, o, n)?.to_vec()).ok()
 }
-
-/// `sig_size` = SIG_SIZE of the Dilithium mode used by the node.
-pub fn parse_did_op(payload: &[u8], sig_size: usize) -> Option<DidOp> {
-    if payload.len() < 4 + sig_size {
+fn rd_proof(p: &[u8], o: &mut usize) -> Option<Vec<u8>> {
+    let n = rd_u32(p, o)?;
+    if n == 0 || n > MAX_STARK_DID_PROOF_BYTES {
         return None;
     }
-    let (body, sig) = payload.split_at(payload.len() - sig_size);
-    let sig = sig.to_vec();
-    let mut o = 4usize;
-    match &body[..4] {
-        b"DCRT" => {
-            let did = rd_str(body, &mut o)?;
-            let pubkey = rd_bytes(body, &mut o, PUBKEY_BYTES)?.to_vec();
-            let csm_address = rd_str(body, &mut o)?;
-            let document = rd_str(body, &mut o)?;
-            let timestamp = u64::from_le_bytes(rd_bytes(body, &mut o, 8)?.try_into().ok()?);
-            if o != body.len() {
+    Some(rd_bytes(p, o, n)?.to_vec())
+}
+
+/// Parse pure signatureless DID operations (`DCRT_STARK`, `DUPD_STARK`, `DDEC_STARK`).
+/// Legacy Dilithium `DCRT`/`DUPD`/`DDEC` payloads are ignored/deactivated.
+pub fn parse_did_op(payload: &[u8], _legacy_sig_size: usize) -> Option<DidOp> {
+    if payload.len() < 10 {
+        return None;
+    }
+    match &payload[..10] {
+        b"DCRT_STARK" => {
+            let mut o = 10usize;
+            let did = rd_str(payload, &mut o)?;
+            let csm_address = rd_str(payload, &mut o)?;
+            let document = rd_str(payload, &mut o)?;
+            let timestamp = u64::from_le_bytes(rd_bytes(payload, &mut o, 8)?.try_into().ok()?);
+            let auth_proof = rd_proof(payload, &mut o)?;
+            if o != payload.len() {
                 return None;
             }
-            Some(DidOp::Create { pubkey, did, csm_address, document, timestamp, sig })
+            Some(DidOp::Create { did, csm_address, document, timestamp, auth_proof })
         }
-        b"DUPD" => {
-            let did = rd_str(body, &mut o)?;
-            let document = rd_str(body, &mut o)?;
-            let timestamp = u64::from_le_bytes(rd_bytes(body, &mut o, 8)?.try_into().ok()?);
-            if o != body.len() {
+        b"DUPD_STARK" => {
+            let mut o = 10usize;
+            let did = rd_str(payload, &mut o)?;
+            let document = rd_str(payload, &mut o)?;
+            let timestamp = u64::from_le_bytes(rd_bytes(payload, &mut o, 8)?.try_into().ok()?);
+            let auth_proof = rd_proof(payload, &mut o)?;
+            if o != payload.len() {
                 return None;
             }
-            Some(DidOp::Update { did, document, timestamp, sig })
+            Some(DidOp::Update { did, document, timestamp, auth_proof })
         }
-        b"DDEC" => {
-            let did = rd_str(body, &mut o)?;
-            let timestamp = u64::from_le_bytes(rd_bytes(body, &mut o, 8)?.try_into().ok()?);
-            if o != body.len() {
+        b"DDEC_STARK" => {
+            let mut o = 10usize;
+            let did = rd_str(payload, &mut o)?;
+            let timestamp = u64::from_le_bytes(rd_bytes(payload, &mut o, 8)?.try_into().ok()?);
+            let auth_proof = rd_proof(payload, &mut o)?;
+            if o != payload.len() {
                 return None;
             }
-            Some(DidOp::Deactivate { did, timestamp, sig })
+            Some(DidOp::Deactivate { did, timestamp, auth_proof })
         }
         _ => None,
     }
 }
 
-// ── State transition ──
-
-fn hex_to_bytes(s: &str) -> Option<Vec<u8>> {
-    if s.len() % 2 != 0 {
-        return None;
+pub fn serialize_did_op(op: &DidOp) -> Vec<u8> {
+    let mut out = Vec::new();
+    match op {
+        DidOp::Create { did, csm_address, document, timestamp, auth_proof } => {
+            out.extend_from_slice(b"DCRT_STARK");
+            put_str(&mut out, did);
+            put_str(&mut out, csm_address);
+            put_str(&mut out, document);
+            out.extend_from_slice(&timestamp.to_le_bytes());
+            out.extend_from_slice(&(auth_proof.len() as u32).to_le_bytes());
+            out.extend_from_slice(auth_proof);
+        }
+        DidOp::Update { did, document, timestamp, auth_proof } => {
+            out.extend_from_slice(b"DUPD_STARK");
+            put_str(&mut out, did);
+            put_str(&mut out, document);
+            out.extend_from_slice(&timestamp.to_le_bytes());
+            out.extend_from_slice(&(auth_proof.len() as u32).to_le_bytes());
+            out.extend_from_slice(auth_proof);
+        }
+        DidOp::Deactivate { did, timestamp, auth_proof } => {
+            out.extend_from_slice(b"DDEC_STARK");
+            put_str(&mut out, did);
+            out.extend_from_slice(&timestamp.to_le_bytes());
+            out.extend_from_slice(&(auth_proof.len() as u32).to_le_bytes());
+            out.extend_from_slice(auth_proof);
+        }
     }
-    let mut out = vec![0u8; s.len() / 2];
-    faster_hex::hex_decode(s.as_bytes(), &mut out).ok()?;
-    Some(out)
+    out
 }
+
+pub fn verify_did_stark_proof(sender_addr: &[u8; 32], challenge_hash: &[u8; 32], proof_bytes: &[u8]) -> bool {
+    let Ok(proof) = decode_signatureless_auth_proof(proof_bytes) else {
+        return false;
+    };
+    verify_signatureless_auth(sender_addr, challenge_hash, &proof).is_ok()
+}
+
+// ── State transition ──
 
 fn lookup(
     smt: &impl NodeStore,
@@ -207,8 +243,7 @@ fn lookup(
     }
 }
 
-/// Apply a block's DID ops on top of `root`. Invalid ops are skipped (never fail the block).
-/// `verify(pubkey, sig, msg)` is injected so this file needs no Dilithium imports.
+/// Apply a block's signatureless DID ops on top of `root`. Invalid ops are skipped.
 pub fn compute_block_did_changes(
     root: H256,
     smt: &mut impl NodeStore,
@@ -216,45 +251,29 @@ pub fn compute_block_did_changes(
     ops: &[DidOp],
     daa_score: u64,
     prefix: Prefix,
-    verify: &dyn Fn(&[u8], &[u8], &[u8]) -> bool,
+    _legacy_verify: &dyn Fn(&[u8], &[u8], &[u8]) -> bool,
 ) -> Result<(H256, Vec<DidDocument>), DidError> {
-    // Cap per-block DID operations to prevent block-space exhaustion.
-    // Both commit and verify paths apply the same truncation, so state
-    // remains consistent across nodes.
     const MAX_DID_OPS_PER_BLOCK: usize = 100;
-    let ops: &[DidOp] = if ops.len() > MAX_DID_OPS_PER_BLOCK {
-        &ops[..MAX_DID_OPS_PER_BLOCK]
-    } else {
-        ops
-    };
+    let ops: &[DidOp] = if ops.len() > MAX_DID_OPS_PER_BLOCK { &ops[..MAX_DID_OPS_PER_BLOCK] } else { ops };
 
     let mut touched: HashMap<String, DidDocument> = HashMap::new();
 
     for op in ops {
         match op {
-            DidOp::Create { pubkey, did, csm_address, document, timestamp: _timestamp, sig } => {
+            DidOp::Create { did, csm_address, document, timestamp, auth_proof } => {
                 if document.len() > MAX_DID_DOC_BYTES || *did != format!("{}{}", DID_PREFIX, csm_address) {
                     continue;
                 }
-
-                // Squatting check — csm_address must derive from pubkey
-                let derived = derive_csm_address(pubkey, prefix);
-                if derived != *csm_address {
-                    log::debug!(
-                        "SAHYADRI DID: csm_address mismatch — expected {}, got {}",
-                        derived, csm_address
-                    );
+                let Some(sender_addr) = parse_signatureless_csm_address(csm_address, prefix) else {
+                    log::debug!("SAHYADRI DID_STARK: invalid signatureless address {}", csm_address);
                     continue;
-                }
-
+                };
                 if lookup(&*smt, states, root, &touched, did)?.is_some() {
                     continue;
                 }
-                let pubkey_hex = faster_hex::hex_string(pubkey);
-                let binding = did_binding_hash(did, csm_address, &pubkey_hex, document, 1);
-                let binding_hex = faster_hex::hex_string(&binding.as_bytes());
-                let msg = format!("did:create:{}:1:{}", csm_address, binding_hex);
-                if !verify(pubkey, sig, msg.as_bytes()) {
+                let challenge = did_stark_challenge_hash("did:create", did, csm_address, document, 1, *timestamp);
+                if !verify_did_stark_proof(&sender_addr, &challenge, auth_proof) {
+                    log::debug!("SAHYADRI DID_STARK: STARK auth failed on create for {}", did);
                     continue;
                 }
                 touched.insert(
@@ -262,9 +281,9 @@ pub fn compute_block_did_changes(
                     DidDocument {
                         did: did.clone(),
                         csm_address: csm_address.clone(),
-                        public_key: faster_hex::hex_string(pubkey),
+                        public_key: String::new(), // Zero public key stored on-chain
                         document: document.clone(),
-                        purposes: vec!["authentication".to_string()],
+                        purposes: vec!["authentication".to_string(), "zkPreimageAuth".to_string()],
                         services: vec![],
                         active: true,
                         created_at: daa_score,
@@ -273,7 +292,7 @@ pub fn compute_block_did_changes(
                     },
                 );
             }
-            DidOp::Update { did, document, timestamp: _timestamp, sig } => {
+            DidOp::Update { did, document, timestamp, auth_proof } => {
                 if document.len() > MAX_DID_DOC_BYTES {
                     continue;
                 }
@@ -281,21 +300,15 @@ pub fn compute_block_did_changes(
                 if !cur.active {
                     continue;
                 }
-                let Some(pk) = hex_to_bytes(&cur.public_key) else { continue };
-                let Some(new_version) = cur.version.checked_add(1) else {
-                    log::debug!("SAHYADRI DID: version overflow on update, skipping");
+                let Some(sender_addr) = parse_signatureless_csm_address(&cur.csm_address, prefix) else {
                     continue;
                 };
-                let binding = did_binding_hash(
-                    &cur.did,
-                    &cur.csm_address,
-                    &cur.public_key,
-                    document,
-                    new_version,
-                );
-                let binding_hex = faster_hex::hex_string(&binding.as_bytes());
-                let msg = format!("did:update:{}:{}:{}", cur.csm_address, new_version, binding_hex);
-                if !verify(&pk, sig, msg.as_bytes()) {
+                let Some(new_version) = cur.version.checked_add(1) else {
+                    continue;
+                };
+                let challenge = did_stark_challenge_hash("did:update", &cur.did, &cur.csm_address, document, new_version, *timestamp);
+                if !verify_did_stark_proof(&sender_addr, &challenge, auth_proof) {
+                    log::debug!("SAHYADRI DID_STARK: STARK auth failed on update for {}", did);
                     continue;
                 }
                 cur.document = document.clone();
@@ -303,18 +316,20 @@ pub fn compute_block_did_changes(
                 cur.version = new_version;
                 touched.insert(did.clone(), cur);
             }
-            DidOp::Deactivate { did, timestamp: _timestamp, sig } => {
+            DidOp::Deactivate { did, timestamp, auth_proof } => {
                 let Some(mut cur) = lookup(&*smt, states, root, &touched, did)? else { continue };
                 if !cur.active {
                     continue;
                 }
-                let Some(pk) = hex_to_bytes(&cur.public_key) else { continue };
-                let Some(new_version) = cur.version.checked_add(1) else {
-                    log::debug!("SAHYADRI DID: version overflow on deactivate, skipping");
+                let Some(sender_addr) = parse_signatureless_csm_address(&cur.csm_address, prefix) else {
                     continue;
                 };
-                let msg = format!("did:deactivate:{}:{}", cur.csm_address, new_version);
-                if !verify(&pk, sig, msg.as_bytes()) {
+                let Some(new_version) = cur.version.checked_add(1) else {
+                    continue;
+                };
+                let challenge = did_stark_challenge_hash("did:deactivate", &cur.did, &cur.csm_address, "", new_version, *timestamp);
+                if !verify_did_stark_proof(&sender_addr, &challenge, auth_proof) {
+                    log::debug!("SAHYADRI DID_STARK: STARK auth failed on deactivate for {}", did);
                     continue;
                 }
                 cur.active = false;
@@ -338,7 +353,10 @@ pub fn compute_block_did_changes(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use sahyadri_smt::{MemStore, EMPTY};
+    use sahyadri_plonky3::signatureless_auth::{
+        derive_signatureless_address, encode_signatureless_auth_proof, prove_signatureless_auth,
+    };
+    use sahyadri_smt::{EMPTY, MemStore};
 
     #[derive(Default)]
     struct MockStates(HashMap<Hash, DidDocument>);
@@ -348,161 +366,55 @@ mod tests {
         }
     }
 
-    fn create_op(addr: &str) -> DidOp {
-        DidOp::Create {
-            pubkey: vec![7; PUBKEY_BYTES],
-            did: format!("did:sahyadri:{}", addr),
-            csm_address: addr.to_string(),
-            document: "{}".to_string(),
-            timestamp: 1,
-            sig: vec![],
-        }
-    }
-
     #[test]
-    fn duplicate_create_is_skipped() {
+    fn signatureless_did_create_update_deactivate_e2e() {
+        let sk = [0x5Au8; 64];
+        let raw_addr = derive_signatureless_address(&sk);
+        let addr_obj = Address::new(Prefix::Testnet, Version::SignaturelessStark, &raw_addr);
+        let csm_address = addr_obj.to_string();
+        assert!(csm_address.starts_with("csmtest1s"), "got {}", csm_address);
+        let did = format!("did:sahyadri:{}", csm_address);
+
+        let doc_v1 = r#"{"@context":["https://www.w3.org/ns/did/v1"],"auth":"zk-stark"}"#.to_string();
+        let ch1 = did_stark_challenge_hash("did:create", &did, &csm_address, &doc_v1, 1, 1000);
+        let p1 = encode_signatureless_auth_proof(&prove_signatureless_auth(&sk, &raw_addr, &ch1).unwrap()).unwrap();
+
+        let create =
+            DidOp::Create { did: did.clone(), csm_address: csm_address.clone(), document: doc_v1, timestamp: 1000, auth_proof: p1 };
+        let wire = serialize_did_op(&create);
+        let parsed = parse_did_op(&wire, 0).expect("must parse DCRT_STARK");
+
         let mut smt = MemStore::default();
-        let ok = |_: &[u8], _: &[u8], _: &[u8]| true;
-        let addr = derive_csm_address(&vec![7u8; PUBKEY_BYTES], Prefix::Testnet);
-        let ops = vec![create_op(&addr), create_op(&addr)];
-        let (root, changed) =
-            compute_block_did_changes(EMPTY, &mut smt, &MockStates::default(), &ops, 10, Prefix::Testnet, &ok).unwrap();
-        assert_eq!(changed.len(), 1);
-        assert_ne!(root, EMPTY);
-    }
+        let mut states = MockStates::default();
+        let dummy_verify = |_: &[u8], _: &[u8], _: &[u8]| false;
 
-    #[test]
-    fn bad_signature_changes_nothing() {
-        let mut smt = MemStore::default();
-        let bad = |_: &[u8], _: &[u8], _: &[u8]| false;
-        let (root, changed) =
-            compute_block_did_changes(EMPTY, &mut smt, &MockStates::default(), &[create_op("csm1a")], 10, Prefix::Testnet, &bad)
-                .unwrap();
-        assert!(changed.is_empty());
-        assert_eq!(root, EMPTY);
-    }
+        let (root1, docs1) =
+            compute_block_did_changes(EMPTY, &mut smt, &states, &[parsed], 10, Prefix::Testnet, &dummy_verify).unwrap();
+        assert_eq!(docs1.len(), 1);
+        assert!(docs1[0].public_key.is_empty());
+        assert!(docs1[0].active);
+        states.0.insert(did_content_hash(&docs1[0]), docs1[0].clone());
 
-    #[test]
-    fn root_is_order_independent() {
-        let ok = |_: &[u8], _: &[u8], _: &[u8]| true;
-        let mut s1 = MemStore::default();
-        let mut s2 = MemStore::default();
-        let (r1, _) = compute_block_did_changes(
-                EMPTY, &mut s1, &MockStates::default(), &[create_op("csm1a"), create_op("csm1b")], 5, Prefix::Testnet, &ok,
-        )
-        .unwrap();
-        let (r2, _) = compute_block_did_changes(
-                EMPTY, &mut s2, &MockStates::default(), &[create_op("csm1b"), create_op("csm1a")], 5, Prefix::Testnet, &ok,
-        )
-        .unwrap();
-        assert_eq!(r1, r2);
-    }
-}
+        // Update DID with STARK proof
+        let doc_v2 = r#"{"@context":["https://www.w3.org/ns/did/v1"],"service":"dwn"}"#.to_string();
+        let ch2 = did_stark_challenge_hash("did:update", &did, &csm_address, &doc_v2, 2, 1010);
+        let p2 = encode_signatureless_auth_proof(&prove_signatureless_auth(&sk, &raw_addr, &ch2).unwrap()).unwrap();
+        let upd = DidOp::Update { did: did.clone(), document: doc_v2, timestamp: 1010, auth_proof: p2 };
+        let (root2, docs2) = compute_block_did_changes(root1, &mut smt, &states, &[upd], 20, Prefix::Testnet, &dummy_verify).unwrap();
+        assert_eq!(docs2.len(), 1);
+        assert_eq!(docs2[0].version, 2);
+        assert_ne!(root1, root2);
+        states.0.insert(did_content_hash(&docs2[0]), docs2[0].clone());
 
-#[cfg(test)]
-mod strict_parse_tests {
-    use super::*;
-
-    fn enc_str(v: &mut Vec<u8>, s: &str) {
-        v.extend_from_slice(&(s.len() as u32).to_le_bytes());
-        v.extend_from_slice(s.as_bytes());
-    }
-
-    #[test]
-    fn dupd_roundtrip_and_junk_rejected() {
-        let sig = [7u8; 8];
-        let mut ok = b"DUPD".to_vec();
-        enc_str(&mut ok, "did:csm:abc");
-        enc_str(&mut ok, "{\"a\":1}");
-        ok.extend_from_slice(&42u64.to_le_bytes());
-        ok.extend_from_slice(&sig);
-        assert!(matches!(parse_did_op(&ok, 8), Some(DidOp::Update { timestamp: 42, .. })));
-
-        let mut bad = b"DUPD".to_vec();
-        enc_str(&mut bad, "did:csm:abc");
-        enc_str(&mut bad, "{\"a\":1}");
-        bad.push(0xFF); // junk between document and timestamp
-        bad.extend_from_slice(&42u64.to_le_bytes());
-        bad.extend_from_slice(&sig);
-        assert!(parse_did_op(&bad, 8).is_none());
-    }
-}
-
-#[cfg(test)]
-mod golden_wire_tests {
-    use super::*;
-
-    // Shared golden vector (the RPC builder test must produce exactly these bytes):
-    // "DUPD" | u32le(11) "did:csm:abc" | u32le(7) {"a":1} | u64le(42) | sig = 8 x 0x07
-    const DUPD_GOLDEN_HEX: &str = concat!(
-        "44555044", "0b000000", "6469643a63736d3a616263",
-        "07000000", "7b2261223a317d", "2a00000000000000", "0707070707070707"
-    );
-
-    fn enc_str(v: &mut Vec<u8>, s: &str) {
-        v.extend_from_slice(&(s.len() as u32).to_le_bytes());
-        v.extend_from_slice(s.as_bytes());
-    }
-
-    #[test]
-    fn dupd_golden_vector_parses() {
-        let p = hex_to_bytes(DUPD_GOLDEN_HEX).unwrap();
-        match parse_did_op(&p, 8) {
-            Some(DidOp::Update { did, document, timestamp, sig }) => {
-                assert_eq!(did, "did:csm:abc");
-                assert_eq!(document, r#"{"a":1}"#);
-                assert_eq!(timestamp, 42);
-                assert_eq!(sig, vec![7u8; 8]);
-            }
-            other => panic!("unexpected parse result: {:?}", other),
-        }
-    }
-
-    #[test]
-    fn ddec_roundtrip_and_junk_rejected() {
-        let sig = [7u8; 8];
-        let mut ok = b"DDEC".to_vec();
-        enc_str(&mut ok, "did:csm:abc");
-        ok.extend_from_slice(&42u64.to_le_bytes());
-        ok.extend_from_slice(&sig);
-        assert!(matches!(parse_did_op(&ok, 8), Some(DidOp::Deactivate { timestamp: 42, .. })));
-
-        let mut bad = b"DDEC".to_vec();
-        enc_str(&mut bad, "did:csm:abc");
-        bad.push(0xFF);
-        bad.extend_from_slice(&42u64.to_le_bytes());
-        bad.extend_from_slice(&sig);
-        assert!(parse_did_op(&bad, 8).is_none());
-    }
-
-    #[test]
-    fn dcrt_roundtrip_and_junk_rejected() {
-        let sig = [7u8; 8];
-        let build = |junk: bool| {
-            let mut p = b"DCRT".to_vec();
-            enc_str(&mut p, "did:csm:abc");
-            p.extend_from_slice(&vec![9u8; PUBKEY_BYTES]);
-            enc_str(&mut p, "csm1addr");
-            enc_str(&mut p, r#"{"a":1}"#);
-            p.extend_from_slice(&42u64.to_le_bytes());
-            if junk {
-                p.push(0xFF);
-            }
-            p.extend_from_slice(&sig);
-            p
-        };
-        assert!(matches!(parse_did_op(&build(false), 8), Some(DidOp::Create { timestamp: 42, .. })));
-        assert!(parse_did_op(&build(true), 8).is_none());
-    }
-
-    #[test]
-    fn truncated_and_oversized_length_rejected() {
-        let sig = [7u8; 8];
-        let mut p = b"DUPD".to_vec();
-        p.extend_from_slice(&u32::MAX.to_le_bytes()); // declared len >> payload
-        p.extend_from_slice(b"abc");
-        p.extend_from_slice(&sig);
-        assert!(parse_did_op(&p, 8).is_none());
-        assert!(parse_did_op(b"DUP", 8).is_none());
+        // Attacker with wrong sk is rejected
+        let bad_sk = [0x99u8; 64];
+        let bad_addr = derive_signatureless_address(&bad_sk);
+        let ch3 = did_stark_challenge_hash("did:deactivate", &did, &csm_address, "", 3, 1020);
+        let bad_p = encode_signatureless_auth_proof(&prove_signatureless_auth(&bad_sk, &bad_addr, &ch3).unwrap()).unwrap();
+        let bad_dec = DidOp::Deactivate { did: did.clone(), timestamp: 1020, auth_proof: bad_p };
+        let (root3, docs3) =
+            compute_block_did_changes(root2, &mut smt, &states, &[bad_dec], 30, Prefix::Testnet, &dummy_verify).unwrap();
+        assert!(docs3.is_empty());
+        assert_eq!(root2, root3);
     }
 }

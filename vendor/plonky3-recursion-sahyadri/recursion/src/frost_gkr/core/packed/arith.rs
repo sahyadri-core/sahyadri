@@ -5,7 +5,7 @@
 
 use super::PackedBlock128;
 use crate::frost_gkr::core::hardware::{
-    clmul_gcm, flat_to_tower_u128, square_flat_u128, tower_to_flat_u128, Flat, HardwareField,
+    Flat, HardwareField, clmul_gcm, flat_to_tower_u128, square_flat_u128, tower_to_flat_u128,
 };
 use crate::frost_gkr::core::tower::Block128;
 
@@ -123,4 +123,3 @@ impl PackedBlock128 {
         and_a.xor(and_b)
     }
 }
-

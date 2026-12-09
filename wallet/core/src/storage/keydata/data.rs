@@ -15,6 +15,7 @@ pub enum PrvKeyDataVariantKind {
     Bip39Seed,
     ExtendedPrivateKey,
     SecretKey,
+    SignaturelessStarkSecretKey,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -29,6 +30,7 @@ pub enum PrvKeyDataVariant {
     ExtendedPrivateKey(String),
     // Dilithium3::SecretKey
     SecretKey(String),
+    SignaturelessStarkSecretKey(String),
 }
 
 impl BorshSerialize for PrvKeyDataVariant {
@@ -55,6 +57,7 @@ impl BorshDeserialize for PrvKeyDataVariant {
             PrvKeyDataVariantKind::Bip39Seed => Ok(Self::Bip39Seed(string)),
             PrvKeyDataVariantKind::ExtendedPrivateKey => Ok(Self::ExtendedPrivateKey(string)),
             PrvKeyDataVariantKind::SecretKey => Ok(Self::SecretKey(string)),
+            PrvKeyDataVariantKind::SignaturelessStarkSecretKey => Ok(Self::SignaturelessStarkSecretKey(string)),
         }
     }
 }
@@ -69,6 +72,7 @@ impl PrvKeyDataVariant {
             PrvKeyDataVariant::Bip39Seed(_) => PrvKeyDataVariantKind::Bip39Seed,
             PrvKeyDataVariant::ExtendedPrivateKey(_) => PrvKeyDataVariantKind::ExtendedPrivateKey,
             PrvKeyDataVariant::SecretKey(_) => PrvKeyDataVariantKind::SecretKey,
+            PrvKeyDataVariant::SignaturelessStarkSecretKey(_) => PrvKeyDataVariantKind::SignaturelessStarkSecretKey,
         }
     }
 
@@ -80,12 +84,25 @@ impl PrvKeyDataVariant {
         PrvKeyDataVariant::SecretKey(secret_key.seed_bytes().to_vec().to_hex())
     }
 
+    pub fn from_signatureless_stark_secret_key(secret_key: &[u8]) -> Result<Self> {
+        if secret_key.len() != 64 {
+            return Err(Error::Custom(format!("Signatureless STARK secret key must be exactly 64 bytes, got {}", secret_key.len())));
+        }
+
+        let mut bytes = secret_key.to_vec();
+        let encoded = bytes.to_hex();
+        bytes.zeroize();
+
+        Ok(PrvKeyDataVariant::SignaturelessStarkSecretKey(encoded))
+    }
+
     pub fn get_string(&self) -> Zeroizing<String> {
         match self {
             PrvKeyDataVariant::Mnemonic(s) => Zeroizing::new(s.clone()),
             PrvKeyDataVariant::Bip39Seed(s) => Zeroizing::new(s.clone()),
             PrvKeyDataVariant::ExtendedPrivateKey(s) => Zeroizing::new(s.clone()),
             PrvKeyDataVariant::SecretKey(s) => Zeroizing::new(s.clone()),
+            PrvKeyDataVariant::SignaturelessStarkSecretKey(s) => Zeroizing::new(s.clone()),
         }
     }
 
@@ -102,6 +119,7 @@ impl Zeroize for PrvKeyDataVariant {
             PrvKeyDataVariant::Bip39Seed(s) => s.zeroize(),
             PrvKeyDataVariant::ExtendedPrivateKey(s) => s.zeroize(),
             PrvKeyDataVariant::SecretKey(s) => s.zeroize(),
+            PrvKeyDataVariant::SignaturelessStarkSecretKey(s) => s.zeroize(),
         }
     }
 }
@@ -128,6 +146,10 @@ impl PrvKeyDataPayload {
         Ok(Self { prv_key_variant: PrvKeyDataVariant::from_secret_key(secret_key) })
     }
 
+    pub fn try_new_with_signatureless_stark_secret_key(secret_key: &[u8]) -> Result<Self> {
+        Ok(Self { prv_key_variant: PrvKeyDataVariant::from_signatureless_stark_secret_key(secret_key)? })
+    }
+
     pub fn get_xprv(&self, payment_secret: Option<&Secret>) -> Result<ExtendedPrivateKey<sahyadri_bip32::DilithiumSeed>> {
         let payment_secret = payment_secret.map(|s| std::str::from_utf8(s.as_ref())).transpose()?;
 
@@ -147,7 +169,7 @@ impl PrvKeyDataPayload {
                 let xkey: ExtendedPrivateKey<sahyadri_bip32::DilithiumSeed> = extended_private_key.parse()?;
                 Ok(xkey)
             }
-            PrvKeyDataVariant::SecretKey(_) => Err(Error::XPrvSupport),
+            PrvKeyDataVariant::SecretKey(_) | PrvKeyDataVariant::SignaturelessStarkSecretKey(_) => Err(Error::XPrvSupport),
         }
     }
 
@@ -170,6 +192,46 @@ impl PrvKeyDataPayload {
                 let mut arr = [0u8; 32];
                 arr.copy_from_slice(&bytes);
                 Ok(Some(sahyadri_bip32::DilithiumSeed(arr)))
+            }
+            _ => Ok(None),
+        }
+    }
+
+    pub fn as_signatureless_stark_secret_key(&self) -> Result<Option<Zeroizing<[u8; 64]>>> {
+        match &self.prv_key_variant {
+            PrvKeyDataVariant::SignaturelessStarkSecretKey(private_key) => {
+                let decoded: Vec<u8> = sahyadri_utils::hex::FromHex::from_hex(private_key.as_str())
+                    .map_err(|e| Error::Custom(format!("hex decode: {}", e)))?;
+                let decoded = Zeroizing::new(decoded);
+
+                if decoded.len() != 64 {
+                    return Err(Error::Custom(format!(
+                        "Signatureless STARK secret key must be exactly 64 bytes, got {}",
+                        decoded.len()
+                    )));
+                }
+
+                let mut key = [0u8; 64];
+                key.copy_from_slice(decoded.as_slice());
+                Ok(Some(Zeroizing::new(key)))
+            }
+            _ => Ok(None),
+        }
+    }
+
+    /// Return the SAQAS secret represented by this key-data payload.
+    ///
+    /// Existing raw 64-byte SAQAS keys are returned unchanged.
+    /// A BIP39 mnemonic derives its account-zero SAQAS key using the
+    /// optional BIP39 payment passphrase.
+    pub fn derive_signatureless_stark_secret_key(&self, bip39_passphrase: Option<&str>) -> Result<Option<Zeroizing<[u8; 64]>>> {
+        match &self.prv_key_variant {
+            PrvKeyDataVariant::SignaturelessStarkSecretKey(_) => self.as_signatureless_stark_secret_key(),
+            PrvKeyDataVariant::Mnemonic(mnemonic) => {
+                let secret_key = crate::shamir_backup::derive_saqas_secret_from_mnemonic(mnemonic, bip39_passphrase)
+                    .map_err(|error| Error::custom(format!("SAQAS mnemonic derivation failed: {error}")))?;
+
+                Ok(Some(secret_key))
             }
             _ => Ok(None),
         }
@@ -254,6 +316,16 @@ impl PrvKeyData {
         payload.as_secret_key()
     }
 
+    pub fn as_signatureless_stark_secret_key(&self, payment_secret: Option<&Secret>) -> Result<Option<Zeroizing<[u8; 64]>>> {
+        let payload = self.payload.decrypt(payment_secret)?;
+
+        // payment_secret is the optional BIP39 passphrase in the
+        // existing wallet model. wallet_secret remains separate.
+        let bip39_passphrase = payment_secret.map(|secret| std::str::from_utf8(secret.as_ref())).transpose()?;
+
+        payload.derive_signatureless_stark_secret_key(bip39_passphrase)
+    }
+
     pub fn try_from_secret_key(
         secret_key: sahyadri_wallet_keys::prelude::PrivateKey,
         payment_secret: Option<&Secret>,
@@ -261,6 +333,25 @@ impl PrvKeyData {
         name: Option<String>,
     ) -> Result<Self> {
         let key_data_payload = PrvKeyDataPayload::try_new_with_secret_key(secret_key)?;
+        let key_data_payload_id = key_data_payload.id();
+        let key_data_payload = Encryptable::Plain(key_data_payload);
+
+        let mut prv_key_data = PrvKeyData::new(key_data_payload_id, name, key_data_payload);
+        if let Some(payment_secret) = payment_secret {
+            prv_key_data.encrypt(payment_secret, encryption_kind)?;
+        } else {
+            log::warn!("Wallet keys stored WITHOUT encryption — file compromise equals total key loss");
+        }
+
+        Ok(prv_key_data)
+    }
+    pub fn try_from_signatureless_stark_secret_key(
+        secret_key: &[u8],
+        payment_secret: Option<&Secret>,
+        encryption_kind: EncryptionKind,
+        name: Option<String>,
+    ) -> Result<Self> {
+        let key_data_payload = PrvKeyDataPayload::try_new_with_signatureless_stark_secret_key(secret_key)?;
         let key_data_payload_id = key_data_payload.id();
         let key_data_payload = Encryptable::Plain(key_data_payload);
 
@@ -351,5 +442,63 @@ mod tests {
         }
 
         Ok(())
+    }
+
+    #[test]
+    fn signatureless_stark_mnemonic_derives_with_bip39_passphrase() -> Result<()> {
+        let phrase = "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about";
+        let mnemonic = Mnemonic::new(phrase, Language::English)?;
+
+        let payload = PrvKeyDataPayload::try_new_with_mnemonic(mnemonic)?;
+
+        let derived = payload.derive_signatureless_stark_secret_key(Some("TREZOR"))?.expect("mnemonic should derive an SAQAS key");
+
+        let direct =
+            crate::shamir_backup::derive_saqas_secret_from_mnemonic(phrase, Some("TREZOR")).expect("direct derivation should succeed");
+
+        assert_eq!(&derived[..], &direct[..]);
+
+        let without_passphrase =
+            payload.derive_signatureless_stark_secret_key(None)?.expect("mnemonic should derive without passphrase");
+
+        assert_ne!(&derived[..], &without_passphrase[..]);
+
+        Ok(())
+    }
+
+    #[test]
+    fn signatureless_stark_secret_key_storage_roundtrip() -> Result<()> {
+        let key = [0x5au8; 64];
+        let storable_in = PrvKeyDataVariant::from_signatureless_stark_secret_key(&key)?;
+        let guard = StorageGuard::new(&storable_in);
+        let storable_out = guard.validate()?;
+
+        match &storable_out {
+            PrvKeyDataVariant::SignaturelessStarkSecretKey(encoded) => {
+                assert_eq!(encoded, &key.to_vec().to_hex());
+            }
+            _ => panic!("wrong private-key variant after storage roundtrip"),
+        }
+
+        let payload = PrvKeyDataPayload::try_new_with_signatureless_stark_secret_key(&key)?;
+        let decoded = payload.as_signatureless_stark_secret_key()?.expect("signatureless secret key should be present");
+
+        assert_eq!(&decoded[..], &key[..]);
+        assert!(payload.as_secret_key()?.is_none());
+
+        let key_data = PrvKeyData::try_from_signatureless_stark_secret_key(&key, None, EncryptionKind::XChaCha20Poly1305, None)?;
+        let decoded = key_data.as_signatureless_stark_secret_key(None)?.expect("signatureless secret key should be present");
+        assert_eq!(&decoded[..], &key[..]);
+
+        Ok(())
+    }
+
+    #[test]
+    fn signatureless_stark_secret_key_rejects_invalid_lengths() {
+        let short = [0u8; 63];
+        let long = [0u8; 65];
+
+        assert!(PrvKeyDataVariant::from_signatureless_stark_secret_key(&short).is_err());
+        assert!(PrvKeyDataPayload::try_new_with_signatureless_stark_secret_key(&long).is_err());
     }
 }

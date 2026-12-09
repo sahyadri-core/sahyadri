@@ -8,8 +8,8 @@
 //!
 //! Parameters: state size t=4, x^7 S-box, 8 full rounds + 58 partial rounds.
 
-use crate::frost_gkr::core::tower::Block128;
 use crate::frost_gkr::core::TowerField;
+use crate::frost_gkr::core::tower::Block128;
 
 pub const STATE_SIZE: usize = 4;
 pub const F_ROUNDS: usize = 8;
@@ -149,4 +149,3 @@ mod tests {
         assert_eq!(x7, manual);
     }
 }
-

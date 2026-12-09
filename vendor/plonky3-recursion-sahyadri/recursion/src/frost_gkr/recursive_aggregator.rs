@@ -20,7 +20,11 @@ impl AggregatedProof {
     pub fn build(chain: &ChainProof) -> Self {
         let leaves = chain.batch_commitments.clone();
         let root = merkle_root(&leaves);
-        Self { leaves, root, n_batches: chain.n_batches }
+        Self {
+            leaves,
+            root,
+            n_batches: chain.n_batches,
+        }
     }
 
     pub fn verify(&self) -> bool {

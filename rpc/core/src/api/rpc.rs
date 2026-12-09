@@ -7,17 +7,15 @@
 //!
 
 use crate::api::connection::DynRpcConnection;
+use crate::model::sync_wave::{
+    DownloadSyncWaveChunkRequest, DownloadSyncWaveChunkResponse, GetSyncWaveMetadataRequest, RpcSyncWaveMetadata,
+};
 use crate::{RpcResult, model::*, notify::connection::ChannelConnection};
 use async_trait::async_trait;
 use downcast::{AnySync, downcast_sync};
 use sahyadri_notify::{listener::ListenerId, scope::Scope, subscription::Command};
 use std::sync::Arc;
-use crate::model::sync_wave::{
-    DownloadSyncWaveChunkRequest, DownloadSyncWaveChunkResponse,
-    GetSyncWaveMetadataRequest, RpcSyncWaveMetadata,
-};
 pub const MAX_SAFE_WINDOW_SIZE: u32 = 10_000;
-
 
 /// Client RPC Api
 ///
@@ -33,53 +31,34 @@ pub trait RpcApi: Sync + Send + AnySync {
     ) -> RpcResult<SubmitAccountTransactionResponse>;
 
     ///
-    async fn submit_flash_transaction(
-        &self,
-        request: SubmitFlashTransactionRequest,
-    ) -> RpcResult<SubmitFlashTransactionResponse>;
+    async fn submit_flash_transaction(&self, request: SubmitFlashTransactionRequest) -> RpcResult<SubmitFlashTransactionResponse>;
 
-    async fn get_account_proof(
-        &self,
-        address: RpcAddress,
-        block_hash: Option<RpcHash>,
-    ) -> RpcResult<GetAccountProofResponse> {
+    async fn get_account_proof(&self, address: RpcAddress, block_hash: Option<RpcHash>) -> RpcResult<GetAccountProofResponse> {
         self.get_account_proof_call(None, GetAccountProofRequest { address, block_hash }).await
     }
 
     /// Get the chain proof for a specific block.
     ///
-    /// The chain proof attests to the validity of every block
-    /// from genesis up to and including the requested block.
-    /// Returns `proof_pending: true` if generation is async and
-    /// not yet complete.
-    async fn get_chain_proof(
-        &self,
-        block_hash: sahyadri_hashes::Hash,
-    ) -> RpcResult<GetChainProofResponse> {
-        self.get_chain_proof_call(None, GetChainProofRequest::new(block_hash))
-            .await
+    /// Experimental (Path B, honest-prover; the node generates these only with
+    /// SAHYADRI_PROOF_WORKER=1). Returns the hash-linked chain proof entry for the block,
+    /// if this node produced one. It does NOT yet prove validity of every block from genesis:
+    /// in-circuit recursive verification of ancestors (Path A) is in progress.
+    /// Returns `proof_pending: true` if generation is async and not yet complete.
+    async fn get_chain_proof(&self, block_hash: sahyadri_hashes::Hash) -> RpcResult<GetChainProofResponse> {
+        self.get_chain_proof_call(None, GetChainProofRequest::new(block_hash)).await
     }
 
     // ─── SyncWave: bulk state transfer for fast bootstrap ───
 
-    async fn get_sync_wave_metadata(
-        &self,
-        block_hash: Option<RpcHash>,
-    ) -> RpcResult<RpcSyncWaveMetadata> {
-        Ok(self
-            .get_sync_wave_metadata_call(None, GetSyncWaveMetadataRequest::new(block_hash))
-            .await?
-            .metadata)
+    async fn get_sync_wave_metadata(&self, block_hash: Option<RpcHash>) -> RpcResult<RpcSyncWaveMetadata> {
+        Ok(self.get_sync_wave_metadata_call(None, GetSyncWaveMetadataRequest::new(block_hash)).await?.metadata)
     }
 
-    /// Return the recursively-aggregated root STARK proof for a block.
+    /// Return the aggregated root STARK proof for a block (experimental, honest-prover; opt-in).
     ///
     /// Proofs are produced asynchronously after block commit (~30s for N=8).
     /// A freshly committed block may return `None`; callers should retry.
-    async fn get_block_proof(
-        &self,
-        block_hash: RpcHash,
-    ) -> RpcResult<GetBlockProofResponse> {
+    async fn get_block_proof(&self, block_hash: RpcHash) -> RpcResult<GetBlockProofResponse> {
         self.get_block_proof_call(None, GetBlockProofRequest::new(block_hash)).await
     }
 
@@ -95,16 +74,8 @@ pub trait RpcApi: Sync + Send + AnySync {
         request: GetSyncWaveMetadataRequest,
     ) -> RpcResult<GetSyncWaveMetadataResponse>;
 
-    async fn download_sync_wave_chunk(
-        &self,
-        block_hash: RpcHash,
-        chunk_index: u32,
-    ) -> RpcResult<DownloadSyncWaveChunkResponse> {
-        self.download_sync_wave_chunk_call(
-            None,
-            DownloadSyncWaveChunkRequest::new(block_hash, chunk_index),
-        )
-        .await
+    async fn download_sync_wave_chunk(&self, block_hash: RpcHash, chunk_index: u32) -> RpcResult<DownloadSyncWaveChunkResponse> {
+        self.download_sync_wave_chunk_call(None, DownloadSyncWaveChunkRequest::new(block_hash, chunk_index)).await
     }
 
     async fn download_sync_wave_chunk_call(
@@ -131,20 +102,11 @@ pub trait RpcApi: Sync + Send + AnySync {
         request: SubmitFlashTransactionRequest,
     ) -> RpcResult<SubmitFlashTransactionResponse>;
 
-    async fn submit_did_create(
-        &self,
-        request: SubmitDidCreateRequest,
-    ) -> RpcResult<SubmitDidCreateResponse>;
+    async fn submit_did_create(&self, request: SubmitDidCreateRequest) -> RpcResult<SubmitDidCreateResponse>;
 
-    async fn submit_did_update(
-        &self,
-        request: SubmitDidUpdateRequest,
-    ) -> RpcResult<SubmitDidUpdateResponse>;
+    async fn submit_did_update(&self, request: SubmitDidUpdateRequest) -> RpcResult<SubmitDidUpdateResponse>;
 
-    async fn submit_did_deactivate(
-        &self,
-        request: SubmitDidDeactivateRequest,
-    ) -> RpcResult<SubmitDidDeactivateResponse>;
+    async fn submit_did_deactivate(&self, request: SubmitDidDeactivateRequest) -> RpcResult<SubmitDidDeactivateResponse>;
 
     async fn submit_did_create_call(
         &self,
@@ -181,7 +143,6 @@ pub trait RpcApi: Sync + Send + AnySync {
         Ok(())
     }
 
-
     // ============= DWN RELAY METHODS =============
 
     /// Register this connection as online for a DID. Returns any pending envelopes.
@@ -192,18 +153,10 @@ pub trait RpcApi: Sync + Send + AnySync {
     ) -> RpcResult<RelaySubscribeResponse>;
 
     /// Route an encrypted envelope to a recipient DID (delivered or queued).
-    async fn relay_send_call(
-        &self,
-        connection: Option<&DynRpcConnection>,
-        request: RelaySendRequest,
-    ) -> RpcResult<RelaySendResponse>;
+    async fn relay_send_call(&self, connection: Option<&DynRpcConnection>, request: RelaySendRequest) -> RpcResult<RelaySendResponse>;
 
     /// Poll and drain queued envelopes for a DID.
-    async fn relay_poll_call(
-        &self,
-        connection: Option<&DynRpcConnection>,
-        request: RelayPollRequest,
-    ) -> RpcResult<RelayPollResponse>;
+    async fn relay_poll_call(&self, connection: Option<&DynRpcConnection>, request: RelayPollRequest) -> RpcResult<RelayPollResponse>;
 
     /// Online presence check for a list of DIDs.
     async fn relay_presence_call(
@@ -213,7 +166,6 @@ pub trait RpcApi: Sync + Send + AnySync {
     ) -> RpcResult<RelayPresenceResponse>;
 
     async fn ping_call(&self, connection: Option<&DynRpcConnection>, request: PingRequest) -> RpcResult<PingResponse>;
-
 
     // ---
 

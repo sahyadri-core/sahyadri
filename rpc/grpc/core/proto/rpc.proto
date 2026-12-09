@@ -649,6 +649,7 @@ message RpcSyncWaveMetadata {
   uint64 total_did_states = 8;
   uint32 chunkSize = 6;
   uint32 totalChunks = 7;
+  optional bytes chainProofWire = 9;
 }
 
 message DownloadSyncWaveChunkRequestMessage {

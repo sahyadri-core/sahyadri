@@ -1,17 +1,19 @@
+use crate::processes::ashwa::daa::{AshwaDaaCandidate, AshwaDaaEngine, AshwaDaaParams, AshwaDifficultyParams};
 use crate::{
     consensus::{
-        services::{
-            ConsensusServices, DbBlockDepthManager, DbDagTraversalManager, DbParentsManager, DbPruningPointManager,
-            DbSahyadriConsensusManager, DbWindowManager,
-        },
+        services::{ConsensusServices, DbBlockDepthManager, DbDagTraversalManager, DbParentsManager, DbPruningPointManager},
         storage::ConsensusStorage,
     },
     errors::{BlockProcessResult, RuleError},
     model::{
+        ashwa_consensus::AshwaConsensusData,
+        ashwa_metrics::AshwaMetricsData,
         services::reachability::MTReachabilityService,
         stores::{
-            DB,
-            block_window_cache::{BlockWindowCacheStore, BlockWindowCacheWriter, BlockWindowHeap},
+            ashwa_consensus::{AshwaConsensusStoreReader, DbAshwaConsensusStore},
+            ashwa_metrics::{AshwaMetricsStoreReader, DbAshwaMetricsStore},
+            ashwa_ordered_mergeset::{AshwaOrderedMergesetStoreReader, DbAshwaOrderedMergesetStore},
+            ashwa_relations::{AshwaRelationsStoreReader, DbAshwaRelationsStore},
             daa::DbDaaStore,
             depth::DbDepthStore,
             headers::DbHeadersStore,
@@ -19,14 +21,18 @@ use crate::{
             pruning::{DbPruningStore, PruningStoreReader},
             reachability::{DbReachabilityStore, StagingReachabilityStore},
             relations::{DbRelationsStore, RelationsStoreReader},
-            sahyadri_consensus::{DbSahyadriConsensusStore, SahyadriConsensusData, SahyadriConsensusStoreReader},
             statuses::{DbStatusesStore, StatusesStore, StatusesStoreBatchExtensions, StatusesStoreReader},
+            DB,
         },
     },
     params::Params,
     pipeline::deps_manager::{BlockProcessingMessage, BlockTask, BlockTaskDependencyManager, TaskId},
     processes::{
-        reachability::inquirer as reachability, relations::RelationsStoreExtensions, sahyadri_consensus::ordering::SortableBlock,
+        ashwa::{AshwaOriginalParentsReader, AshwaShadowRunner},
+        pow_work::{calc_work, level_work},
+        reachability::inquirer as reachability,
+        relations::RelationsStoreExtensions,
+        sortable_block::SortableBlock,
     },
 };
 use crossbeam_channel::{Receiver, Sender};
@@ -35,17 +41,17 @@ use parking_lot::RwLock;
 use rayon::ThreadPool;
 use rocksdb::WriteBatch;
 use sahyadri_consensus_core::{
-    BlockHashSet, BlockLevel,
     blockhash::{BlockHashes, ORIGIN},
     blockstatus::BlockStatus::{self, StatusHeaderOnly, StatusInvalid},
     config::genesis::GenesisBlock,
     header::Header,
+    BlockHashSet, BlockLevel,
 };
 use sahyadri_consensusmanager::SessionLock;
 use sahyadri_database::prelude::{StoreResultExt, StoreResultUnitExt};
 use sahyadri_hashes::Hash;
 use sahyadri_utils::vec::VecExtensions;
-use std::sync::{Arc, atomic::Ordering};
+use std::sync::{atomic::Ordering, Arc};
 
 use super::super::ProcessingCounters;
 
@@ -56,10 +62,14 @@ pub struct HeaderProcessingContext {
     pub block_level: BlockLevel,
     pub known_direct_parents: BlockHashes,
 
+    // Validated Ashwa metadata, staged independently of legacy consensus.
+    pub ashwa_consensus_data: Option<AshwaConsensusData>,
+    // Canonical mergeset derived from the same validated ORDER-DAG result.
+    pub ashwa_ordered_mergeset: Option<BlockHashes>,
+    // Deterministic DAG score and cumulative/effective work derived from Ashwa.
+    pub ashwa_metrics: Option<AshwaMetricsData>,
+
     // Staging data
-    pub sahyadri_consensus_data: Option<Arc<SahyadriConsensusData>>,
-    pub block_window_for_difficulty: Option<Arc<BlockWindowHeap>>,
-    pub block_window_for_past_median_time: Option<Arc<BlockWindowHeap>>,
     pub mergeset_non_daa: Option<BlockHashSet>,
     pub merge_depth_root: Option<Hash>,
     pub finality_point: Option<Hash>,
@@ -79,19 +89,13 @@ impl HeaderProcessingContext {
             block_level,
             pruning_point,
             known_direct_parents,
-            sahyadri_consensus_data: None,
-            block_window_for_difficulty: None,
+            ashwa_consensus_data: None,
+            ashwa_ordered_mergeset: None,
+            ashwa_metrics: None,
             mergeset_non_daa: None,
-            block_window_for_past_median_time: None,
             merge_depth_root: None,
             finality_point: None,
         }
-    }
-
-    /// Returns the primary (level 0) SAHYADRI_CONSENSUS data of this header.
-    /// NOTE: expected to be called only after SAHYADRI_CONSENSUS computation was pushed into the context
-    pub fn sahyadri_consensus_data(&self) -> &Arc<SahyadriConsensusData> {
-        self.sahyadri_consensus_data.as_ref().unwrap()
     }
 }
 
@@ -118,20 +122,26 @@ pub struct HeaderProcessor {
     pub(super) relations_store: Arc<RwLock<DbRelationsStore>>,
     pub(super) reachability_store: Arc<RwLock<DbReachabilityStore>>,
     pub(super) reachability_relations_store: Arc<RwLock<DbRelationsStore>>,
-    pub(super) sahyadri_consensus_store: Arc<DbSahyadriConsensusStore>,
+    pub(super) ashwa_consensus_store: Arc<DbAshwaConsensusStore>,
+    pub(super) ashwa_ordered_mergeset_store: Arc<DbAshwaOrderedMergesetStore>,
+    pub(super) ashwa_metrics_store: Arc<DbAshwaMetricsStore>,
+    pub(super) ashwa_relations_store: Arc<DbAshwaRelationsStore>,
+    ashwa_shadow_runner: AshwaShadowRunner,
     pub(super) statuses_store: Arc<RwLock<DbStatusesStore>>,
     pub(super) pruning_point_store: Arc<RwLock<DbPruningStore>>,
-    pub(super) block_window_cache_for_difficulty: Arc<BlockWindowCacheStore>,
-    pub(super) block_window_cache_for_past_median_time: Arc<BlockWindowCacheStore>,
     pub(super) daa_excluded_store: Arc<DbDaaStore>,
     pub(super) headers_store: Arc<DbHeadersStore>,
     pub(super) headers_selected_tip_store: Arc<RwLock<DbHeadersSelectedTipStore>>,
     pub(super) depth_store: Arc<DbDepthStore>,
 
     // Managers and services
-    pub(super) sahyadri_consensus_manager: DbSahyadriConsensusManager,
     pub(super) _dag_traversal_manager: DbDagTraversalManager,
-    pub(super) window_manager: DbWindowManager,
+    // Real-network Ashwa DAA differential engine. Shadow-only until
+    // differential equivalence and activation criteria are satisfied.
+    pub(super) ashwa_daa_engine: AshwaDaaEngine,
+    pub(super) ashwa_daa_params: AshwaDaaParams,
+    pub(super) ashwa_difficulty_params: AshwaDifficultyParams,
+    pub(super) ashwa_pmt_params: AshwaDaaParams,
     pub(super) depth_manager: DbBlockDepthManager,
     pub(super) reachability_service: MTReachabilityService<DbReachabilityStore>,
     pub(super) _pruning_point_manager: DbPruningPointManager,
@@ -169,19 +179,49 @@ impl HeaderProcessor {
             relations_store: storage.relations_store.clone(),
             reachability_store: storage.reachability_store.clone(),
             reachability_relations_store: storage.reachability_relations_store.clone(),
-            sahyadri_consensus_store: storage.sahyadri_consensus_store.clone(),
+            ashwa_consensus_store: storage.ashwa_consensus_store.clone(),
+            ashwa_ordered_mergeset_store: storage.ashwa_ordered_mergeset_store.clone(),
+            ashwa_metrics_store: storage.ashwa_metrics_store.clone(),
+            ashwa_relations_store: storage.ashwa_relations_store.clone(),
+            ashwa_shadow_runner: AshwaShadowRunner::new_with_cache_budget(
+                ORIGIN,
+                std::env::var("SAHYADRI_ASHWA_SHADOW_MAX_BLOCKS").ok().and_then(|value| value.parse::<usize>().ok()).unwrap_or(20_000),
+                std::env::var("SAHYADRI_ASHWA_SHADOW_MAX_PARENT_EDGES")
+                    .ok()
+                    .and_then(|value| value.parse::<usize>().ok())
+                    .unwrap_or(100_000),
+                std::env::var("SAHYADRI_ASHWA_ORDER_CACHE_BYTES")
+                    .ok()
+                    .and_then(|value| value.parse::<usize>().ok())
+                    .unwrap_or(64 * 1024 * 1024),
+            ),
             statuses_store: storage.statuses_store.clone(),
             pruning_point_store: storage.pruning_point_store.clone(),
             daa_excluded_store: storage.daa_excluded_store.clone(),
             headers_store: storage.headers_store.clone(),
             depth_store: storage.depth_store.clone(),
             headers_selected_tip_store: storage.headers_selected_tip_store.clone(),
-            block_window_cache_for_difficulty: storage.block_window_cache_for_difficulty.clone(),
-            block_window_cache_for_past_median_time: storage.block_window_cache_for_past_median_time.clone(),
-
-            sahyadri_consensus_manager: services.sahyadri_consensus_manager.clone(),
             _dag_traversal_manager: services.dag_traversal_manager.clone(),
-            window_manager: services.window_manager.clone(),
+            ashwa_daa_engine: services.ashwa_daa_engine.clone(),
+            ashwa_daa_params: AshwaDaaParams {
+                genesis_hash: params.genesis.hash,
+                window_size: params.difficulty_window_size,
+                sample_rate: params.difficulty_sample_rate,
+            },
+            ashwa_difficulty_params: AshwaDifficultyParams {
+                genesis_hash: params.genesis.hash,
+                genesis_bits: params.genesis.bits,
+                max_difficulty_target: params.max_difficulty_target,
+                min_window_size: crate::processes::ashwa::daa::ASHWA_DAA_MIN_ACTIVATION_SAMPLES,
+                target_time_per_block: params.target_time_per_block(),
+                sample_rate: params.difficulty_sample_rate,
+                network_type: params.net.network_type(),
+            },
+            ashwa_pmt_params: AshwaDaaParams {
+                genesis_hash: params.genesis.hash,
+                window_size: params.past_median_time_window_size,
+                sample_rate: params.past_median_time_sample_rate,
+            },
             reachability_service: services.reachability_service.clone(),
             depth_manager: services.depth_manager.clone(),
             _pruning_point_manager: services.pruning_point_manager.clone(),
@@ -197,6 +237,23 @@ impl HeaderProcessor {
             skip_proof_of_work: params.skip_proof_of_work,
             max_block_level: params.max_block_level,
         }
+    }
+
+    /// Derive the protocol block level and immutable original-parent list
+    /// for an externally authenticated SyncWave checkpoint header.
+    ///
+    /// This does not perform ordinary PoW or parent validation. Trust in the
+    /// header must already have been established by the bootstrap checkpoint.
+    pub(crate) fn sync_wave_checkpoint_metadata(&self, header: &Header) -> (BlockLevel, BlockHashes) {
+        let block_level = sahyadri_pow::calc_block_level(header, self.max_block_level);
+
+        let original_parents = if header.hash == self.genesis.hash {
+            BlockHashes::new(vec![ORIGIN])
+        } else {
+            BlockHashes::new(header.direct_parents().to_vec())
+        };
+
+        (block_level, original_parents)
     }
 
     pub fn worker(self: &Arc<HeaderProcessor>) {
@@ -283,11 +340,31 @@ impl HeaderProcessor {
     }
 
     /// Runs full ordinary header validation
+    /// Construct the staged candidate used by the Ashwa DAA shadow engine.
+    ///
+    /// None means the Ashwa pipeline did not stage all mandatory metadata.
+    /// Shadow calculation must never silently invent missing consensus data.
+    pub(super) fn ashwa_daa_candidate(&self, ctx: &HeaderProcessingContext, header: &Header) -> Option<AshwaDaaCandidate> {
+        let ashwa_data = ctx.ashwa_consensus_data.as_ref()?;
+        let ordered_mergeset = ctx.ashwa_ordered_mergeset.as_ref()?;
+        let metrics = ctx.ashwa_metrics.as_ref()?;
+
+        Some(AshwaDaaCandidate {
+            hash: ctx.hash,
+            chain_parent: ashwa_data.chain_parent,
+            ordered_mergeset: ordered_mergeset.as_ref().clone(),
+            metrics: metrics.clone(),
+            timestamp: header.timestamp,
+            bits: header.bits,
+            persisted_daa_score: None,
+        })
+    }
+
     fn validate_header(&self, header: &Arc<Header>) -> BlockProcessResult<HeaderProcessingContext> {
         let block_level = self.validate_header_in_isolation(header)?;
         self.validate_parent_relations(header)?;
         let mut ctx = self.build_processing_context(header, block_level);
-        self.sahyadri_consensus(&mut ctx);
+        self.ashwa_consensus(&mut ctx, false)?;
         self.pre_pow_validation(&mut ctx, header)?;
         if let Err(e) = self.post_pow_validation(&mut ctx, header) {
             self.statuses_store.write().set(ctx.hash, StatusInvalid).unwrap();
@@ -324,16 +401,12 @@ impl HeaderProcessor {
                 count
             );
         } else {
-            log::trace!(
-                "trusted header accepted: hash={} cumulative={}",
-                header.hash,
-                count
-            );
+            log::trace!("trusted header accepted: hash={} cumulative={}", header.hash, count);
         }
 
         let block_level = self.validate_header_in_isolation(header)?;
         let mut ctx = self.build_processing_context(header, block_level);
-        self.sahyadri_consensus(&mut ctx);
+        self.ashwa_consensus(&mut ctx, true)?;
         Ok(ctx)
     }
 
@@ -363,35 +436,253 @@ impl HeaderProcessor {
         )
     }
 
-    /// Runs the SAHYADRI_CONSENSUS algorithm and writes the data into the context (if hasn't run already)
-    fn sahyadri_consensus(&self, ctx: &mut HeaderProcessingContext) {
-        let sahyadri_consensus_data = self
-            .sahyadri_consensus_store
-            .get_data(ctx.hash)
-            .optional()
-            .unwrap()
-            .unwrap_or_else(|| Arc::new(self.sahyadri_consensus_manager.sahyadri_consensus(&ctx.known_direct_parents)));
-        self.counters.mergeset_counts.fetch_add(sahyadri_consensus_data.mergeset_size() as u64, Ordering::Relaxed);
-        ctx.sahyadri_consensus_data = Some(sahyadri_consensus_data);
+    /// Derives mandatory Ashwa consensus metadata for every accepted header.
+    ///
+    /// Ashwa/DAGKnight is authoritative for chain-parent selection and the
+    /// canonical ordered mergeset. GHOSTDAG data is still computed below only
+    /// for legacy consumers that have not yet been migrated in this cutover.
+    /// Any Ashwa ordering/metrics error rejects the header; there is no shadow
+    /// sampling and no fallback to legacy GHOSTDAG consensus.
+    fn ashwa_consensus(&self, ctx: &mut HeaderProcessingContext, trusted: bool) -> BlockProcessResult<()> {
+        let started = std::time::Instant::now();
+        let runner = &self.ashwa_shadow_runner;
+        let original_parents = AshwaOriginalParentsReader::new(&*self.ashwa_relations_store);
+
+        let block_consensus = if trusted {
+            // A trusted header is already part of the immutable topology supplied
+            // by its pruning proof. Verify its stored parent vector before deriving
+            // its per-block result from its own inclusive-past DAG.
+            let stored_parents = self
+                .ashwa_relations_store
+                .get_parents(ctx.hash)
+                .map_err(|error| RuleError::AshwaConsensusFailed(format!("trusted Ashwa parent read: {error:?}")))?;
+            let expected_original_parents = if ctx.hash == self.genesis.hash {
+                BlockHashes::new(vec![ORIGIN])
+            } else {
+                BlockHashes::new(ctx.header.direct_parents().to_vec())
+            };
+            if stored_parents != expected_original_parents {
+                return Err(RuleError::AshwaConsensusFailed(format!("trusted original-parent mismatch for {}", ctx.hash)));
+            }
+
+            // ASHWA_TRUSTED_SINGLE_PARENT_FASTPATH_V1
+            //
+            // stored_parents has already been checked against the block header.
+            // A non-genesis block with exactly one existing original parent has
+            // that parent as its exact chain parent and an empty canonical mergeset.
+            let trusted_single_parent = if ctx.hash != self.genesis.hash {
+                match stored_parents.as_ref().as_slice() {
+                    [parent] if *parent != ORIGIN => Some(*parent),
+                    _ => None,
+                }
+            } else {
+                None
+            };
+
+            if let Some(chain_parent) = trusted_single_parent {
+                let parent_exists = self
+                    .ashwa_relations_store
+                    .has(chain_parent)
+                    .map_err(|error| RuleError::AshwaConsensusFailed(format!("trusted Ashwa chain-parent lookup: {error:?}")))?;
+
+                if !parent_exists {
+                    return Err(RuleError::AshwaConsensusFailed(format!("trusted Ashwa chain parent {} is missing", chain_parent)));
+                }
+
+                crate::processes::ashwa::AshwaBlockConsensusResult { chain_parent: Some(chain_parent), ordered_mergeset: Vec::new() }
+            } else {
+                let mut results = runner
+                    .run_with_block_consensus(&original_parents, [ctx.hash], [ctx.hash])
+                    .map_err(|error| RuleError::AshwaConsensusFailed(format!("trusted ORDER-DAG: {error:?}")))?;
+
+                results
+                    .remove(&ctx.hash)
+                    .ok_or_else(|| RuleError::AshwaConsensusFailed(format!("trusted ORDER-DAG omitted block {}", ctx.hash)))?
+            }
+        } else {
+            // ASHWA_SINGLE_PARENT_HEADER_FASTPATH_V1
+            //
+            // A non-genesis candidate with one accepted parent has no
+            // competing parent past. Its exact chain parent is that parent,
+            // and its canonical mergeset is empty.
+            let direct_parents = ctx.header.direct_parents();
+
+            if ctx.hash != self.genesis.hash && direct_parents.len() == 1 && direct_parents[0] != ORIGIN {
+                let chain_parent = direct_parents[0];
+
+                let candidate_exists =
+                    <_ as crate::processes::ashwa::relations_loader::DagParentReader>::has(&original_parents, ctx.hash)
+                        .map_err(|error| RuleError::AshwaConsensusFailed(format!("candidate DAG membership lookup: {error:?}")))?;
+
+                if candidate_exists {
+                    return Err(RuleError::AshwaConsensusFailed(format!("candidate {} is already stored", ctx.hash)));
+                }
+
+                let parent_exists =
+                    <_ as crate::processes::ashwa::relations_loader::DagParentReader>::has(&original_parents, chain_parent)
+                        .map_err(|error| RuleError::AshwaConsensusFailed(format!("candidate parent lookup: {error:?}")))?;
+
+                if !parent_exists {
+                    return Err(RuleError::AshwaConsensusFailed(format!("candidate direct parent {} is missing", chain_parent)));
+                }
+
+                crate::processes::ashwa::AshwaBlockConsensusResult { chain_parent: Some(chain_parent), ordered_mergeset: Vec::new() }
+            } else {
+                // Multi-parent and genesis candidates retain full DAGKnight.
+                let prepared = runner
+                    .prepare_candidate_with_cache(&original_parents, ctx.hash, direct_parents.iter().copied())
+                    .map_err(|error| RuleError::AshwaConsensusFailed(format!("candidate DAG context: {error:?}")))?;
+
+                runner
+                    .order_prepared_candidate(prepared)
+                    .map_err(|error| RuleError::AshwaConsensusFailed(format!("candidate ORDER-DAG: {error:?}")))?
+                    .block_consensus
+            }
+        };
+
+        let chain_parent = block_consensus
+            .chain_parent
+            .ok_or_else(|| RuleError::AshwaConsensusFailed(format!("non-root block {} has no Ashwa chain parent", ctx.hash)))?;
+        if chain_parent == ORIGIN && ctx.hash != self.genesis.hash {
+            return Err(RuleError::AshwaConsensusFailed(format!(
+                "only the configured genesis may use ORIGIN as chain parent: {}",
+                ctx.hash
+            )));
+        }
+
+        // Parent and canonical mergeset metrics must already exist. A missing
+        // record is treated as a bootstrap/import error, never approximated from
+        // GHOSTDAG blue score/work.
+        let chain_parent_metrics = self
+            .ashwa_metrics_store
+            .get_metrics(chain_parent)
+            .map_err(|error| RuleError::AshwaConsensusFailed(format!("missing chain-parent metrics {chain_parent}: {error:?}")))?;
+
+        let mut mergeset_block_works = Vec::with_capacity(block_consensus.ordered_mergeset.len());
+        for merge_block in block_consensus.ordered_mergeset.iter().copied() {
+            let metrics = self
+                .ashwa_metrics_store
+                .get_metrics(merge_block)
+                .map_err(|error| RuleError::AshwaConsensusFailed(format!("missing mergeset metrics {merge_block}: {error:?}")))?;
+            mergeset_block_works.push(metrics.block_work);
+        }
+
+        // Match the existing block-level work lower-bound convention. The work
+        // for this block is stored separately; descendants add it exactly once.
+        let metrics = if ctx.hash == self.genesis.hash {
+            AshwaMetricsData::genesis()
+        } else {
+            let effective_block_work = calc_work(ctx.header.bits).max(level_work(ctx.block_level, self.max_block_level));
+            AshwaMetricsData::derive_child(chain_parent_metrics, mergeset_block_works, effective_block_work)
+                .map_err(|error| RuleError::AshwaConsensusFailed(format!("Ashwa metrics overflow: {error:?}")))?
+        };
+
+        let ashwa_data = AshwaConsensusData::from_chain_parent(chain_parent);
+        let ordered_mergeset = BlockHashes::new(block_consensus.ordered_mergeset);
+
+        // Trusted/pruning-proof imports may have already populated some or all
+        // of these stores. Existing values must be byte-semantically identical.
+        if self
+            .ashwa_consensus_store
+            .has(ctx.hash)
+            .map_err(|error| RuleError::AshwaConsensusFailed(format!("Ashwa metadata lookup: {error:?}")))?
+        {
+            let stored = self
+                .ashwa_consensus_store
+                .get_data(ctx.hash)
+                .map_err(|error| RuleError::AshwaConsensusFailed(format!("Ashwa metadata read: {error:?}")))?;
+            if stored != ashwa_data {
+                return Err(RuleError::AshwaConsensusFailed(format!("Ashwa chain-parent mismatch for {}", ctx.hash)));
+            }
+        }
+        if self
+            .ashwa_ordered_mergeset_store
+            .has(ctx.hash)
+            .map_err(|error| RuleError::AshwaConsensusFailed(format!("Ashwa mergeset lookup: {error:?}")))?
+        {
+            let stored = self
+                .ashwa_ordered_mergeset_store
+                .get_ordered_mergeset(ctx.hash)
+                .map_err(|error| RuleError::AshwaConsensusFailed(format!("Ashwa mergeset read: {error:?}")))?;
+            if stored != ordered_mergeset {
+                return Err(RuleError::AshwaConsensusFailed(format!("Ashwa ordered mergeset mismatch for {}", ctx.hash)));
+            }
+        }
+        if self
+            .ashwa_metrics_store
+            .has(ctx.hash)
+            .map_err(|error| RuleError::AshwaConsensusFailed(format!("Ashwa metrics lookup: {error:?}")))?
+        {
+            let stored = self
+                .ashwa_metrics_store
+                .get_metrics(ctx.hash)
+                .map_err(|error| RuleError::AshwaConsensusFailed(format!("Ashwa metrics read: {error:?}")))?;
+            if stored != metrics {
+                return Err(RuleError::AshwaConsensusFailed(format!("Ashwa metrics mismatch for {}", ctx.hash)));
+            }
+        }
+
+        ctx.ashwa_consensus_data = Some(ashwa_data);
+        ctx.ashwa_ordered_mergeset = Some(ordered_mergeset);
+        ctx.ashwa_metrics = Some(metrics);
+
+        log::debug!(
+            "ASHWA_AUTHORITY block={} trusted={} chain_parent={} mergeset_size={} dag_score={} cumulative_work={} block_work={} elapsed_ms={}",
+            ctx.hash,
+            trusted,
+            chain_parent,
+            ctx.ashwa_ordered_mergeset.as_ref().unwrap().len(),
+            metrics.dag_score,
+            metrics.cumulative_work,
+            metrics.block_work,
+            started.elapsed().as_millis(),
+        );
+
+        let ashwa_mergeset_size = ctx.ashwa_ordered_mergeset.as_ref().map_or(0, |mergeset| mergeset.len() as u64);
+        self.counters.mergeset_counts.fetch_add(ashwa_mergeset_size, Ordering::Relaxed);
+        Ok(())
     }
 
-    fn commit_header(&self, ctx: HeaderProcessingContext, header: &Header) {
-        let sahyadri_consensus_data = ctx.sahyadri_consensus_data.as_ref().unwrap();
-
+    fn commit_header(&self, ctx: HeaderProcessingContext, _header: &Header) {
         // Create a DB batch writer
         let mut batch = WriteBatch::default();
 
         //
         // Append-only stores: these require no lock and hence done first in order to reduce locking time
         //
-        self.sahyadri_consensus_store.insert_batch(&mut batch, ctx.hash, sahyadri_consensus_data).unwrap();
 
-        if let Some(window) = ctx.block_window_for_difficulty {
-            self.block_window_cache_for_difficulty.insert(ctx.hash, window);
-        }
-        if let Some(window) = ctx.block_window_for_past_median_time {
-            self.block_window_cache_for_past_median_time.insert(ctx.hash, window);
-        }
+        // Persist Ashwa chain-parent, canonical ORDER-DAG mergeset and metrics
+        // in the same RocksDB batch as the header and its legacy compatibility data.
+        let ashwa_data = ctx.ashwa_consensus_data.expect("validated Ashwa metadata");
+        let ashwa_ordered_mergeset = ctx.ashwa_ordered_mergeset.expect("validated Ashwa ordered mergeset");
+        let ashwa_metrics = ctx.ashwa_metrics.expect("validated Ashwa metrics");
+
+        // ASHWA_REACHABILITY_AUTHORITY_V2
+        // Reachability's tree parent is the canonical Ashwa chain parent.
+        // Genesis is attached to the synthetic ORIGIN root.
+        let reachability_selected_parent = match ashwa_data.chain_parent {
+            Some(parent) => parent,
+            None if ctx.hash == self.genesis.hash => ORIGIN,
+            None => panic!("non-genesis block {} has no Ashwa chain parent", ctx.hash),
+        };
+
+        // Reachability consumes the canonical Ashwa ORDER-DAG mergeset,
+        // not legacy GHOSTDAG blue/red mergeset data.
+        let ashwa_reachability_mergeset = ashwa_ordered_mergeset.clone();
+
+        // Ashwa cumulative work includes this block's own work.
+        let ashwa_total_work = ashwa_metrics.total_work_including_self().expect("Ashwa total work overflow for newly accepted block");
+        self.ashwa_consensus_store.insert_batch(&mut batch, ctx.hash, ashwa_data).unwrap();
+        self.ashwa_ordered_mergeset_store.insert_batch(&mut batch, ctx.hash, ashwa_ordered_mergeset).unwrap();
+        self.ashwa_metrics_store.insert_batch(&mut batch, ctx.hash, ashwa_metrics).unwrap();
+
+        // Preserve the original direct-parent topology before pruning can mutate relations.
+        let ashwa_original_parents = if ctx.hash == self.genesis.hash {
+            BlockHashes::new(vec![ORIGIN])
+        } else {
+            BlockHashes::new(ctx.header.direct_parents().to_vec())
+        };
+        self.ashwa_relations_store.insert_batch(&mut batch, ctx.hash, ashwa_original_parents).unwrap();
 
         self.daa_excluded_store.insert_batch(&mut batch, ctx.hash, Arc::new(ctx.mergeset_non_daa.unwrap())).unwrap();
         self.headers_store.insert_batch(&mut batch, ctx.hash, ctx.header, ctx.block_level).unwrap();
@@ -406,20 +697,38 @@ impl HeaderProcessor {
         // time, and thus serializing this part will do no harm. However this should be benchmarked. The
         // alternative is to create a separate ReachabilityProcessor and to manage things more tightly.
         let mut staging = StagingReachabilityStore::new(self.reachability_store.upgradable_read());
-        let selected_parent = sahyadri_consensus_data.selected_parent;
-        let mut reachability_mergeset = sahyadri_consensus_data.unordered_mergeset_without_selected_parent();
-        reachability::add_block(&mut staging, ctx.hash, selected_parent, &mut reachability_mergeset).unwrap();
+
+        // ASHWA_REACHABILITY_AUTHORITY_V2
+        // Insert this block under the Ashwa chain parent and include its
+        // canonical ORDER-DAG mergeset in the reachability tree.
+        let mut reachability_mergeset = ashwa_reachability_mergeset.iter().copied();
+
+        reachability::add_block(&mut staging, ctx.hash, reachability_selected_parent, &mut reachability_mergeset).unwrap();
 
         // Non-append only stores need to use write locks.
         // Note we need to keep the lock write guards until the batch is written.
         let mut hst_write = self.headers_selected_tip_store.write();
         let prev_hst = hst_write.get().unwrap();
-        if SortableBlock::new(ctx.hash, header.blue_work) > prev_hst
+
+        // The previous selected-tip record stores the sortable work value.
+        // Re-read its actual Ashwa total work so old blue-work values are
+        // never compared against new Ashwa work values.
+        let prev_ashwa_total_work = self
+            .ashwa_metrics_store
+            .get_metrics(prev_hst.hash)
+            .expect("Ashwa metrics missing for previous header selected tip")
+            .total_work_including_self()
+            .expect("Ashwa total work overflow for previous header selected tip");
+
+        let current_ashwa_sortable = SortableBlock::new(ctx.hash, ashwa_total_work);
+        let previous_ashwa_sortable = SortableBlock::new(prev_hst.hash, prev_ashwa_total_work);
+
+        if current_ashwa_sortable > previous_ashwa_sortable
             && reachability::is_chain_ancestor_of(&staging, ctx.pruning_point, ctx.hash).unwrap()
         {
-            // Hint reachability about the new tip.
+            // Hint reachability about the Ashwa-work selected tip.
             reachability::hint_virtual_selected_parent(&mut staging, ctx.hash).unwrap();
-            hst_write.set_batch(&mut batch, SortableBlock::new(ctx.hash, header.blue_work)).unwrap();
+            hst_write.set_batch(&mut batch, current_ashwa_sortable).unwrap();
         }
 
         //
@@ -452,13 +761,50 @@ impl HeaderProcessor {
     }
 
     fn commit_trusted_header(&self, ctx: HeaderProcessingContext, _header: &Header) {
-        let sahyadri_consensus_data = ctx.sahyadri_consensus_data.as_ref().unwrap();
-
         // Create a DB batch writer
         let mut batch = WriteBatch::default();
 
         // This data might have been already written when applying the pruning proof.
-        self.sahyadri_consensus_store.insert_batch(&mut batch, ctx.hash, sahyadri_consensus_data).idempotent().unwrap();
+
+        // Trusted headers may already have been imported by a pruning proof.
+        // Preserve original parents and reject inconsistent duplicate records.
+        let original_parents = if ctx.hash == self.genesis.hash {
+            BlockHashes::new(vec![ORIGIN])
+        } else {
+            BlockHashes::new(ctx.header.direct_parents().to_vec())
+        };
+        if self.ashwa_relations_store.has(ctx.hash).unwrap() {
+            let stored = self.ashwa_relations_store.get_parents(ctx.hash).unwrap();
+            assert_eq!(stored, original_parents, "Trusted Ashwa parent record mismatch");
+        } else {
+            self.ashwa_relations_store.insert_batch(&mut batch, ctx.hash, original_parents).unwrap();
+        }
+
+        let ashwa_data = ctx.ashwa_consensus_data.expect("validated trusted Ashwa metadata");
+        let ordered_mergeset = ctx.ashwa_ordered_mergeset.expect("validated trusted Ashwa ordered mergeset");
+        let metrics = ctx.ashwa_metrics.expect("validated trusted Ashwa metrics");
+
+        if self.ashwa_consensus_store.has(ctx.hash).unwrap() {
+            assert_eq!(self.ashwa_consensus_store.get_data(ctx.hash).unwrap(), ashwa_data, "Trusted Ashwa metadata mismatch");
+        } else {
+            self.ashwa_consensus_store.insert_batch(&mut batch, ctx.hash, ashwa_data).unwrap();
+        }
+
+        if self.ashwa_ordered_mergeset_store.has(ctx.hash).unwrap() {
+            assert_eq!(
+                self.ashwa_ordered_mergeset_store.get_ordered_mergeset(ctx.hash).unwrap(),
+                ordered_mergeset,
+                "Trusted Ashwa ordered mergeset mismatch"
+            );
+        } else {
+            self.ashwa_ordered_mergeset_store.insert_batch(&mut batch, ctx.hash, ordered_mergeset).unwrap();
+        }
+
+        if self.ashwa_metrics_store.has(ctx.hash).unwrap() {
+            assert_eq!(self.ashwa_metrics_store.get_metrics(ctx.hash).unwrap(), metrics, "Trusted Ashwa metrics mismatch");
+        } else {
+            self.ashwa_metrics_store.insert_batch(&mut batch, ctx.hash, metrics).unwrap();
+        }
 
         let mut relations_write = self.relations_store.write();
         relations_write.insert_batch(&mut batch, ctx.hash, ctx.known_direct_parents).idempotent().unwrap();
@@ -495,7 +841,10 @@ impl HeaderProcessor {
             self.genesis.hash,
             BlockHashes::new(vec![ORIGIN]),
         );
-        ctx.sahyadri_consensus_data = Some(Arc::new(self.sahyadri_consensus_manager.genesis_sahyadri_consensus_data()));
+        // The actual genesis header is a child of the synthetic ORIGIN root.
+        ctx.ashwa_consensus_data = Some(AshwaConsensusData::from_chain_parent(ORIGIN));
+        ctx.ashwa_ordered_mergeset = Some(BlockHashes::new(vec![]));
+        ctx.ashwa_metrics = Some(AshwaMetricsData::genesis());
         ctx.mergeset_non_daa = Some(Default::default());
         ctx.merge_depth_root = Some(ORIGIN);
         ctx.finality_point = Some(ORIGIN);
@@ -504,19 +853,80 @@ impl HeaderProcessor {
     }
 
     pub fn init(&self) {
-        if self.relations_store.read().has(ORIGIN).unwrap() {
-            return;
+        let mut batch = WriteBatch::default();
+        let mut has_writes = false;
+
+        // Preserve the existing legacy ORIGIN initialization.
+        let mut relations_write = self.relations_store.write();
+        let legacy_origin_exists = relations_write.has(ORIGIN).unwrap();
+
+        if !legacy_origin_exists {
+            relations_write.insert_batch(&mut batch, ORIGIN, BlockHashes::new(vec![])).unwrap();
+            has_writes = true;
         }
 
-        let mut batch = WriteBatch::default();
-        let mut relations_write = self.relations_store.write();
-        relations_write.insert_batch(&mut batch, ORIGIN, BlockHashes::new(vec![])).unwrap();
-        self.sahyadri_consensus_store
-            .insert_batch(&mut batch, ORIGIN, &self.sahyadri_consensus_manager.origin_sahyadri_consensus_data())
-            .unwrap();
-        let mut hst_write = self.headers_selected_tip_store.write();
-        hst_write.set_batch(&mut batch, SortableBlock::new(ORIGIN, 0.into())).unwrap();
-        self.db.write(batch).unwrap();
+        // Initialize Ashwa's immutable original-parent topology.
+        // An existing ORIGIN record must always have an empty parent list.
+        if self.ashwa_relations_store.has(ORIGIN).unwrap() {
+            let origin_parents = self.ashwa_relations_store.get_parents(ORIGIN).unwrap();
+
+            assert!(origin_parents.is_empty(), "Ashwa ORIGIN must not have original parents");
+        } else {
+            self.ashwa_relations_store.insert_batch(&mut batch, ORIGIN, BlockHashes::new(vec![])).unwrap();
+
+            has_writes = true;
+        }
+
+        // Initialize Ashwa's canonical root metadata.
+        let ashwa_origin_data = AshwaConsensusData::genesis();
+
+        if self.ashwa_consensus_store.has(ORIGIN).unwrap() {
+            let stored = self.ashwa_consensus_store.get_data(ORIGIN).unwrap();
+
+            assert_eq!(stored, ashwa_origin_data, "Stored Ashwa ORIGIN metadata is inconsistent");
+        } else {
+            self.ashwa_consensus_store.insert_batch(&mut batch, ORIGIN, ashwa_origin_data).unwrap();
+
+            has_writes = true;
+        }
+
+        // ORIGIN is the unique Ashwa root and therefore has no mergeset.
+        let origin_ordered_mergeset = BlockHashes::new(vec![]);
+
+        if self.ashwa_ordered_mergeset_store.has(ORIGIN).unwrap() {
+            let stored = self.ashwa_ordered_mergeset_store.get_ordered_mergeset(ORIGIN).unwrap();
+
+            assert_eq!(stored, origin_ordered_mergeset, "Stored Ashwa ORIGIN ordered mergeset must be empty");
+        } else {
+            self.ashwa_ordered_mergeset_store.insert_batch(&mut batch, ORIGIN, origin_ordered_mergeset).unwrap();
+
+            has_writes = true;
+        }
+
+        // Ashwa ORIGIN has no real blocks in its past and contributes zero work.
+        let ashwa_origin_metrics = AshwaMetricsData::origin();
+        if self.ashwa_metrics_store.has(ORIGIN).unwrap() {
+            let stored = self.ashwa_metrics_store.get_metrics(ORIGIN).unwrap();
+            assert_eq!(stored, ashwa_origin_metrics, "Stored Ashwa ORIGIN metrics are inconsistent");
+        } else {
+            self.ashwa_metrics_store.insert_batch(&mut batch, ORIGIN, ashwa_origin_metrics).unwrap();
+            has_writes = true;
+        }
+
+        // Only initialize the selected tip on a genuinely fresh legacy database.
+        // Never reset an existing node's selected tip during Ashwa bootstrap.
+        let mut hst_write = if !legacy_origin_exists { Some(self.headers_selected_tip_store.write()) } else { None };
+
+        if let Some(ref mut hst) = hst_write {
+            hst.set_batch(&mut batch, SortableBlock::new(ORIGIN, 0.into())).unwrap();
+            has_writes = true;
+        }
+
+        // All missing ORIGIN records are committed atomically.
+        if has_writes {
+            self.db.write(batch).unwrap();
+        }
+
         drop(hst_write);
         drop(relations_write);
     }

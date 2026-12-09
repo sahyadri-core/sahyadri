@@ -197,14 +197,22 @@ impl Args {
     }
 
     #[cfg(feature = "devnet-prealloc")]
-    pub fn generate_prealloc_registry_units(&self, num_prealloc_registry_units: u64) -> sahyadri_consensus_core::registry_unit::registry_unit_collection::RegistryUnitCollection {
+    pub fn generate_prealloc_registry_units(
+        &self,
+        num_prealloc_registry_units: u64,
+    ) -> sahyadri_consensus_core::registry_unit::registry_unit_collection::RegistryUnitCollection {
         let addr = Address::try_from(&self.prealloc_address.as_ref().unwrap()[..]).unwrap();
         let spk = pay_to_address_script(&addr);
         (1..=num_prealloc_registry_units)
             .map(|i| {
                 (
                     RegistryRef { transaction_id: i.into(), index: 0 },
-                    RegistryUnit { amount: self.prealloc_amount, script_public_key: spk.clone(), block_daa_score: 0, is_coinbase: false },
+                    RegistryUnit {
+                        amount: self.prealloc_amount,
+                        script_public_key: spk.clone(),
+                        block_daa_score: 0,
+                        is_coinbase: false,
+                    },
                 )
             })
             .collect()
@@ -478,7 +486,12 @@ a large RAM (~64GB) can set this value to ~3.0-4.0 and gain superior performance
 
     #[cfg(feature = "devnet-prealloc")]
     let cmd = cmd
-        .arg(Arg::new("num-prealloc-registry_units").long("num-prealloc-registry_units").require_equals(true).value_parser(clap::value_parser!(u64)))
+        .arg(
+            Arg::new("num-prealloc-registry_units")
+                .long("num-prealloc-registry_units")
+                .require_equals(true)
+                .value_parser(clap::value_parser!(u64)),
+        )
         .arg(Arg::new("prealloc-address").long("prealloc-address").require_equals(true).value_parser(clap::value_parser!(String)))
         .arg(Arg::new("prealloc-amount").long("prealloc-amount").require_equals(true).value_parser(clap::value_parser!(u64)));
 

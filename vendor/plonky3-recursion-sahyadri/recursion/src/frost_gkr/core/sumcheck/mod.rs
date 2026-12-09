@@ -4,9 +4,9 @@
 //! Minimal round-polynomial representation shared by the FROST-GKR prover
 //! and verifier.
 
+use crate::frost_gkr::core::TowerField;
 use alloc::vec;
 use alloc::vec::Vec;
-use crate::frost_gkr::core::TowerField;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RoundPolynomial<F> {
@@ -74,4 +74,3 @@ impl<F: TowerField> RoundPolynomial<F> {
         }
     }
 }
-

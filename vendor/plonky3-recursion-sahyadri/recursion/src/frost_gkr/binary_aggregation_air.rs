@@ -27,9 +27,8 @@ use p3_binary_field::BinaryField128;
 use p3_bus::{BusActivation, BusDirection, BusInteractionBuilder, BusName};
 
 use super::binary_verifier_air::{
+    COL_MERKLE_PARENT_BASE, COL_MERKLE_SIB_BASE, COL_PAIR0, MERKLE_DEPTH, WIDTH as FRI_HALF_WIDTH,
     eval_fri_half,
-    COL_PAIR0, COL_MERKLE_SIB_BASE, COL_MERKLE_PARENT_BASE, MERKLE_DEPTH,
-    WIDTH as FRI_HALF_WIDTH,
 };
 
 pub const MERKLE_COMPRESS: BusName<'static> = BusName::new("sahyadri_merkle_compress");
@@ -43,8 +42,12 @@ pub const ROOT_B_IDX: usize = 9;
 pub struct BinaryAggregationAir;
 
 impl<F> BaseAir<F> for BinaryAggregationAir {
-    fn width(&self) -> usize { AGG_WIDTH }
-    fn num_public_values(&self) -> usize { AGG_PUBLIC }
+    fn width(&self) -> usize {
+        AGG_WIDTH
+    }
+    fn num_public_values(&self) -> usize {
+        AGG_PUBLIC
+    }
 }
 
 impl<AB: AirBuilder<F = BinaryField128>> Air<AB> for BinaryAggregationAir {
@@ -74,8 +77,12 @@ impl<AB: AirBuilder<F = BinaryField128>> Air<AB> for BinaryAggregationAir {
 pub struct BinaryAggregationBusAir;
 
 impl<F> BaseAir<F> for BinaryAggregationBusAir {
-    fn width(&self) -> usize { AGG_WIDTH }
-    fn num_public_values(&self) -> usize { AGG_PUBLIC }
+    fn width(&self) -> usize {
+        AGG_WIDTH
+    }
+    fn num_public_values(&self) -> usize {
+        AGG_PUBLIC
+    }
 }
 
 impl<AB: AirBuilder<F = BinaryField128> + BusInteractionBuilder> Air<AB>

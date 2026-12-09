@@ -24,33 +24,27 @@ use p3_binary_pcs::{BinaryPcs, BinaryPcsConfig, BinaryPcsParams, GroupedCodeword
 use p3_blake3_air::{Blake3CompressionInput, generate_binary_trace_rows};
 use p3_bus::BusInteractionBuilder;
 use p3_field::PrimeCharacteristicRing;
-use p3_matrix::dense::RowMajorMatrix;
 use p3_matrix::Matrix;
+use p3_matrix::dense::RowMajorMatrix;
 use p3_multi_stark::config::MultiStarkConfig;
 use p3_multi_stark::{
-    prove, setup, verify, ProverInstance, ProverInstances,
-    VerifierInstance, VerifierInstances,
+    ProverInstance, ProverInstances, VerifierInstance, VerifierInstances, prove, setup, verify,
 };
 use p3_sumcheck::layout::{Layout, SuffixProver, Table};
 use p3_test_utils::binary_field_params::blake3;
 use std::time::Instant;
 
-use p3_recursion::frost_gkr::sumcheck_verifier_air::{
-    SumcheckVerifierAir,
-    COL_H0 as SC_H0, COL_H_INF as SC_H_INF, COL_ALPHA as SC_ALPHA,
-    COL_CLAIMED as SC_CLAIMED, COL_NEXT_CLAIMED as SC_NEXT,
-    COL_IS_FIRST as SC_IS_FIRST, COL_IS_LAST as SC_IS_LAST,
-    WIDTH as SC_WIDTH,
-};
 use p3_recursion::frost_gkr::binary_verifier_air::{
-    BinaryVerifierAir,
-    COL_PAIR0 as FRI_PAIR0, COL_PAIR1 as FRI_PAIR1, COL_ALPHA as FRI_ALPHA,
-    COL_NEXT as FRI_NEXT, COL_SEL as FRI_SEL,
-    WIDTH as FRI_WIDTH,
+    BinaryVerifierAir, COL_ALPHA as FRI_ALPHA, COL_NEXT as FRI_NEXT, COL_PAIR0 as FRI_PAIR0,
+    COL_PAIR1 as FRI_PAIR1, COL_SEL as FRI_SEL, WIDTH as FRI_WIDTH,
 };
 use p3_recursion::frost_gkr::blake3_transcript_air::{
-    Blake3TranscriptAir,
-    COL_IS_LAST as B3_IS_LAST, WIDTH as B3_WIDTH,
+    Blake3TranscriptAir, COL_IS_LAST as B3_IS_LAST, WIDTH as B3_WIDTH,
+};
+use p3_recursion::frost_gkr::sumcheck_verifier_air::{
+    COL_ALPHA as SC_ALPHA, COL_CLAIMED as SC_CLAIMED, COL_H_INF as SC_H_INF, COL_H0 as SC_H0,
+    COL_IS_FIRST as SC_IS_FIRST, COL_IS_LAST as SC_IS_LAST, COL_NEXT_CLAIMED as SC_NEXT,
+    SumcheckVerifierAir, WIDTH as SC_WIDTH,
 };
 
 type F = BinaryField128;
@@ -66,12 +60,13 @@ const FRI_ROWS: usize = 4;
 const B3_ROWS: usize = 2;
 
 const IV_U32: [u32; 8] = [
-    0x6A09E667, 0xBB67AE85, 0x3C6EF372, 0xA54FF53A,
-    0x510E527F, 0x9B05688C, 0x1F83D9AB, 0x5BE0CD19,
+    0x6A09E667, 0xBB67AE85, 0x3C6EF372, 0xA54FF53A, 0x510E527F, 0x9B05688C, 0x1F83D9AB, 0x5BE0CD19,
 ];
 const ROUND_POLY_CONST: &[u8; 10] = b"round_poly";
 
-fn blk(n: u128) -> F { F::from_le_bytes(n.to_le_bytes()) }
+fn blk(n: u128) -> F {
+    F::from_le_bytes(n.to_le_bytes())
+}
 
 #[derive(Clone, Copy)]
 pub enum CombinedAir {
@@ -110,39 +105,60 @@ where
     }
 }
 
-struct Cfg { pcs: BinaryPcs<F, E, M, ME> }
+struct Cfg {
+    pcs: BinaryPcs<F, E, M, ME>,
+}
 
 impl MultiStarkConfig for Cfg {
     type Val = F;
     type Challenge = E;
     type Challenger = Ch;
     type Pcs = BinaryPcs<F, E, M, ME>;
-    fn pcs(&self) -> &Self::Pcs { &self.pcs }
-    fn min_num_variables(&self) -> usize { 1 }
+    fn pcs(&self) -> &Self::Pcs {
+        &self.pcs
+    }
+    fn min_num_variables(&self) -> usize {
+        1
+    }
     fn build_witness(&self, tables: Vec<Table<F>>) -> p3_sumcheck::layout::Witness<F> {
         SuffixProver::<F, E>::new_witness(tables, 0)
     }
-    fn committed_table<'a>(&self, data: &'a p3_binary_pcs::BinaryPcsProverData<F, E, M>, index: usize) -> &'a Table<F> {
+    fn committed_table<'a>(
+        &self,
+        data: &'a p3_binary_pcs::BinaryPcsProverData<F, E, M>,
+        index: usize,
+    ) -> &'a Table<F> {
         data.table(index)
     }
 }
 
-fn make_ch() -> Ch { Ch::from_hasher(vec![], blake3::byte_hash()) }
+fn make_ch() -> Ch {
+    Ch::from_hasher(vec![], blake3::byte_hash())
+}
 
 fn build_config(arity: usize) -> Cfg {
     let cfg = BinaryPcsConfig::try_new::<F, E>(
         arity,
-        BinaryPcsParams { log_inv_rate: 2, pow_bits: 0, security_level: 40 },
-    ).unwrap();
+        BinaryPcsParams {
+            log_inv_rate: 2,
+            pow_bits: 0,
+            security_level: 40,
+        },
+    )
+    .unwrap();
     let mmcs = Tree::new(
         blake3::FieldHash::new(blake3::byte_hash()),
-        blake3::Compress::new(blake3::byte_hash()), 0,
+        blake3::Compress::new(blake3::byte_hash()),
+        0,
     );
     let round = RoundTree::new(
         blake3::FieldHash::new(blake3::byte_hash()),
-        blake3::Compress::new(blake3::byte_hash()), 0,
+        blake3::Compress::new(blake3::byte_hash()),
+        0,
     );
-    Cfg { pcs: BinaryPcs::new(cfg, M::new(mmcs, 8), ME::for_folding(round, &cfg)).unwrap() }
+    Cfg {
+        pcs: BinaryPcs::new(cfg, M::new(mmcs, 8), ME::for_folding(round, &cfg)).unwrap(),
+    }
 }
 
 fn sc_fold(h0: F, h_inf: F, alpha: F, claimed: F) -> F {
@@ -177,7 +193,10 @@ fn build_sc_trace() -> (RowMajorMatrix<F>, Vec<F>) {
     values[SC_WIDTH + SC_NEXT] = claimed_1;
     values[SC_WIDTH + SC_IS_LAST] = F::ONE;
 
-    (RowMajorMatrix::new(values, SC_WIDTH), vec![claimed_0, claimed_1])
+    (
+        RowMajorMatrix::new(values, SC_WIDTH),
+        vec![claimed_0, claimed_1],
+    )
 }
 
 fn build_fri_trace() -> (RowMajorMatrix<F>, Vec<F>) {
@@ -207,7 +226,10 @@ fn build_b3_trace() -> RowMajorMatrix<F> {
         block[w] |= (ROUND_POLY_CONST[i] as u32) << (b * 8);
     }
     let input = Blake3CompressionInput {
-        chaining_value: IV_U32, block, counter: 0, block_len: 42,
+        chaining_value: IV_U32,
+        block,
+        counter: 0,
+        block_len: 42,
         flags: 1 | 2 | 8,
     };
     let blake3 = generate_binary_trace_rows::<F>(vec![input], 0);
@@ -234,10 +256,16 @@ fn prove_verify() {
     let b3_trace = build_b3_trace();
 
     let arity = compute_arity();
-    println!("SC {}x{}, FRI {}x{}, B3 {}x{}, arity {}",
-        sc_trace.height(), sc_trace.width(),
-        fri_trace.height(), fri_trace.width(),
-        b3_trace.height(), b3_trace.width(), arity);
+    println!(
+        "SC {}x{}, FRI {}x{}, B3 {}x{}, arity {}",
+        sc_trace.height(),
+        sc_trace.width(),
+        fri_trace.height(),
+        fri_trace.width(),
+        b3_trace.height(),
+        b3_trace.width(),
+        arity
+    );
 
     let config = build_config(arity);
     let sc_air = CombinedAir::SumcheckVerifier;
@@ -249,24 +277,45 @@ fn prove_verify() {
 
     let b3_public: Vec<F> = vec![];
     let sc_inst = ProverInstance::new(&sc_air, Table::new(sc_trace.transpose()), &pk, &sc_public);
-    let fri_inst = ProverInstance::new(&fri_air, Table::new(fri_trace.transpose()), &pk, &fri_public);
+    let fri_inst = ProverInstance::new(
+        &fri_air,
+        Table::new(fri_trace.transpose()),
+        &pk,
+        &fri_public,
+    );
     let b3_inst = ProverInstance::new(&b3_air, Table::new(b3_trace.transpose()), &pk, &b3_public);
 
     let mut ch_prove = make_ch();
     let start = Instant::now();
-    let proof = prove(&config, ProverInstances::new(vec![sc_inst, fri_inst, b3_inst]), 0, &mut ch_prove).unwrap();
-    println!("PROVE {:?}, ~{} B", start.elapsed(), core::mem::size_of_val(&proof));
+    let proof = prove(
+        &config,
+        ProverInstances::new(vec![sc_inst, fri_inst, b3_inst]),
+        0,
+        &mut ch_prove,
+    )
+    .unwrap();
+    println!(
+        "PROVE {:?}, ~{} B",
+        start.elapsed(),
+        core::mem::size_of_val(&proof)
+    );
 
     let verif = vec![
-        VerifierInstance::new(&sc_air, &vk, 1, &sc_public),    // log2(2)
-        VerifierInstance::new(&fri_air, &vk, 2, &fri_public),  // log2(4)
-        VerifierInstance::new(&b3_air, &vk, 1, &b3_public),    // log2(2)
+        VerifierInstance::new(&sc_air, &vk, 1, &sc_public), // log2(2)
+        VerifierInstance::new(&fri_air, &vk, 2, &fri_public), // log2(4)
+        VerifierInstance::new(&b3_air, &vk, 1, &b3_public), // log2(2)
     ];
 
     let mut ch_verify = make_ch();
     let start = Instant::now();
-    verify(&config, VerifierInstances::new(verif), &proof, 0, &mut ch_verify)
-        .expect("3-AIR assembly must verify");
+    verify(
+        &config,
+        VerifierInstances::new(verif),
+        &proof,
+        0,
+        &mut ch_verify,
+    )
+    .expect("3-AIR assembly must verify");
     println!("VERIFY {:?} -- SC + FRI + B3 coexist", start.elapsed());
     println!("\n=== T1.5b+c PASS ===");
 }

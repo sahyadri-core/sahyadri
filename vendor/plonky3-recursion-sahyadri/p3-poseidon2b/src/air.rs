@@ -4,15 +4,17 @@ use p3_air::{Air, AirBuilder, BaseAir, WindowAccess};
 use p3_binary_field::BinaryField128;
 
 use crate::params::params128_t4::{MDS_FULL, MDS_PARTIAL, RC, R_F, R_P};
-use crate::trace::{
-    N_ROUNDS, N_STATES, SBOX_IN_OFFSET, SBOX_OUT_OFFSET, STATE_OFFSET, WIDTH,
-};
+use crate::trace::{N_ROUNDS, N_STATES, SBOX_IN_OFFSET, SBOX_OUT_OFFSET, STATE_OFFSET, WIDTH};
 
 pub struct Poseidon2bAir;
 
 impl<F> BaseAir<F> for Poseidon2bAir {
-    fn width(&self) -> usize { WIDTH }
-    fn num_public_values(&self) -> usize { 8 }
+    fn width(&self) -> usize {
+        WIDTH
+    }
+    fn num_public_values(&self) -> usize {
+        8
+    }
 }
 
 #[inline]
@@ -27,18 +29,14 @@ impl<AB: AirBuilder<F = BinaryField128>> Air<AB> for Poseidon2bAir {
             let main = b.main();
             main.current_slice().iter().map(|v| (*v).into()).collect()
         };
-        let public: Vec<AB::Expr> =
-            b.public_values().iter().map(|v| (*v).into()).collect();
+        let public: Vec<AB::Expr> = b.public_values().iter().map(|v| (*v).into()).collect();
 
-        let state = |r: usize, lane: usize| -> AB::Expr {
-            cur[STATE_OFFSET + r * 4 + lane].clone()
-        };
-        let sbox_in = |r: usize, lane: usize| -> AB::Expr {
-            cur[SBOX_IN_OFFSET + r * 4 + lane].clone()
-        };
-        let sbox_out = |r: usize, lane: usize| -> AB::Expr {
-            cur[SBOX_OUT_OFFSET + r * 4 + lane].clone()
-        };
+        let state =
+            |r: usize, lane: usize| -> AB::Expr { cur[STATE_OFFSET + r * 4 + lane].clone() };
+        let sbox_in =
+            |r: usize, lane: usize| -> AB::Expr { cur[SBOX_IN_OFFSET + r * 4 + lane].clone() };
+        let sbox_out =
+            |r: usize, lane: usize| -> AB::Expr { cur[SBOX_OUT_OFFSET + r * 4 + lane].clone() };
         let c = |v: u128| -> AB::Expr { fe(v).into() };
 
         // Input

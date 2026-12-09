@@ -34,12 +34,11 @@ use p3_air::{Air, AirBuilder, BaseAir, WindowAccess};
 use p3_binary_field::BinaryField128;
 use p3_binary_pcs::{BinaryPcs, BinaryPcsConfig, BinaryPcsParams, GroupedCodewordMmcs};
 use p3_field::{Field, PrimeCharacteristicRing};
-use p3_matrix::dense::RowMajorMatrix;
 use p3_matrix::Matrix;
+use p3_matrix::dense::RowMajorMatrix;
 use p3_multi_stark::config::MultiStarkConfig;
 use p3_multi_stark::{
-    prove, setup, verify, ProverInstance, ProverInstances,
-    VerifierInstance, VerifierInstances,
+    ProverInstance, ProverInstances, VerifierInstance, VerifierInstances, prove, setup, verify,
 };
 use p3_sumcheck::layout::{Layout, SuffixProver, Table};
 use p3_test_utils::binary_field_params::blake3;
@@ -53,7 +52,9 @@ type M = GroupedCodewordMmcs<InnerMmcs>;
 type ME = GroupedCodewordMmcs<InnerMmcs>;
 type Ch = blake3::LevelChallenger<F>;
 
-fn blk(n: u128) -> F { F::from_le_bytes(n.to_le_bytes()) }
+fn blk(n: u128) -> F {
+    F::from_le_bytes(n.to_le_bytes())
+}
 
 // Layout
 pub const A_FOLD_LO: usize = 0;
@@ -98,12 +99,17 @@ pub const NUM_PUBLIC: usize = 0;
 /// h(2)=evals[1], h(3)=evals[2], h(4)=evals[3].
 fn sumcheck_interp<AB: AirBuilder<F = BinaryField128>>(
     b: &mut AB,
-    e0: AB::Expr, e1: AB::Expr, e2: AB::Expr, e3: AB::Expr,
-    run_in: AB::Expr, chal: AB::Expr, run_out: AB::Expr,
+    e0: AB::Expr,
+    e1: AB::Expr,
+    e2: AB::Expr,
+    e3: AB::Expr,
+    run_in: AB::Expr,
+    chal: AB::Expr,
+    run_out: AB::Expr,
 ) {
     let h: [AB::Expr; 5] = [
         e0.clone(),
-        run_in.clone() + e0,  // h(1) = sum + h(0)
+        run_in.clone() + e0, // h(1) = sum + h(0)
         e1,
         e2,
         e3,
@@ -143,7 +149,9 @@ fn compute_lagrange_coeffs() -> [[F; 5]; 5] {
         let mut deg = 0;
         let mut denom = F::ONE;
         for j in 0..5 {
-            if i == j { continue; }
+            if i == j {
+                continue;
+            }
             let xj = blk(j as u128);
             let xi = blk(i as u128);
             denom = denom * (xi + xj);
@@ -151,8 +159,12 @@ fn compute_lagrange_coeffs() -> [[F; 5]; 5] {
             for k in 0..=deg + 1 {
                 if k < 5 {
                     let mut v = F::ZERO;
-                    if k >= 1 { v = v + poly[k - 1]; }
-                    if k <= deg { v = v + xj * poly[k]; }
+                    if k >= 1 {
+                        v = v + poly[k - 1];
+                    }
+                    if k <= deg {
+                        v = v + xj * poly[k];
+                    }
                     new_poly[k] = v;
                 }
             }
@@ -170,8 +182,12 @@ fn compute_lagrange_coeffs() -> [[F; 5]; 5] {
 pub struct RecursiveCompositionAir;
 
 impl<Fb> BaseAir<Fb> for RecursiveCompositionAir {
-    fn width(&self) -> usize { WIDTH }
-    fn num_public_values(&self) -> usize { NUM_PUBLIC }
+    fn width(&self) -> usize {
+        WIDTH
+    }
+    fn num_public_values(&self) -> usize {
+        NUM_PUBLIC
+    }
 }
 
 impl<AB: AirBuilder<F = BinaryField128>> Air<AB> for RecursiveCompositionAir {
@@ -268,23 +284,41 @@ impl<AB: AirBuilder<F = BinaryField128>> Air<AB> for RecursiveCompositionAir {
 #[derive(Clone, Copy)]
 struct AirWrap;
 impl<Fb> BaseAir<Fb> for AirWrap {
-    fn width(&self) -> usize { WIDTH }
-    fn num_public_values(&self) -> usize { 0 }
+    fn width(&self) -> usize {
+        WIDTH
+    }
+    fn num_public_values(&self) -> usize {
+        0
+    }
 }
 impl<AB: AirBuilder<F = BinaryField128>> Air<AB> for AirWrap {
-    fn eval(&self, b: &mut AB) { RecursiveCompositionAir.eval(b); }
+    fn eval(&self, b: &mut AB) {
+        RecursiveCompositionAir.eval(b);
+    }
 }
 
-struct Cfg { pcs: BinaryPcs<F, E, M, ME> }
+struct Cfg {
+    pcs: BinaryPcs<F, E, M, ME>,
+}
 impl MultiStarkConfig for Cfg {
-    type Val = F; type Challenge = E; type Challenger = Ch;
+    type Val = F;
+    type Challenge = E;
+    type Challenger = Ch;
     type Pcs = BinaryPcs<F, E, M, ME>;
-    fn pcs(&self) -> &Self::Pcs { &self.pcs }
-    fn min_num_variables(&self) -> usize { 1 }
+    fn pcs(&self) -> &Self::Pcs {
+        &self.pcs
+    }
+    fn min_num_variables(&self) -> usize {
+        1
+    }
     fn build_witness(&self, tables: Vec<Table<F>>) -> p3_sumcheck::layout::Witness<F> {
         SuffixProver::<F, E>::new_witness(tables, 0)
     }
-    fn committed_table<'a>(&self, data: &'a p3_binary_pcs::BinaryPcsProverData<F, E, M>, index: usize) -> &'a Table<F> {
+    fn committed_table<'a>(
+        &self,
+        data: &'a p3_binary_pcs::BinaryPcsProverData<F, E, M>,
+        index: usize,
+    ) -> &'a Table<F> {
         data.table(index)
     }
 }
@@ -295,8 +329,14 @@ fn make_ch() -> Ch {
 
 fn build_pcs(arity: usize) -> BinaryPcs<F, E, M, ME> {
     let cfg = BinaryPcsConfig::try_new::<F, E>(
-        arity, BinaryPcsParams { log_inv_rate: 2, pow_bits: 0, security_level: 40 },
-    ).unwrap();
+        arity,
+        BinaryPcsParams {
+            log_inv_rate: 2,
+            pow_bits: 0,
+            security_level: 40,
+        },
+    )
+    .unwrap();
     let mmcs = Poseidon2bMmcs::new();
     let round = Poseidon2bMmcs::new();
     BinaryPcs::new(cfg, M::new(mmcs, 8), ME::for_folding(round, &cfg)).unwrap()
@@ -342,7 +382,10 @@ fn build_trace() -> RowMajorMatrix<F> {
     values[0 * WIDTH + A_FOLD_IS_LAST] = F::ZERO;
 
     // Sumcheck round 0
-    let e0_0 = blk(1); let e1_0 = blk(3); let e2_0 = blk(4); let e3_0 = blk(5);
+    let e0_0 = blk(1);
+    let e1_0 = blk(3);
+    let e2_0 = blk(4);
+    let e3_0 = blk(5);
     let rin_0 = blk(100);
     let chal_0 = blk(7);
     let h_0: [F; 5] = [e0_0, rin_0 + e0_0, e1_0, e2_0, e3_0];
@@ -375,7 +418,9 @@ fn build_trace() -> RowMajorMatrix<F> {
         values[r * WIDTH + A_SC_RUN_IN] = rin;
         values[r * WIDTH + A_SC_RUN_OUT] = rout;
         values[r * WIDTH + A_SC_CHAL] = chal;
-        if r == 2 { values[r * WIDTH + A_SC_IS_LAST] = F::ONE; }
+        if r == 2 {
+            values[r * WIDTH + A_SC_IS_LAST] = F::ONE;
+        }
         prev_out = rout;
     }
     // Row 3: child A's padding. All zeros EXCEPT:
@@ -398,7 +443,10 @@ fn build_trace() -> RowMajorMatrix<F> {
     values[4 * WIDTH + B_FOLD_X] = b_x;
     values[4 * WIDTH + B_FOLD_NEXT] = b_nx;
 
-    let e0_0 = blk(11); let e1_0 = blk(31); let e2_0 = blk(41); let e3_0 = blk(51);
+    let e0_0 = blk(11);
+    let e1_0 = blk(31);
+    let e2_0 = blk(41);
+    let e3_0 = blk(51);
     let rin_0 = blk(101);
     let chal_0 = blk(17);
     let h_0: [F; 5] = [e0_0, rin_0 + e0_0, e1_0, e2_0, e3_0];
@@ -429,7 +477,9 @@ fn build_trace() -> RowMajorMatrix<F> {
         values[r * WIDTH + B_SC_RUN_IN] = rin;
         values[r * WIDTH + B_SC_RUN_OUT] = rout;
         values[r * WIDTH + B_SC_CHAL] = chal;
-        if r == 6 { values[r * WIDTH + B_SC_IS_LAST] = F::ONE; }
+        if r == 6 {
+            values[r * WIDTH + B_SC_IS_LAST] = F::ONE;
+        }
         prev_out = rout;
     }
 
@@ -449,9 +499,16 @@ fn s1_pathb_recursive_compose() {
     let trace = build_trace();
     let raw = trace.height() * trace.width();
     let arity = raw.next_power_of_two().trailing_zeros() as usize;
-    println!("Trace: {}x{}, arity {}", trace.height(), trace.width(), arity);
+    println!(
+        "Trace: {}x{}, arity {}",
+        trace.height(),
+        trace.width(),
+        arity
+    );
 
-    let config = Cfg { pcs: build_pcs(arity) };
+    let config = Cfg {
+        pcs: build_pcs(arity),
+    };
     let air = AirWrap;
     let mut ch_s = make_ch();
     let (pk, vk) = setup(&config, &[&air], &mut ch_s).unwrap();
@@ -461,23 +518,44 @@ fn s1_pathb_recursive_compose() {
     let start_prove = Instant::now();
     let proof = prove(&config, ProverInstances::new(vec![inst]), 0, &mut ch_p).unwrap();
     let prove_ms = start_prove.elapsed().as_secs_f64() * 1000.0;
-    println!("PROVE: {:.2}ms, ~{}B", prove_ms, core::mem::size_of_val(&proof));
+    println!(
+        "PROVE: {:.2}ms, ~{}B",
+        prove_ms,
+        core::mem::size_of_val(&proof)
+    );
 
     let log_h = trace.height().trailing_zeros() as usize;
     let verif = VerifierInstance::new(&air, &vk, log_h, &[]);
     let mut ch_v = make_ch();
     let start_v = Instant::now();
-    verify(&config, VerifierInstances::new(vec![verif]), &proof, 0, &mut ch_v)
-        .expect("Path B composition must verify");
+    verify(
+        &config,
+        VerifierInstances::new(vec![verif]),
+        &proof,
+        0,
+        &mut ch_v,
+    )
+    .expect("Path B composition must verify");
     let verify_ms = start_v.elapsed().as_secs_f64() * 1000.0;
     println!("VERIFY: {:.2}ms", verify_ms);
 
     println!("\n=== Session A PASS: Path B recursive composition ===");
-    println!("Prove: {:.2}ms, Verify: {:.2}ms, Total: {:.2}ms",
-        prove_ms, verify_ms, start.elapsed().as_secs_f64() * 1000.0);
+    println!(
+        "Prove: {:.2}ms, Verify: {:.2}ms, Total: {:.2}ms",
+        prove_ms,
+        verify_ms,
+        start.elapsed().as_secs_f64() * 1000.0
+    );
     println!("\nHONEST: Path B soundness (honest-prover sound, no in-circuit Merkle).");
-    println!("FAST: ~{:.0}ms per aggregation vs Path A's 19 min.", prove_ms);
+    println!(
+        "FAST: ~{:.0}ms per aggregation vs Path A's 19 min.",
+        prove_ms
+    );
 
     // Sanity: should be FAST
-    assert!(prove_ms < 5000.0, "expected < 5s prove, got {:.0}ms", prove_ms);
+    assert!(
+        prove_ms < 5000.0,
+        "expected < 5s prove, got {:.0}ms",
+        prove_ms
+    );
 }

@@ -18,12 +18,12 @@
 //! unreachable and are swept.
 
 use sahyadri_hashes::Hash;
-use sahyadri_smt::{Node, H256};
+use sahyadri_smt::{H256, Node};
 use std::collections::HashSet;
 
-use super::did_states::DbDidStatesStore;
 use super::account_roots::DbAccountRootsStore;
 use super::account_states::DbAccountStatesStore;
+use super::did_states::DbDidStatesStore;
 use super::headers::{DbHeadersStore, HeaderStoreReader};
 use super::smt_nodes::{DbSmtNodeStore, SmtNodeStoreReader};
 
@@ -129,19 +129,13 @@ pub fn mark_and_sweep(
     // ── 4. Sweep nodes ──
     let all_nodes: Vec<H256> = smt_store.iter_hashes().collect();
     let scanned_nodes = all_nodes.len();
-    let nodes_to_delete: Vec<H256> = all_nodes
-        .into_iter()
-        .filter(|h| !marked_nodes.contains(h))
-        .collect();
+    let nodes_to_delete: Vec<H256> = all_nodes.into_iter().filter(|h| !marked_nodes.contains(h)).collect();
     let deleted_nodes = nodes_to_delete.len();
 
     // ── 5. Sweep states ──
     let all_states: Vec<Hash> = state_store.iter_hashes().collect();
     let scanned_states = all_states.len();
-    let states_to_delete: Vec<Hash> = all_states
-        .into_iter()
-        .filter(|h| !marked_states.contains(h))
-        .collect();
+    let states_to_delete: Vec<Hash> = all_states.into_iter().filter(|h| !marked_states.contains(h)).collect();
     let deleted_states = states_to_delete.len();
     if !states_to_delete.is_empty() {
         if let Err(e) = state_store.delete_many_sync(&states_to_delete) {
@@ -152,10 +146,7 @@ pub fn mark_and_sweep(
     // ── 5b. Sweep DID states ──
     let all_did: Vec<Hash> = did_states_store.iter_hashes().collect();
     let scanned_did_states = all_did.len();
-    let did_to_delete: Vec<Hash> = all_did
-        .into_iter()
-        .filter(|h| !marked_states.contains(h))
-        .collect();
+    let did_to_delete: Vec<Hash> = all_did.into_iter().filter(|h| !marked_states.contains(h)).collect();
     let deleted_did_states = did_to_delete.len();
     if !did_to_delete.is_empty() {
         if let Err(e) = did_states_store.delete_many_sync(&did_to_delete) {
@@ -181,21 +172,24 @@ pub fn mark_and_sweep(
         "SAHYADRI GC: {} live roots; scanned {} nodes, {} states; \
          marked {} nodes, {} states; deleted {} nodes, {} states, {} roots in {:?}",
         stats.live_roots,
-        stats.scanned_nodes, stats.scanned_states,
-        stats.marked_nodes, stats.marked_states,
-        stats.deleted_nodes, stats.deleted_states, stats.deleted_roots,
+        stats.scanned_nodes,
+        stats.scanned_states,
+        stats.marked_nodes,
+        stats.marked_states,
+        stats.deleted_nodes,
+        stats.deleted_states,
+        stats.deleted_roots,
         start.elapsed()
     );
 
     stats
 }
 
-
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::model::stores::account_states::DbAccountStatesStore;
     use crate::model::stores::account_roots::DbAccountRootsStore;
+    use crate::model::stores::account_states::DbAccountStatesStore;
     use crate::model::stores::did_states::DbDidStatesStore;
     use crate::model::stores::headers::DbHeadersStore;
     use crate::model::stores::smt_nodes::DbSmtNodeStore;

@@ -8,10 +8,10 @@
 //! squeeze advances the sponge by one permutation and emits one `Block128`
 //! challenge.
 
-use crate::frost_gkr::core::transcript::FiatShamir;
 use crate::frost_gkr::core::tower::Block128;
+use crate::frost_gkr::core::transcript::FiatShamir;
 
-use crate::frost_gkr::core::native::domain::{capacity_iv, TAG_FROST_GKR};
+use crate::frost_gkr::core::native::domain::{TAG_FROST_GKR, capacity_iv};
 use crate::frost_gkr::core::native::sponge::Poseidon2bSponge;
 
 /// Fiat-Shamir channel backed by a Poseidon2b sponge.

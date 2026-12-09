@@ -5,12 +5,8 @@ use p3_goldilocks::Goldilocks;
 use p3_uni_stark::Proof;
 use sahyadri_plonky3::aggregate::{aggregate_batch, verify_root_proof};
 use sahyadri_plonky3::config::SahyadriStarkConfig;
-use sahyadri_plonky3::sahyadrix_pow::blake3_block::{
-    Blake3BlockAir, blake3_compress_native,
-};
-use sahyadri_plonky3::sahyadrix_pow::blake3_prover::{
-    prove_blake3_block, pack_public_inputs,
-};
+use sahyadri_plonky3::sahyadrix_pow::blake3_block::{blake3_compress_native, Blake3BlockAir};
+use sahyadri_plonky3::sahyadrix_pow::blake3_prover::{pack_public_inputs, prove_blake3_block};
 
 #[test]
 #[ignore]
@@ -32,16 +28,15 @@ fn aggregate_batch_scaling() {
         let mut proofs: Vec<Proof<SahyadriStarkConfig>> = Vec::with_capacity(n);
         let mut pubs: Vec<Vec<Goldilocks>> = Vec::with_capacity(n);
         for i in 0..n {
-            proofs.push(prove_blake3_block(&cvs[i], &blocks[i], 0, 64, 0, &cvs[i+1]));
-            pubs.push(pack_public_inputs(&cvs[i], &blocks[i], 0u64, 64u32, 0u32, &cvs[i+1]));
+            proofs.push(prove_blake3_block(&cvs[i], &blocks[i], 0, 64, 0, &cvs[i + 1]));
+            pubs.push(pack_public_inputs(&cvs[i], &blocks[i], 0u64, 64u32, 0u32, &cvs[i + 1]));
         }
         let t_prove = t0.elapsed();
         println!("  prove {} proofs: {:?}", n, t_prove);
 
         let t1 = std::time::Instant::now();
         let air = Blake3BlockAir;
-        let root = aggregate_batch(proofs, pubs, &air, 32)
-            .expect("aggregate_batch failed");
+        let root = aggregate_batch(proofs, pubs, &air, 32).expect("aggregate_batch failed");
         let t_agg = t1.elapsed();
         println!("  aggregate_batch N={}: {:?}", n, t_agg);
         println!("  verify: {:?}", {

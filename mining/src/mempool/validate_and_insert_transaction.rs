@@ -12,7 +12,7 @@ use crate::mempool::{
 use sahyadri_consensus_core::{
     api::ConsensusApi,
     constants::UNACCEPTED_DAA_SCORE,
-    tx::{MutableTransaction, Transaction, TransactionId, RegistryRef, RegistryUnit},
+    tx::{MutableTransaction, RegistryRef, RegistryUnit, Transaction, TransactionId},
 };
 use sahyadri_core::{debug, info};
 
@@ -83,8 +83,7 @@ impl Mempool {
         // self-limiting for spam. Chain-level protection remains: template
         // builder filters flash txs exceeding cumulative balance, block verify
         // rejects if unchanged.
-        let is_flash_tx = transaction.tx.payload.len() >= 8
-            && &transaction.tx.payload[..8] == b"FLASH_V1";
+        let is_flash_tx = transaction.tx.payload.len() >= 8 && &transaction.tx.payload[..8] == b"FLASH_V1";
 
         if !is_flash_tx {
             // =====================================================================
@@ -119,9 +118,7 @@ impl Mempool {
                     // identifier. This includes the DID string, so different
                     // DIDs get different buckets.
                     let hashable_len = transaction.tx.payload.len().min(64);
-                    sender_address = faster_hex::hex_string(
-                        &transaction.tx.payload[..hashable_len],
-                    );
+                    sender_address = faster_hex::hex_string(&transaction.tx.payload[..hashable_len]);
                 }
             }
 

@@ -9,14 +9,12 @@
 #![allow(clippy::too_many_arguments)]
 
 use p3_air::{Air, AirBuilder, BaseAir, WindowAccess};
-use p3_binary_field::{BinaryField128, BinaryField64};
-use p3_binary_pcs::{
-    BinaryPcs, BinaryPcsConfig, BinaryPcsParams, GroupedCodewordMmcs,
-};
+use p3_binary_field::{BinaryField64, BinaryField128};
+use p3_binary_pcs::{BinaryPcs, BinaryPcsConfig, BinaryPcsParams, GroupedCodewordMmcs};
 use p3_field::PrimeCharacteristicRing;
 use p3_matrix::dense::RowMajorMatrix;
 use p3_multi_stark::config::MultiStarkConfig;
-use p3_multi_stark::{prove, setup, ProverInstance, ProverInstances};
+use p3_multi_stark::{ProverInstance, ProverInstances, prove, setup};
 use p3_sumcheck::layout::{Layout, SuffixProver, Table};
 use p3_test_utils::binary_field_params::blake3;
 use std::time::Instant;
@@ -41,8 +39,12 @@ const WIDTH: usize = 6;
 pub struct FriVerifierAir;
 
 impl<F2> BaseAir<F2> for FriVerifierAir {
-    fn width(&self) -> usize { WIDTH }
-    fn num_public_values(&self) -> usize { 1 }
+    fn width(&self) -> usize {
+        WIDTH
+    }
+    fn num_public_values(&self) -> usize {
+        1
+    }
 }
 
 impl<AB: AirBuilder> Air<AB> for FriVerifierAir
@@ -87,8 +89,12 @@ impl MultiStarkConfig for FriConfig {
     type Challenge = E;
     type Challenger = Ch;
     type Pcs = BinaryPcs<F, E, M, ME>;
-    fn pcs(&self) -> &Self::Pcs { &self.pcs }
-    fn min_num_variables(&self) -> usize { 1 }
+    fn pcs(&self) -> &Self::Pcs {
+        &self.pcs
+    }
+    fn min_num_variables(&self) -> usize {
+        1
+    }
     fn build_witness(&self, tables: Vec<Table<F>>) -> p3_sumcheck::layout::Witness<F> {
         SuffixProver::<F, E>::new_witness(tables, 0)
     }
@@ -100,7 +106,6 @@ impl MultiStarkConfig for FriConfig {
         data.table(index)
     }
 }
-
 
 fn f(v: u64) -> F {
     F::from_u64(v)
@@ -138,8 +143,13 @@ fn make_ch() -> Ch {
 fn build_config(arity: usize) -> FriConfig {
     let cfg = BinaryPcsConfig::try_new::<F, E>(
         arity,
-        BinaryPcsParams { log_inv_rate: 2, pow_bits: 0, security_level: 40 },
-    ).unwrap();
+        BinaryPcsParams {
+            log_inv_rate: 2,
+            pow_bits: 0,
+            security_level: 40,
+        },
+    )
+    .unwrap();
     let mmcs = Tree::new(
         blake3::FieldHash::new(blake3::byte_hash()),
         blake3::Compress::new(blake3::byte_hash()),
@@ -182,7 +192,10 @@ fn prove_fri_verifier_small() {
     match proof {
         Ok(p) => {
             let size = core::mem::size_of_val(&p);
-            println!("PASS: proof ~{} bytes (size_of_val), elapsed {:?}", size, elapsed);
+            println!(
+                "PASS: proof ~{} bytes (size_of_val), elapsed {:?}",
+                size, elapsed
+            );
         }
         Err(e) => {
             println!("FAIL: {:?}", e);

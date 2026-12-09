@@ -549,8 +549,10 @@ impl TransactionRecord {
         accepted_daa_score: Option<u64>,
     ) -> Result<Self> {
         let binding = Binding::from(registry_unit_context.binding());
-        let block_daa_score =
-            registry_unit_context.processor().current_daa_score().ok_or(Error::MissingDaaScore("TransactionRecord::new_outgoing()"))?;
+        let block_daa_score = registry_unit_context
+            .processor()
+            .current_daa_score()
+            .ok_or(Error::MissingDaaScore("TransactionRecord::new_outgoing()"))?;
 
         let registry_unit_entries = outgoing_tx.registry_unit_entries().values().map(RegistryUnitRecord::from).collect::<Vec<_>>();
 
@@ -593,7 +595,11 @@ impl TransactionRecord {
         })
     }
 
-    pub fn new_batch(registry_unit_context: &RegistryUnitContext, outgoing_tx: &OutgoingTransaction, accepted_daa_score: Option<u64>) -> Result<Self> {
+    pub fn new_batch(
+        registry_unit_context: &RegistryUnitContext,
+        outgoing_tx: &OutgoingTransaction,
+        accepted_daa_score: Option<u64>,
+    ) -> Result<Self> {
         let binding = Binding::from(registry_unit_context.binding());
         let block_daa_score =
             registry_unit_context.processor().current_daa_score().ok_or(Error::MissingDaaScore("TransactionRecord::new_batch()"))?;

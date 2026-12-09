@@ -18,8 +18,14 @@ pub struct PruningMetaStores {
 impl PruningMetaStores {
     pub fn new(db: Arc<DB>) -> Self {
         Self {
-            registry_unitset_position_access: CachedDbItem::new(db.clone(), DatabaseStorePrefixes::PruningRegistryUnitsetPosition.into()),
-            registry_unitset_stable_flag_access: CachedDbItem::new(db.clone(), DatabaseStorePrefixes::PruningRegistryUnitsetSyncFlag.into()),
+            registry_unitset_position_access: CachedDbItem::new(
+                db.clone(),
+                DatabaseStorePrefixes::PruningRegistryUnitsetPosition.into(),
+            ),
+            registry_unitset_stable_flag_access: CachedDbItem::new(
+                db.clone(),
+                DatabaseStorePrefixes::PruningRegistryUnitsetSyncFlag.into(),
+            ),
             body_missing_anticone_blocks: CachedDbItem::new(db.clone(), DatabaseStorePrefixes::BodyMissingAnticone.into()),
         }
     }
@@ -31,7 +37,11 @@ impl PruningMetaStores {
         self.registry_unitset_position_access.read()
     }
 
-    pub fn set_registry_unitset_position(&mut self, batch: &mut WriteBatch, pruning_registry_unitset_position: Hash) -> StoreResult<()> {
+    pub fn set_registry_unitset_position(
+        &mut self,
+        batch: &mut WriteBatch,
+        pruning_registry_unitset_position: Hash,
+    ) -> StoreResult<()> {
         self.registry_unitset_position_access.write(BatchDbWriter::new(batch), &pruning_registry_unitset_position)
     }
 

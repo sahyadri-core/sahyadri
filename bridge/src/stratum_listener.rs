@@ -111,11 +111,7 @@ impl StratumListener {
             ip: std::net::IpAddr,
         }
         impl ConnGuard {
-            fn try_acquire(
-                counter: &Arc<std::sync::atomic::AtomicU64>,
-                ip_counts: &IpCounts,
-                ip: std::net::IpAddr,
-            ) -> Option<Self> {
+            fn try_acquire(counter: &Arc<std::sync::atomic::AtomicU64>, ip_counts: &IpCounts, ip: std::net::IpAddr) -> Option<Self> {
                 let prev = counter.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                 if prev >= MAX_CONNECTIONS {
                     counter.fetch_sub(1, std::sync::atomic::Ordering::Relaxed);

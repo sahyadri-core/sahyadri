@@ -38,8 +38,12 @@ pub const NUM_PUBLIC: usize = FINAL_POLY_LEN;
 pub struct FriVerifierAirV2;
 
 impl<F> BaseAir<F> for FriVerifierAirV2 {
-    fn width(&self) -> usize { WIDTH }
-    fn num_public_values(&self) -> usize { NUM_PUBLIC }
+    fn width(&self) -> usize {
+        WIDTH
+    }
+    fn num_public_values(&self) -> usize {
+        NUM_PUBLIC
+    }
 }
 
 impl<AB: AirBuilder<F = BinaryField128>> Air<AB> for FriVerifierAirV2 {
@@ -81,8 +85,10 @@ impl<AB: AirBuilder<F = BinaryField128>> Air<AB> for FriVerifierAirV2 {
 
         let public = b.public_values();
         let fp: [AB::Expr; FINAL_POLY_LEN] = [
-            public[0].into(), public[1].into(),
-            public[2].into(), public[3].into(),
+            public[0].into(),
+            public[1].into(),
+            public[2].into(),
+            public[3].into(),
         ];
         let selected = s[0].clone() * fp[0].clone()
             + s[1].clone() * fp[1].clone()

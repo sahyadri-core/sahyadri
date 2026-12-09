@@ -96,12 +96,7 @@ mod tests {
         v
     }
 
-    fn fold(
-        pair0: BinaryField128,
-        pair1: BinaryField128,
-        alpha: BinaryField128,
-        sel: u8,
-    ) -> BinaryField128 {
+    fn fold(pair0: BinaryField128, pair1: BinaryField128, alpha: BinaryField128, sel: u8) -> BinaryField128 {
         if sel == 0 {
             pair0 + alpha * pair1
         } else {

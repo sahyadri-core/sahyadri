@@ -27,9 +27,7 @@ use p3_binary_field::BinaryField128;
 use p3_bus::{BusActivation, BusDirection, BusInteractionBuilder, BusName};
 use p3_field::PrimeCharacteristicRing;
 
-use crate::merkle_path_air::{
-    MerklePathAir, COL_CURR, COL_NEXT, COL_SEL, COL_SIB,
-};
+use crate::merkle_path_air::{MerklePathAir, COL_CURR, COL_NEXT, COL_SEL, COL_SIB};
 
 /// Bus channel for Merkle compression tuples.
 ///
@@ -70,12 +68,7 @@ where
             (curr, sib, next)
         };
 
-        b.push_bus_interaction(
-            MERKLE_COMPRESS,
-            BusDirection::Pull,
-            [curr, sib, next],
-            BusActivation::Always,
-        );
+        b.push_bus_interaction(MERKLE_COMPRESS, BusDirection::Pull, [curr, sib, next], BusActivation::Always);
 
         // Silence unused selector; sel is used by the inner MerklePathAir,
         // we re-read only to keep the constant wired for documentation.

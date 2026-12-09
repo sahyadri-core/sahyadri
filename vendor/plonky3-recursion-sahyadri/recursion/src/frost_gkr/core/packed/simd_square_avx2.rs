@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright (C) 2026 Ignotus Nemo. All rights reserved.
 
-
 #![cfg(all(
     target_arch = "x86_64",
     target_feature = "avx2",
@@ -102,4 +101,3 @@ pub unsafe fn packed_square_flat_avx2(x: PackedBlock128) -> PackedBlock128 {
     _mm256_storeu_si256(out_ptr, result);
     out
 }
-

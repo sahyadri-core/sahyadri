@@ -68,12 +68,7 @@ where
         let next: AB::Expr = cur[COL_NEXT].into();
         let sel: AB::Expr = cur[COL_SEL].into();
         let is_last: AB::Expr = cur[COL_IS_LAST].into();
-        let s = [
-            AB::Expr::from(cur[COL_S0]),
-            AB::Expr::from(cur[COL_S1]),
-            AB::Expr::from(cur[COL_S2]),
-            AB::Expr::from(cur[COL_S3]),
-        ];
+        let s = [AB::Expr::from(cur[COL_S0]), AB::Expr::from(cur[COL_S1]), AB::Expr::from(cur[COL_S2]), AB::Expr::from(cur[COL_S3])];
 
         // 1. Booleanity of the six selector columns.
         let one = AB::F::ONE;
@@ -104,16 +99,9 @@ where
 
         // 5. Binding: on the last row, next == selected final_poly cell.
         let public = b.public_values();
-        let fp: [AB::Expr; FINAL_POLY_LEN] = [
-            public[0].into(),
-            public[1].into(),
-            public[2].into(),
-            public[3].into(),
-        ];
-        let selected = s[0].clone() * fp[0].clone()
-            + s[1].clone() * fp[1].clone()
-            + s[2].clone() * fp[2].clone()
-            + s[3].clone() * fp[3].clone();
+        let fp: [AB::Expr; FINAL_POLY_LEN] = [public[0].into(), public[1].into(), public[2].into(), public[3].into()];
+        let selected =
+            s[0].clone() * fp[0].clone() + s[1].clone() * fp[1].clone() + s[2].clone() * fp[2].clone() + s[3].clone() * fp[3].clone();
         let diff = next + selected;
         b.assert_eq(is_last * diff, AB::F::ZERO);
     }
@@ -122,10 +110,10 @@ where
 #[cfg(test)]
 mod tests {
     use super::*;
-    use p3_air::check_constraints;
-    use p3_matrix::dense::RowMajorMatrix;
     use crate::bytes::Block128Bytes;
+    use p3_air::check_constraints;
     use p3_binary_field::BinaryField128;
+    use p3_matrix::dense::RowMajorMatrix;
 
     fn as_u128(x: BinaryField128) -> u128 {
         u128::from_le_bytes(x.blk_to_le_bytes())
@@ -150,22 +138,9 @@ mod tests {
             let p0 = b(pair0);
             let p1 = b(pair1);
             let a = b(alpha);
-            let next = if sel == 0 {
-                p0 + a * p1
-            } else {
-                p1 + a * p0
-            };
-            Row {
-                pair0: p0,
-                pair1: p1,
-                alpha: a,
-                next,
-                sel: b(sel as u128),
-                is_last: b(0),
-                s: [b(0); FINAL_POLY_LEN],
-            }
+            let next = if sel == 0 { p0 + a * p1 } else { p1 + a * p0 };
+            Row { pair0: p0, pair1: p1, alpha: a, next, sel: b(sel as u128), is_last: b(0), s: [b(0); FINAL_POLY_LEN] }
         }
-
     }
 
     fn build(rows: Vec<Row>) -> RowMajorMatrix<BinaryField128> {
@@ -203,12 +178,7 @@ mod tests {
         // pick a final_poly that includes this folded value at index 2
         // (any index works; we pick 2 for variety)
         let fp = [b(1), b(2), folded, b(99)];
-        let fp_u = [
-            as_u128(fp[0]),
-            as_u128(fp[1]),
-            as_u128(fp[2]),
-            as_u128(fp[3]),
-        ];
+        let fp_u = [as_u128(fp[0]), as_u128(fp[1]), as_u128(fp[2]), as_u128(fp[3])];
 
         // row 0: intermediate fold (is_last=0, no selectors)
         let r0 = Row::fold_only(pair0, pair1, alpha, sel);
@@ -232,12 +202,7 @@ mod tests {
         let folded = b(pair0) + b(alpha) * b(pair1);
 
         let fp_correct = [b(1), b(2), folded, b(99)];
-        let fp_u = [
-            as_u128(fp_correct[0]),
-            as_u128(fp_correct[1]),
-            as_u128(fp_correct[2]),
-            as_u128(fp_correct[3]),
-        ];
+        let fp_u = [as_u128(fp_correct[0]), as_u128(fp_correct[1]), as_u128(fp_correct[2]), as_u128(fp_correct[3])];
 
         let mut r1 = Row::fold_only(pair0, pair1, alpha, sel);
         r1.is_last = b(1);
@@ -261,12 +226,7 @@ mod tests {
         let folded = b(pair0) + b(alpha) * b(pair1);
 
         let fp = [b(1), b(2), folded, b(99)];
-        let fp_u = [
-            as_u128(fp[0]),
-            as_u128(fp[1]),
-            as_u128(fp[2]),
-            as_u128(fp[3]),
-        ];
+        let fp_u = [as_u128(fp[0]), as_u128(fp[1]), as_u128(fp[2]), as_u128(fp[3])];
 
         let mut r1 = Row::fold_only(pair0, pair1, alpha, sel);
         r1.is_last = b(1);
@@ -290,12 +250,7 @@ mod tests {
         let sel = 0u8;
         let folded = b(pair0) + b(alpha) * b(pair1);
         let fp = [b(1), b(2), folded, b(99)];
-        let fp_u = [
-            as_u128(fp[0]),
-            as_u128(fp[1]),
-            as_u128(fp[2]),
-            as_u128(fp[3]),
-        ];
+        let fp_u = [as_u128(fp[0]), as_u128(fp[1]), as_u128(fp[2]), as_u128(fp[3])];
 
         let mut r1 = Row::fold_only(pair0, pair1, alpha, sel);
         r1.is_last = b(1);
@@ -313,11 +268,7 @@ mod tests {
     #[test]
     fn intermediate_rows_accept_any_fold() {
         // Non-last rows have no selectors and don't bind to final_poly.
-        let rows = vec![
-            Row::fold_only(10, 20, 3, 0),
-            Row::fold_only(11, 21, 5, 1),
-            Row::fold_only(12, 22, 7, 0),
-        ];
+        let rows = vec![Row::fold_only(10, 20, 3, 0), Row::fold_only(11, 21, 5, 1), Row::fold_only(12, 22, 7, 0)];
         // No row is last, so no final_poly binding applies.
         let trace = build(rows);
         let air = FriVerifierAirV2;

@@ -1,5 +1,5 @@
 use crate::imports::*;
-use sahyadri_consensus_core::tx::{TransactionInput, RegistryRef};
+use sahyadri_consensus_core::tx::{RegistryRef, TransactionInput};
 use sahyadri_wallet_core::storage::Binding;
 use sahyadri_wallet_core::storage::{TransactionData, TransactionKind, TransactionRecord};
 use sahyadri_wallet_core::wallet::WalletGuard;
@@ -131,16 +131,18 @@ impl TransactionExtension for TransactionRecord {
                 lines.push(format!("{:>4}REGISTRY_UNITs: {}  Total: {}", "", registry_unit_entries.len(), aggregate_input_value));
                 if include_registry_units {
                     for registry_unit_entry in registry_unit_entries {
-                        let address =
-                            style(registry_unit_entry.address.as_ref().map(|addr| addr.to_string()).unwrap_or_else(|| "n/a".to_string()))
-                                .blue();
+                        let address = style(
+                            registry_unit_entry.address.as_ref().map(|addr| addr.to_string()).unwrap_or_else(|| "n/a".to_string()),
+                        )
+                        .blue();
                         let index = registry_unit_entry.index;
                         let is_coinbase = if registry_unit_entry.is_coinbase {
                             style(format!("coinbase registry_unit [{index}]")).dim()
                         } else {
                             style(format!("standard registry_unit [{index}]")).dim()
                         };
-                        let amount = transaction_type.style_with_sign(kana_to_sahyadri_string(registry_unit_entry.amount).as_str(), history);
+                        let amount =
+                            transaction_type.style_with_sign(kana_to_sahyadri_string(registry_unit_entry.amount).as_str(), history);
 
                         lines.push(format!("{:>4}{address}", ""));
                         lines.push(format!("{:>4}{amount} {suffix} {is_coinbase}", ""));

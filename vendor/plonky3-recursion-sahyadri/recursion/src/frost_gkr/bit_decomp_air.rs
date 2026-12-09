@@ -51,8 +51,12 @@ pub const NUM_PUBLIC: usize = 1;
 pub struct BitDecompAir;
 
 impl<F> BaseAir<F> for BitDecompAir {
-    fn width(&self) -> usize { WIDTH }
-    fn num_public_values(&self) -> usize { NUM_PUBLIC }
+    fn width(&self) -> usize {
+        WIDTH
+    }
+    fn num_public_values(&self) -> usize {
+        NUM_PUBLIC
+    }
 }
 
 impl<AB: AirBuilder<F = BinaryField128>> Air<AB> for BitDecompAir {
@@ -172,7 +176,11 @@ mod tests {
     fn tampered_bit_rejected() {
         let v: u128 = 0x123456789ABCDEF0123456789ABCDEF0;
         let (mut trace, public) = build_trace(v);
-        trace.values[0] = if trace.values[0] == F::ONE { F::ZERO } else { F::ONE };
+        trace.values[0] = if trace.values[0] == F::ONE {
+            F::ZERO
+        } else {
+            F::ONE
+        };
         expect_reject(
             || check_constraints(&BitDecompAir, &trace, &public),
             "tampered bit must fail C2b",

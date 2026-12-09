@@ -157,10 +157,13 @@ mod sync {
 
 #[cfg(test)]
 mod tests {
-    use crate::swap_rust::{
-        sync::{thread, Arc, Barrier},
-        WatchSwap,
-    };
+    use crate::swap_rust::{sync::Arc, WatchSwap};
+
+    #[cfg(feature = "shuttle")]
+    use crate::swap_rust::sync::{thread, Barrier};
+
+    #[cfg(not(feature = "shuttle"))]
+    use std::{sync::Barrier, thread};
 
     fn channel<T>(val: T) -> (WatchSwap<T>, WatchSwap<T>) {
         let a = WatchSwap::empty();

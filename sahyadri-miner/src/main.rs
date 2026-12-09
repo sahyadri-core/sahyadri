@@ -77,6 +77,7 @@ async fn main() -> Result<(), Error> {
     let _shutdown_when_dropped = shutdown.arm();
 
     while !shutdown.is_shutdown() {
+        let session_result: Result<(), Error> = async {
         let mut client =
             SahyadridHandler::connect(opt.sahyadrid_address.clone(), opt.mining_address.clone(), opt.mine_when_not_synced)
                 .await?;
@@ -95,7 +96,17 @@ async fn main() -> Result<(), Error> {
         let mut miner_manager =
             MinerManager::new(client.send_channel.clone(), opt.num_threads, throttle, shutdown.clone(), opt.block_delay_ms);
         client.listen(&mut miner_manager, shutdown.clone()).await?;
-        warn!("Disconnected from sahyadrid, retrying");
+
+            Ok(())
+        }.await;
+
+        match session_result {
+            Ok(()) => warn!("Disconnected from sahyadrid, retrying"),
+            Err(error) => warn!("Miner RPC session failed: {}; reconnecting", error),
+        }
+        if !shutdown.is_shutdown() {
+            tokio::time::sleep(std::time::Duration::from_secs(2)).await;
+        }
     }
     Ok(())
 }

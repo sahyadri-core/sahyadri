@@ -11,14 +11,12 @@
 use p3_field::PrimeCharacteristicRing;
 use p3_lookup::logup::LogUpGadget;
 use p3_maybe_rayon::prelude::*;
-use p3_recursion::builtin_config::{
-    goldilocks_d2_poseidon2_binary, FriConfigV1, SuiteIdV1,
-};
+use p3_recursion::builtin_config::{goldilocks_d2_poseidon2_binary, FriConfigV1, SuiteIdV1};
 use p3_recursion::prepared::{PreparedAggregation, PreparedInput, PreparedSource};
 use p3_recursion::traits::RecursiveAir;
 use p3_recursion::{
-    build_and_prove_aggregation_layer, BatchOnly, FriRecursionBackend, Poseidon2Config,
-    ProveNextLayerParams, RecursionInput, RecursionOutput, VerifierLimits,
+    build_and_prove_aggregation_layer, BatchOnly, FriRecursionBackend, Poseidon2Config, ProveNextLayerParams, RecursionInput,
+    RecursionOutput, VerifierLimits,
 };
 use p3_uni_stark::{Proof, StarkGenericConfig, Val};
 
@@ -68,18 +66,11 @@ where
 }
 
 /// Witness-only input for `owner.prove` (borrowed view).
-fn batch_prepared_input<'a, SC>(
-    output: &'a RecursionOutput<SC>,
-    table_public_inputs: &'a [Vec<Val<SC>>],
-) -> PreparedInput<'a, SC>
+fn batch_prepared_input<'a, SC>(output: &'a RecursionOutput<SC>, table_public_inputs: &'a [Vec<Val<SC>>]) -> PreparedInput<'a, SC>
 where
     SC: StarkGenericConfig,
 {
-    PreparedInput::BatchStark {
-        proof: &output.0,
-        common_data: &output.0.stark_common,
-        table_public_inputs,
-    }
+    PreparedInput::BatchStark { proof: &output.0, common_data: &output.0.stark_common, table_public_inputs }
 }
 
 // ── Descriptor ──────────────────────────────────────────────
@@ -87,23 +78,22 @@ where
 fn build_descriptor() -> FriConfigV1 {
     FriConfigV1::new(
         SuiteIdV1::GoldilocksD2Poseidon2BinaryFri,
-        3,   // log_blowup
-        0,   // log_final_poly_len
-        1,   // max_log_arity
-        60,  // num_queries
-        0,   // commit_pow_bits
-        20,  // query_pow_bits
-        0,   // input_cap_height
-        0,   // commit_cap_height
-        0,   // num_random_codewords
-        0,   // salt_elements
+        3,  // log_blowup
+        0,  // log_final_poly_len
+        1,  // max_log_arity
+        60, // num_queries
+        0,  // commit_pow_bits
+        20, // query_pow_bits
+        0,  // input_cap_height
+        0,  // commit_cap_height
+        0,  // num_random_codewords
+        0,  // salt_elements
     )
 }
 
 fn build_config() -> Result<RecursionConfig, AggregateError> {
     let limits = VerifierLimits::default();
-    goldilocks_d2_poseidon2_binary(&build_descriptor(), &limits)
-        .map_err(|e| AggregateError::Config(format!("{e:?}")))
+    goldilocks_d2_poseidon2_binary(&build_descriptor(), &limits).map_err(|e| AggregateError::Config(format!("{e:?}")))
 }
 
 // Reinterprets a DilithiumStarkConfig proof as a RecursionConfig proof.
@@ -128,8 +118,7 @@ where
     A: RecursiveAir<F, EF, LogUpGadget>,
 {
     let config = build_config()?;
-    let backend = FriRecursionBackend::<8, 4, _>::new(Poseidon2Config::GOLDILOCKS_D2_W8)
-        .for_extension_degree::<2>();
+    let backend = FriRecursionBackend::<8, 4, _>::new(Poseidon2Config::GOLDILOCKS_D2_W8).for_extension_degree::<2>();
     let params = ProveNextLayerParams::default();
 
     let left = RecursionInput::UniStark {
@@ -165,22 +154,14 @@ where
         return Err(AggregateError::Empty);
     }
     if proofs.len() != publics.len() {
-        return Err(AggregateError::Config(format!(
-            "length mismatch: {} vs {}",
-            proofs.len(),
-            publics.len()
-        )));
+        return Err(AggregateError::Config(format!("length mismatch: {} vs {}", proofs.len(), publics.len())));
     }
     if proofs.len() < 2 || proofs.len() % 2 != 0 {
-        return Err(AggregateError::Config(format!(
-            "even count ≥ 2 required, got {}",
-            proofs.len()
-        )));
+        return Err(AggregateError::Config(format!("even count ≥ 2 required, got {}", proofs.len())));
     }
 
     let config = build_config()?;
-    let backend = FriRecursionBackend::<8, 4, _>::new(Poseidon2Config::GOLDILOCKS_D2_W8)
-        .for_extension_degree::<2>();
+    let backend = FriRecursionBackend::<8, 4, _>::new(Poseidon2Config::GOLDILOCKS_D2_W8).for_extension_degree::<2>();
     let params = ProveNextLayerParams::default();
 
     // ── Mining-safe local pool ──────────────────────────────
@@ -233,28 +214,25 @@ where
             .map_err(|e| AggregateError::Recursion(format!("layer 1 pair 0: {e:?}")))?;
 
         // Remaining pairs — PARALLEL, shared circuit.
-        let rest_l1: Vec<Result<RecursionOutput<RecursionConfig>, AggregateError>> =
-            (1..pairs_l1)
-                .into_par_iter()
-                .map(|i| {
-                    l1_owner
-                        .prove(
-                            PreparedInput::UniStark {
-                                proof: proof_as_recursion(&proofs[i * 2]),
-                                public_inputs: &publics[i * 2],
-                                preprocessed_commit: None,
-                            },
-                            PreparedInput::UniStark {
-                                proof: proof_as_recursion(&proofs[i * 2 + 1]),
-                                public_inputs: &publics[i * 2 + 1],
-                                preprocessed_commit: None,
-                            },
-                        )
-                        .map_err(|e| {
-                            AggregateError::Recursion(format!("layer 1 pair {i}: {e:?}"))
-                        })
-                })
-                .collect();
+        let rest_l1: Vec<Result<RecursionOutput<RecursionConfig>, AggregateError>> = (1..pairs_l1)
+            .into_par_iter()
+            .map(|i| {
+                l1_owner
+                    .prove(
+                        PreparedInput::UniStark {
+                            proof: proof_as_recursion(&proofs[i * 2]),
+                            public_inputs: &publics[i * 2],
+                            preprocessed_commit: None,
+                        },
+                        PreparedInput::UniStark {
+                            proof: proof_as_recursion(&proofs[i * 2 + 1]),
+                            public_inputs: &publics[i * 2 + 1],
+                            preprocessed_commit: None,
+                        },
+                    )
+                    .map_err(|e| AggregateError::Recursion(format!("layer 1 pair {i}: {e:?}")))
+            })
+            .collect();
 
         let mut current: Vec<RecursionOutput<RecursionConfig>> = Vec::with_capacity(pairs_l1);
         current.push(first_l1);
@@ -279,35 +257,26 @@ where
                 backend.clone(),
                 params.clone(),
             )
-            .map_err(|e| {
-                AggregateError::Recursion(format!("layer {level} prepare: {e:?}"))
-            })?;
+            .map_err(|e| AggregateError::Recursion(format!("layer {level} prepare: {e:?}")))?;
 
             // First pair uses the owner directly.
             let li = batch_prepared_input(left0, &lt0);
             let ri = batch_prepared_input(right0, &rt0);
-            let first = owner.prove(li, ri).map_err(|e| {
-                AggregateError::Recursion(format!("layer {level} pair 0: {e:?}"))
-            })?;
+            let first = owner.prove(li, ri).map_err(|e| AggregateError::Recursion(format!("layer {level} pair 0: {e:?}")))?;
 
             // Remaining pairs — PARALLEL, shared circuit.
-            let rest: Vec<Result<RecursionOutput<RecursionConfig>, AggregateError>> =
-                (1..pairs)
-                    .into_par_iter()
-                    .map(|i| {
-                        let left = &current[i * 2];
-                        let right = &current[i * 2 + 1];
-                        let lt = batch_table_public_inputs(left);
-                        let rt = batch_table_public_inputs(right);
-                        let li = batch_prepared_input(left, &lt);
-                        let ri = batch_prepared_input(right, &rt);
-                        owner.prove(li, ri).map_err(|e| {
-                            AggregateError::Recursion(format!(
-                                "layer {level} pair {i}: {e:?}"
-                            ))
-                        })
-                    })
-                    .collect();
+            let rest: Vec<Result<RecursionOutput<RecursionConfig>, AggregateError>> = (1..pairs)
+                .into_par_iter()
+                .map(|i| {
+                    let left = &current[i * 2];
+                    let right = &current[i * 2 + 1];
+                    let lt = batch_table_public_inputs(left);
+                    let rt = batch_table_public_inputs(right);
+                    let li = batch_prepared_input(left, &lt);
+                    let ri = batch_prepared_input(right, &rt);
+                    owner.prove(li, ri).map_err(|e| AggregateError::Recursion(format!("layer {level} pair {i}: {e:?}")))
+                })
+                .collect();
 
             let mut next = Vec::with_capacity(pairs);
             next.push(first);
@@ -315,10 +284,7 @@ where
             current = next;
         }
 
-        current
-            .into_iter()
-            .next()
-            .ok_or_else(|| AggregateError::Config("empty tree".into()))
+        current.into_iter().next().ok_or_else(|| AggregateError::Config("empty tree".into()))
     })
 }
 
@@ -337,9 +303,7 @@ pub fn derive_public_challenges(commitment_root: &[u8; 32]) -> (F, F, F) {
 ///
 /// Replicates the example-local `OutputTableConfigs` logic for
 /// `Poseidon2Config::GOLDILOCKS_D2_W8` and calls `verify_all_tables`.
-pub fn verify_root_proof(
-    root: &RecursionOutput<RecursionConfig>,
-) -> Result<(), AggregateError> {
+pub fn verify_root_proof(root: &RecursionOutput<RecursionConfig>) -> Result<(), AggregateError> {
     use p3_circuit_prover::BatchStarkProver;
 
     let config = build_config()?;
@@ -362,16 +326,12 @@ pub fn verify_root_proof(
     }
     verifier.register_recompose_table::<2>(true);
 
-    verifier
-        .verify_all_tables::<EF>(&root.0)
-        .map_err(|e| AggregateError::Recursion(format!("verify_all_tables: {e:?}")))?;
+    verifier.verify_all_tables::<EF>(&root.0).map_err(|e| AggregateError::Recursion(format!("verify_all_tables: {e:?}")))?;
     Ok(())
 }
 
 /// Verify a BatchStarkProof directly (used by ChainProofBlob).
-pub fn verify_batch_stark_proof(
-    proof: &p3_circuit_prover::BatchStarkProof<RecursionConfig>,
-) -> Result<(), AggregateError> {
+pub fn verify_batch_stark_proof(proof: &p3_circuit_prover::BatchStarkProof<RecursionConfig>) -> Result<(), AggregateError> {
     use p3_circuit_prover::BatchStarkProver;
 
     let config = build_config()?;
@@ -393,8 +353,6 @@ pub fn verify_batch_stark_proof(
     }
     verifier.register_recompose_table::<2>(true);
 
-    verifier
-        .verify_all_tables::<EF>(proof)
-        .map_err(|e| AggregateError::Recursion(format!("verify_all_tables: {e:?}")))?;
+    verifier.verify_all_tables::<EF>(proof).map_err(|e| AggregateError::Recursion(format!("verify_all_tables: {e:?}")))?;
     Ok(())
 }

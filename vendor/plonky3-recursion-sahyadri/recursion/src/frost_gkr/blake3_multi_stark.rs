@@ -13,9 +13,7 @@
 use alloc::vec::Vec;
 
 use p3_binary_field::BinaryField128;
-use p3_blake3_air::{
-    Blake3BinaryAir, Blake3CompressionInput, generate_binary_trace_rows,
-};
+use p3_blake3_air::{Blake3BinaryAir, Blake3CompressionInput, generate_binary_trace_rows};
 use p3_matrix::dense::RowMajorMatrix;
 
 /// Blake3 compression parameters, in the exact shape Blake3CompressionInput
@@ -82,8 +80,7 @@ pub fn build_blake3_trace(
     let n = inputs.len();
     let compression_inputs: Vec<Blake3CompressionInput> =
         inputs.into_iter().map(|p| p.to_input()).collect();
-    let trace: RowMajorMatrix<BinaryField128> =
-        generate_binary_trace_rows(compression_inputs, 0);
+    let trace: RowMajorMatrix<BinaryField128> = generate_binary_trace_rows(compression_inputs, 0);
     Ok((trace, n))
 }
 
@@ -93,8 +90,7 @@ pub fn build_blake3_trace(
 pub fn blake3_trace_shape() -> (usize, usize, usize) {
     let air = Blake3BinaryAir::default();
     let width = <Blake3BinaryAir as p3_air::BaseAir<BinaryField128>>::width(&air);
-    let num_public =
-        <Blake3BinaryAir as p3_air::BaseAir<BinaryField128>>::num_public_values(&air);
+    let num_public = <Blake3BinaryAir as p3_air::BaseAir<BinaryField128>>::num_public_values(&air);
     // height unknown until trace generated; 0 placeholder
     (0, width, num_public)
 }

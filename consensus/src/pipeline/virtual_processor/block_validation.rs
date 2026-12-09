@@ -1,24 +1,16 @@
 use super::VirtualStateProcessor;
+use crate::errors::RuleError;
+use crate::model::stores::ashwa_consensus::AshwaConsensusStoreReader;
 use crate::{
     errors::{
         BlockProcessResult,
         RuleError::{
-            AccountCommitmentComputeFailed, BadAccountCommitment, BadAcceptedIDMerkleRoot,
-            InvalidTransactionsInBlockContext, WrongHeaderPruningPoint,
+            AccountCommitmentComputeFailed, BadAcceptedIDMerkleRoot, BadAccountCommitment, InvalidTransactionsInBlockContext,
+            WrongHeaderPruningPoint,
         },
     },
-    model::stores::{
-        block_transactions::BlockTransactionsStoreReader,
-        daa::DaaStoreReader,
-        headers::HeaderStoreReader,
-        sahyadri_consensus::{CompactSahyadriConsensusData, SahyadriConsensusData},
-    },
-    processes::{
-        pruning::PruningPointReply,
-        transaction_validator::{
-            tx_validation_in_account_context::TxValidationFlags,
-        },
-    },
+    model::stores::{block_transactions::BlockTransactionsStoreReader, daa::DaaStoreReader, headers::HeaderStoreReader},
+    processes::{pruning::PruningPointReply, transaction_validator::tx_validation_in_account_context::TxValidationFlags},
 };
 use sahyadri_consensus_core::{
     BlockHashMap, BlockHashSet, HashMapCustomHasher,
@@ -27,13 +19,12 @@ use sahyadri_consensus_core::{
     header::Header,
     tx::{Transaction, TransactionId, ValidatedTransaction, VerifiableTransaction},
 };
-use sahyadri_core::{trace};
+use sahyadri_core::trace;
 use sahyadri_hashes::Hash;
 use sahyadri_muhash::MuHash;
 use smallvec::SmallVec;
-use sahyadri_utils::refs::Refs;
 
-use std::{collections::HashSet, iter::once, ops::Deref};
+use std::{collections::HashSet, iter::once};
 
 pub(crate) mod raigad {
     use sahyadri_core::{info, log::RAIGAD_KEYWORD};
@@ -67,20 +58,34 @@ pub(crate) mod raigad {
 
 /// A context for processing the REGISTRY_UNIT state of a block with respect to its selected parent.
 /// Note this can also be the virtual block.
-pub(super) struct BlockProcessingContext<'a> {
-    pub sahyadri_consensus_data: Refs<'a, SahyadriConsensusData>,
+pub(super) struct BlockProcessingContext {
+    /// Parent and canonical mergeset used exclusively for state execution.
+    /// This is independent of full-DAG Ashwa ordering metadata.
+    pub state_context: crate::model::ashwa_state_context::AshwaStateContextData,
+    /// Number of real blocks in the full DAG candidate's strict past.
+    /// Monetary consensus continues to use this full-DAG score.
+    pub ashwa_dag_score: u64,
     pub accepted_tx_ids: Vec<TransactionId>,
     pub mergeset_acceptance_data: Vec<MergesetBlockAcceptanceData>,
     pub mergeset_rewards: BlockHashMap<BlockRewardData>,
     pub pruning_sample_from_pov: Option<Hash>,
 }
 
-impl<'a> BlockProcessingContext<'a> {
-    pub fn new(sahyadri_consensus_data: Refs<'a, SahyadriConsensusData>) -> Self {
-        let mergeset_size = sahyadri_consensus_data.mergeset_size();
+impl BlockProcessingContext {
+    /// Explicit state-execution context.
+    ///
+    /// The caller must supply a context derived from the canonical
+    /// state-valid projection. The full-DAG score remains independent.
+    pub fn new_with_state_context(
+        state_context: crate::model::ashwa_state_context::AshwaStateContextData,
+        ashwa_dag_score: u64,
+    ) -> Self {
+        let mergeset_size = 1usize.saturating_add(state_context.state_mergeset.len());
+
         Self {
-            sahyadri_consensus_data,
-            accepted_tx_ids: Vec::with_capacity(1), // We expect at least the selected parent coinbase tx
+            state_context,
+            ashwa_dag_score,
+            accepted_tx_ids: Vec::with_capacity(1),
             mergeset_rewards: BlockHashMap::with_capacity(mergeset_size),
             mergeset_acceptance_data: Vec::with_capacity(mergeset_size),
             pruning_sample_from_pov: Default::default(),
@@ -88,23 +93,18 @@ impl<'a> BlockProcessingContext<'a> {
     }
 
     pub fn selected_parent(&self) -> Hash {
-        self.sahyadri_consensus_data.selected_parent
+        self.state_context.state_parent.expect("non-genesis state execution requires a state parent")
     }
 }
 
 impl VirtualStateProcessor {
     /// Calculates REGISTRY_UNIT state and transaction acceptance data relative to the selected parent state
-    pub(super) fn calculate_block_state(
-        &self,
-        ctx: &mut BlockProcessingContext,
-        pov_daa_score: u64,
-    ) {
+    pub(super) fn calculate_block_state(&self, ctx: &mut BlockProcessingContext, pov_daa_score: u64) {
         let selected_parent_transactions = self.block_transactions_store.get(ctx.selected_parent()).unwrap();
         let validated_coinbase = ValidatedTransaction::new_coinbase(&selected_parent_transactions[0]);
 
         let validated_coinbase_id = validated_coinbase.id();
         ctx.accepted_tx_ids.push(validated_coinbase_id);
-
 
         // DAG mergesets can include the same tx in multiple parallel blocks.
         // Track txids applied in this mergeset and apply each exactly once —
@@ -114,14 +114,9 @@ impl VirtualStateProcessor {
         seen_txids.insert(validated_coinbase_id);
 
         for (i, (merged_block, txs)) in once((ctx.selected_parent(), selected_parent_transactions))
-            .chain(
-                ctx.sahyadri_consensus_data
-                    .consensus_ordered_mergeset_without_selected_parent(self.sahyadri_consensus_store.deref())
-                    .map(|b| (b, self.block_transactions_store.get(b).unwrap())),
-            )
+            .chain(ctx.state_context.state_mergeset.iter().copied().map(|b| (b, self.block_transactions_store.get(b).unwrap())))
             .enumerate()
         {
-
             // The first block in the mergeset is always the selected parent
             let is_selected_parent = i == 0;
 
@@ -179,35 +174,20 @@ impl VirtualStateProcessor {
     /// 3. The block header includes the expected `pruning_point`.
     /// 4. The block coinbase transaction rewards the mergeset blocks correctly.
     /// 5. All non-coinbase block transactions are valid against its own REGISTRY_UNIT view.
-    pub(super) fn verify_block_state(
-        &self,
-        ctx: &mut BlockProcessingContext,
-        header: &Header,
-    ) -> BlockProcessResult<()> {
+    pub(super) fn verify_block_state(&self, ctx: &mut BlockProcessingContext, header: &Header) -> BlockProcessResult<()> {
         // SAHYADRI: read parent root from the parent's HEADER, not from
         // account_roots_store. The store is written asynchronously during
         // commit, so for recent parents (which is the normal case) it may
         // not yet contain the entry. The header's account_commitment field is
         // always populated by the producer and available before verify.
         let parent_hash = ctx.selected_parent();
-        let parent_header = self
-            .headers_store
-            .get_header(parent_hash)
-            .map_err(|e| {
-                log::error!(
-                    "SAHYADRI: parent header missing for {} while verifying {}: {:?}",
-                    parent_hash, header.hash, e
-                );
-                AccountCommitmentComputeFailed
-            })?;
+        let parent_header = self.headers_store.get_header(parent_hash).map_err(|e| {
+            log::error!("SAHYADRI: parent header missing for {} while verifying {}: {:?}", parent_hash, header.hash, e);
+            AccountCommitmentComputeFailed
+        })?;
 
         let parent_root: sahyadri_smt::H256 = self.parent_account_root(parent_hash, &parent_header);
-        let txs_for_effects = self
-
-            .block_transactions_store
-            .get(header.hash)
-            .map_err(|_| AccountCommitmentComputeFailed)?;
-
+        let txs_for_effects = self.block_transactions_store.get(header.hash).map_err(|_| AccountCommitmentComputeFailed)?;
 
         // extract raw effects, then filter
         // flash txs through validate_flash_batch. The FILTERED set is what
@@ -225,18 +205,17 @@ impl VirtualStateProcessor {
             super::processor::SAHYADRI_TREASURY_PUBKEY_HEX,
         );
         let flash_txs = self.validated_flash_for_block(&raw_flash, header.daa_score)?;
+        let raw_stark_flash = crate::pipeline::virtual_processor::account_changes::extract_stark_flash_txs(&txs_for_effects);
+        let stark_flash_txs = self.validated_stark_flash_for_block(&raw_stark_flash, header.daa_score)?;
 
         let db_base = crate::model::stores::smt_nodes::DbSmtNodeStoreBase::new(&*self.smt_nodes_store);
         let mut smt_overlay = sahyadri_smt::OverlayStore::new(&db_base);
 
         // NAYA: DID ops extract karo
-        let did_ops: Vec<_> = txs_for_effects.iter().skip(1)
-            .filter_map(|tx| {
-                crate::pipeline::virtual_processor::did_changes::parse_did_op(
-                    &tx.payload,
-                    sahyadri_dilithium::SIG_SIZE,
-                )
-            })
+        let did_ops: Vec<_> = txs_for_effects
+            .iter()
+            .skip(1)
+            .filter_map(|tx| crate::pipeline::virtual_processor::did_changes::parse_did_op(&tx.payload, sahyadri_dilithium::SIG_SIZE))
             .collect();
 
         // Dilithium verify closure
@@ -245,16 +224,15 @@ impl VirtualStateProcessor {
                 return false;
             }
             let s = sahyadri_dilithium::DilithiumSignature::from_slice(sig);
-            sahyadri_dilithium::DilithiumKeyPair::verify(
-                pk, &s, msg, b"", sahyadri_dilithium::SAHYADRI_MODE,
-            )
+            sahyadri_dilithium::DilithiumKeyPair::verify(pk, &s, msg, b"", sahyadri_dilithium::SAHYADRI_MODE)
         };
 
-        let (accounts_root, changes) = crate::pipeline::virtual_processor::account_changes::compute_block_account_changes(
+        let (accounts_root, changes) = crate::pipeline::virtual_processor::account_changes::compute_block_account_changes_with_stark(
             parent_root,
             &mut smt_overlay,
             &*self.account_states_store,
             &flash_txs,
+            &stark_flash_txs,
             &rewards,
             header.daa_score,
             fee_sinks.as_ref(),
@@ -283,7 +261,9 @@ impl VirtualStateProcessor {
         if expected_commitment != header.account_commitment {
             log::warn!(
                 "SAHYADRI: ACCOUNT COMMITMENT MISMATCH — block {} header={} calc={}",
-                header.hash, header.account_commitment, expected_commitment
+                header.hash,
+                header.account_commitment,
+                expected_commitment
             );
             return Err(BadAccountCommitment(header.hash, header.account_commitment, expected_commitment));
         }
@@ -316,38 +296,49 @@ impl VirtualStateProcessor {
             self.calc_accepted_id_merkle_root(ctx.accepted_tx_ids.iter().copied(), ctx.selected_parent());
 
         if expected_accepted_id_merkle_root != header.accepted_id_merkle_root {
-        return Err(BadAcceptedIDMerkleRoot(header.hash, header.accepted_id_merkle_root, expected_accepted_id_merkle_root));
+            return Err(BadAcceptedIDMerkleRoot(header.hash, header.accepted_id_merkle_root, expected_accepted_id_merkle_root));
         }
 
         let txs = self.block_transactions_store.get(header.hash).unwrap();
 
         // Verify coinbase transaction
         self.validate_coinbase_transaction(
-            header.daa_score, // u64 first
-            &txs[0],          // &Transaction second
-            &ctx.sahyadri_consensus_data,
+            ctx.ashwa_dag_score, // Ashwa strict-past score, not DAA score
+            header.blue_score,   // legacy header field remains separately committed
+            &txs[0],
             &ctx.mergeset_rewards,
             &self.daa_excluded_store.get_mergeset_non_daa(header.hash).unwrap(),
         )?;
 
         // Verify the header pruning point
-        let reply = self.verify_header_pruning_point(header, ctx.sahyadri_consensus_data.to_compact())?;
+        let ashwa_data = self.ashwa_consensus_store.get_data(header.hash).map_err(|error| {
+            RuleError::AshwaConsensusFailed(format!(
+                "missing Ashwa metadata while validating pruning point for {}: {error:?}",
+                header.hash
+            ))
+        })?;
+
+        let reply = self.verify_header_pruning_point(header, ashwa_data.chain_parent, ctx.ashwa_dag_score)?;
+
         ctx.pruning_sample_from_pov = Some(reply.pruning_sample);
 
         // Verify all transactions are valid in context
-        let validated_transactions =
-            self.validate_transactions_in_parallel(&txs, header.daa_score, TxValidationFlags::Full);
+        let validated_transactions = self.validate_transactions_in_parallel(&txs, header.daa_score, TxValidationFlags::Full);
 
         // Account-model txs (FlashTx + DID ops) bypass legacy input validation and are
         // not returned by `validate_transactions_in_parallel`. Count them
         // separately so the check below does not spuriously disqualify blocks
         // that carry only account-model txs (the legacy era expected every
         // non-coinbase tx to appear in `validated_transactions`).
-        let account_model_count = txs.iter().skip(1).filter(|tx| {
-            let p = &tx.payload;
-            (p.len() >= 8 && &p[..8] == b"FLASH_V1")
-                || (p.len() >= 4 && (&p[..4] == b"DCRT" || &p[..4] == b"DUPD" || &p[..4] == b"DDEC"))
-        }).count();
+        let account_model_count = txs
+            .iter()
+            .skip(1)
+            .filter(|tx| {
+                let p = &tx.payload;
+                (p.len() >= 8 && &p[..8] == b"FLASH_V1")
+                    || (p.len() >= 4 && (&p[..4] == b"DCRT" || &p[..4] == b"DUPD" || &p[..4] == b"DDEC"))
+            })
+            .count();
         let account_expected = txs.len().saturating_sub(1).saturating_sub(account_model_count);
         if validated_transactions.len() < account_expected {
             // Some non-coinbase transactions are invalid
@@ -360,20 +351,26 @@ impl VirtualStateProcessor {
     fn verify_header_pruning_point(
         &self,
         header: &Header,
-        sahyadri_consensus_data: CompactSahyadriConsensusData,
+        ashwa_chain_parent: Option<sahyadri_hashes::Hash>,
+        ashwa_dag_score: u64,
     ) -> BlockProcessResult<PruningPointReply> {
-        let reply = self.pruning_point_manager.expected_header_pruning_point(sahyadri_consensus_data);
+        let reply =
+            self.pruning_point_manager.expected_header_pruning_point(ashwa_chain_parent, ashwa_dag_score).map_err(|error| {
+                RuleError::AshwaConsensusFailed(format!("Ashwa pruning-point calculation failed for {}: {error}", header.hash))
+            })?;
+
         if reply.pruning_point != header.pruning_point {
             return Err(WrongHeaderPruningPoint(reply.pruning_point, header.pruning_point));
         }
+
         Ok(reply)
     }
 
     fn validate_coinbase_transaction(
         &self,
-        daa_score: u64,
+        ashwa_dag_score: u64,
+        expected_payload_blue_score: u64,
         coinbase: &Transaction,
-        _sahyadri_consensus_data: &SahyadriConsensusData,
         _mergeset_rewards: &BlockHashMap<BlockRewardData>,
         _mergeset_non_daa: &BlockHashSet,
     ) -> BlockProcessResult<()> {
@@ -385,7 +382,13 @@ impl VirtualStateProcessor {
             .coinbase_manager
             .deserialize_coinbase_payload(&coinbase.payload)
             .map_err(sahyadri_consensus_core::errors::block::RuleError::BadCoinbasePayload)?;
-        let expected = self.coinbase_manager.calc_block_subsidy(daa_score);
+        if data.blue_score != expected_payload_blue_score {
+            return Err(sahyadri_consensus_core::errors::block::RuleError::BadCoinbasePayloadBlueScore(
+                data.blue_score,
+                expected_payload_blue_score,
+            ));
+        }
+        let expected = self.coinbase_manager.calc_block_subsidy(ashwa_dag_score);
         if data.subsidy != expected {
             return Err(sahyadri_consensus_core::errors::block::RuleError::WrongSubsidy(expected, data.subsidy));
         }
@@ -401,6 +404,24 @@ impl VirtualStateProcessor {
     /// - flag off + flash in block → reject (account-commitment error)
     /// - flag on, batch validates → Ok(filtered)
     /// - flag on, batch fails → reject (account-commitment error)
+    pub(super) fn validated_stark_flash_for_block(
+        &self,
+        raw_stark: &[sahyadri_consensus_core::tx::StarkFlashTransaction],
+        daa_score: u64,
+    ) -> BlockProcessResult<Vec<sahyadri_consensus_core::tx::StarkFlashTransaction>> {
+        if raw_stark.is_empty() {
+            return Ok(Vec::new());
+        }
+        if !self.enable_flash_tx {
+            log::debug!("block contains {} stark flash txs but enable_flash_tx=false", raw_stark.len());
+            return Err(AccountCommitmentComputeFailed);
+        }
+        self.transaction_validator.filter_stark_flash_deterministic(raw_stark, daa_score).map_err(|e| {
+            log::warn!("stark flash batch rejected: {:?}", e);
+            AccountCommitmentComputeFailed
+        })
+    }
+
     pub(super) fn validated_flash_for_block(
         &self,
         raw_flash: &[sahyadri_consensus_core::tx::FlashTransaction],
@@ -410,21 +431,16 @@ impl VirtualStateProcessor {
             return Ok(Vec::new());
         }
         if !self.enable_flash_tx {
-            log::debug!(
-                "block contains {} flash txs but enable_flash_tx=false",
-                raw_flash.len()
-            );
+            log::debug!("block contains {} flash txs but enable_flash_tx=false", raw_flash.len());
             return Err(AccountCommitmentComputeFailed);
         }
         // deterministic filter — no live-store reads. Balance and
         // replay are validated inside compute_block_account_changes against
         // parent_root, so verify and commit always agree.
-        self.transaction_validator
-            .filter_flash_deterministic(raw_flash, daa_score)
-            .map_err(|e| {
-                log::warn!("flash batch rejected: {:?}", e);
-                AccountCommitmentComputeFailed
-            })
+        self.transaction_validator.filter_flash_deterministic(raw_flash, daa_score).map_err(|e| {
+            log::warn!("flash batch rejected: {:?}", e);
+            AccountCommitmentComputeFailed
+        })
     }
 
     pub(crate) fn validate_transactions_in_parallel<'a>(

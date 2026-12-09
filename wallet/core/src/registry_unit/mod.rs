@@ -22,7 +22,7 @@ pub use iterator::RegistryUnitIterator;
 pub use outgoing::OutgoingTransaction;
 pub use pending::PendingRegistryUnitRef;
 pub use processor::RegistryUnitProcessor;
-pub use reference::{Maturity, TryIntoRegistryUnitRefs, RegistryUnitRef, RegistryUnitRefExtension};
+pub use reference::{Maturity, RegistryUnitRef, RegistryUnitRefExtension, TryIntoRegistryUnitRefs};
 pub use sahyadri_consensus_client::RegistryUnitId;
 pub use scan::{Scan, ScanExtent};
 pub use settings::*;

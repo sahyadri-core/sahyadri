@@ -6,10 +6,10 @@
 
 //! Equality indicator polynomial for multilinear extensions.
 //! Computes tensor products of (1 - r_i, r_i) over the boolean hypercube.
+use crate::frost_gkr::core::TowerField;
+use crate::frost_gkr::core::tower::Block128;
 use alloc::vec;
 use alloc::vec::Vec;
-use crate::frost_gkr::core::tower::{Block128};
-use crate::frost_gkr::core::{TowerField};
 
 #[inline(always)]
 pub fn eq_one_var<F: TowerField>(x: F, y: F) -> F {

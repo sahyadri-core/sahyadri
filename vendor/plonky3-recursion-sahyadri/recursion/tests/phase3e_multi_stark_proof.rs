@@ -15,20 +15,18 @@
 
 use p3_air::BaseAir;
 use p3_binary_field::BinaryField128;
-use p3_binary_pcs::{
-    BinaryPcs, BinaryPcsConfig, BinaryPcsParams, GroupedCodewordMmcs,
-};
+use p3_binary_pcs::{BinaryPcs, BinaryPcsConfig, BinaryPcsParams, GroupedCodewordMmcs};
 use p3_matrix::Matrix;
 use p3_multi_stark::config::MultiStarkConfig;
-use p3_multi_stark::{prove, setup, verify, ProverInstance, ProverInstances, VerifierInstance, VerifierInstances};
+use p3_multi_stark::{
+    ProverInstance, ProverInstances, VerifierInstance, VerifierInstances, prove, setup, verify,
+};
 use p3_sumcheck::layout::{Layout, SuffixProver, Table};
 use p3_test_utils::binary_field_params::blake3;
 use sahyadri_fri_binius::{FriParams, FriProver};
 use std::time::Instant;
 
-use p3_recursion::frost_gkr::fri_verifier_air_v2::{
-    FriVerifierAirV2, NUM_PUBLIC, WIDTH,
-};
+use p3_recursion::frost_gkr::fri_verifier_air_v2::{FriVerifierAirV2, NUM_PUBLIC, WIDTH};
 use p3_recursion::frost_gkr::phase3e_trace_builder::build_trace_from_proof;
 
 // Path C: single field for both Val and Challenge.
@@ -50,8 +48,12 @@ impl MultiStarkConfig for FriVerifierConfig {
     type Challenge = E;
     type Challenger = Ch;
     type Pcs = BinaryPcs<F, E, M, ME>;
-    fn pcs(&self) -> &Self::Pcs { &self.pcs }
-    fn min_num_variables(&self) -> usize { 1 }
+    fn pcs(&self) -> &Self::Pcs {
+        &self.pcs
+    }
+    fn min_num_variables(&self) -> usize {
+        1
+    }
     fn build_witness(&self, tables: Vec<Table<F>>) -> p3_sumcheck::layout::Witness<F> {
         SuffixProver::<F, E>::new_witness(tables, 0)
     }
@@ -72,8 +74,13 @@ fn make_ch() -> Ch {
 fn build_config(arity: usize) -> FriVerifierConfig {
     let cfg = BinaryPcsConfig::try_new::<F, E>(
         arity,
-        BinaryPcsParams { log_inv_rate: 2, pow_bits: 0, security_level: 40 },
-    ).unwrap();
+        BinaryPcsParams {
+            log_inv_rate: 2,
+            pow_bits: 0,
+            security_level: 40,
+        },
+    )
+    .unwrap();
     let mmcs = Tree::new(
         blake3::FieldHash::new(blake3::byte_hash()),
         blake3::Compress::new(blake3::byte_hash()),
@@ -89,10 +96,16 @@ fn build_config(arity: usize) -> FriVerifierConfig {
     }
 }
 
-fn blk(n: u128) -> F { F::from_le_bytes(n.to_le_bytes()) }
+fn blk(n: u128) -> F {
+    F::from_le_bytes(n.to_le_bytes())
+}
 
 fn fri_params() -> FriParams {
-    FriParams { log_inv_rate: 2, num_queries: 8, pow_bits: 0 }
+    FriParams {
+        log_inv_rate: 2,
+        num_queries: 8,
+        pow_bits: 0,
+    }
 }
 
 fn sample_evals() -> Vec<BinaryField128> {
@@ -103,7 +116,12 @@ fn sample_evals() -> Vec<BinaryField128> {
 
 /// Run the full pipeline: generate FRI proof, build trace, prove, verify.
 /// Returns (fri_proof, trace, public, proof) on success.
-fn pipeline() -> (sahyadri_fri_binius::FriProof, p3_matrix::dense::RowMajorMatrix<F>, Vec<F>, p3_multi_stark::proof::MultiStarkProof<FriVerifierConfig>) {
+fn pipeline() -> (
+    sahyadri_fri_binius::FriProof,
+    p3_matrix::dense::RowMajorMatrix<F>,
+    Vec<F>,
+    p3_multi_stark::proof::MultiStarkProof<FriVerifierConfig>,
+) {
     let prover = FriProver::new(fri_params());
     let seed = b"3e-endtoend";
     let fri_proof = prover.prove(sample_evals(), seed).unwrap();
@@ -141,18 +159,30 @@ fn real_fri_proof_to_multi_stark() {
     println!("pipeline complete:");
     println!("  fri proof rounds    = {}", fri_proof.rounds.len());
     println!("  fri proof queries   = {}", fri_proof.queries.len());
-    println!("  trace dimensions    = {} x {}", trace.height(), trace.width());
+    println!(
+        "  trace dimensions    = {} x {}",
+        trace.height(),
+        trace.width()
+    );
     println!("  public inputs       = {}", public.len());
-    println!("  multi-stark proof   = ~{} bytes (size_of_val)", core::mem::size_of_val(&proof));
+    println!(
+        "  multi-stark proof   = ~{} bytes (size_of_val)",
+        core::mem::size_of_val(&proof)
+    );
     println!("  total elapsed       = {:?}", elapsed);
 
     // Verify with a fresh challenger
-    let arity = (trace.height() * WIDTH).next_power_of_two().trailing_zeros() as usize;
+    let arity = (trace.height() * WIDTH)
+        .next_power_of_two()
+        .trailing_zeros() as usize;
     let config = build_config(arity);
     let air = FriVerifierAirV2;
     let mut ch_verify = make_ch();
     let instances = VerifierInstances::new(vec![VerifierInstance::new(
-        &air, &_vk_unreachable(), arity.trailing_zeros() as usize, &public,
+        &air,
+        &_vk_unreachable(),
+        arity.trailing_zeros() as usize,
+        &public,
     )]);
     // Note: full verify needs retained VK. Stubbed — see next session.
     let _ = (config, ch_verify, instances);

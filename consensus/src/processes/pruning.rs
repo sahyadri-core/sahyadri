@@ -1,265 +1,351 @@
-use std::{collections::VecDeque, sync::Arc};
+use std::{
+    collections::{HashSet, VecDeque},
+    sync::Arc,
+};
 
-use crate::model::{
-    services::reachability::{MTReachabilityService, ReachabilityService},
-    stores::{
-        headers::HeaderStoreReader,
-        headers_selected_tip::HeadersSelectedTipStoreReader,
-        past_pruning_points::PastPruningPointsStoreReader,
-        pruning_samples::PruningSamplesStore,
-        reachability::ReachabilityStoreReader,
-        sahyadri_consensus::{CompactSahyadriConsensusData, SahyadriConsensusStoreReader},
-    },
+use crate::model::stores::{
+    ashwa_consensus::AshwaConsensusStoreReader, ashwa_metrics::AshwaMetricsStoreReader, headers::HeaderStoreReader,
+    headers_selected_tip::HeadersSelectedTipStoreReader, past_pruning_points::PastPruningPointsStoreReader,
+    pruning_samples::PruningSamplesStore,
 };
 use parking_lot::RwLock;
 use sahyadri_consensus_core::{
-    blockhash::BlockHashExtensions,
+    blockhash::ORIGIN,
     errors::pruning::{PruningImportError, PruningImportResult},
 };
 use sahyadri_database::prelude::StoreResultUnitExt;
 use sahyadri_hashes::Hash;
 
 pub struct PruningPointReply {
-    /// The most recent pruning sample from POV of the queried block (with distance up to ~F)
     pub pruning_sample: Hash,
-
-    /// The pruning point of the queried block. I.e., the most recent pruning sample with depth P
     pub pruning_point: Hash,
 }
 
 #[derive(Clone)]
 pub struct PruningPointManager<
-    S: SahyadriConsensusStoreReader,
-    T: ReachabilityStoreReader,
+    A: AshwaConsensusStoreReader,
+    M: AshwaMetricsStoreReader,
     U: HeaderStoreReader,
     V: PastPruningPointsStoreReader,
     W: HeadersSelectedTipStoreReader,
     Y: PruningSamplesStore,
 > {
-    /// Pruning depth param. Throughout this file we use P to indicate this depth
     pruning_depth: u64,
-
-    /// Finality depth param. Throughout this file we use F to indicate this depth
-    /// Note that this quantity represents here the interval between pruning point samples and is not tightly coupled with the
-    /// actual concept of finality as used by virtual processor to reject deep reorgs   
     finality_depth: u64,
-
     genesis_hash: Hash,
 
-    reachability_service: MTReachabilityService<T>,
-    sahyadri_consensus_store: Arc<S>,
+    ashwa_consensus_store: Arc<A>,
+    ashwa_metrics_store: Arc<M>,
     headers_store: Arc<U>,
     past_pruning_points_store: Arc<V>,
     _header_selected_tip_store: Arc<RwLock<W>>,
     pruning_samples_store: Arc<Y>,
 
-    /// The number of hops to go through pruning samples in order to get the pruning point of a sample
     pruning_samples_steps: u64,
 }
 
 impl<
-    S: SahyadriConsensusStoreReader,
-    T: ReachabilityStoreReader,
+    A: AshwaConsensusStoreReader,
+    M: AshwaMetricsStoreReader,
     U: HeaderStoreReader,
     V: PastPruningPointsStoreReader,
     W: HeadersSelectedTipStoreReader,
     Y: PruningSamplesStore,
-> PruningPointManager<S, T, U, V, W, Y>
+> PruningPointManager<A, M, U, V, W, Y>
 {
     pub fn new(
         pruning_depth: u64,
         finality_depth: u64,
         genesis_hash: Hash,
-        reachability_service: MTReachabilityService<T>,
-        sahyadri_consensus_store: Arc<S>,
+        ashwa_consensus_store: Arc<A>,
+        ashwa_metrics_store: Arc<M>,
         headers_store: Arc<U>,
         past_pruning_points_store: Arc<V>,
         header_selected_tip_store: Arc<RwLock<W>>,
         pruning_samples_store: Arc<Y>,
     ) -> Self {
+        assert!(pruning_depth > 0, "pruning depth must be nonzero");
+        assert!(finality_depth > 0, "finality depth must be nonzero");
+
         let pruning_samples_steps = pruning_depth.div_ceil(finality_depth);
 
         Self {
             pruning_depth,
             finality_depth,
             genesis_hash,
-            reachability_service,
-            sahyadri_consensus_store,
+            ashwa_consensus_store,
+            ashwa_metrics_store,
             headers_store,
             past_pruning_points_store,
             _header_selected_tip_store: header_selected_tip_store,
-            pruning_samples_steps,
             pruning_samples_store,
+            pruning_samples_steps,
         }
     }
 
-    /// The method for calculating the expected pruning point from some POV (header/virtual) using the
-    /// pruning samples store.
-    ///
-    /// Let B denote the current block (represented by `sahyadri_consensus_data`)
-    /// Assumptions:
-    ///     1. This method assumes that the current global pruning point is on B's chain, which
-    ///        is why it should be called only for chain candidates / sink / virtual
-    ///     2. All chain ancestors of B up to the pruning point are expected to have a
-    ///        `pruning_sample_from_pov` store entry    
-    pub fn expected_header_pruning_point(&self, sahyadri_consensus_data: CompactSahyadriConsensusData) -> PruningPointReply {
-        //
-        // Note that past pruning samples are only assumed to have a header store entry and a pruning sample
-        // store entry, se we only use these stores here (and specifically do not use the sahyadri_consensus store)
-        //
+    fn chain_parent_of(&self, block: Hash) -> Result<Option<Hash>, String> {
+        self.ashwa_consensus_store
+            .get_data(block)
+            .map(|data| data.chain_parent)
+            .map_err(|error| format!("Ashwa chain-parent lookup for {block}: {error:?}"))
+    }
 
-        let pruning_depth = self.pruning_depth;
-        let finality_depth = self.finality_depth;
+    fn dag_score_of(&self, block: Hash) -> Result<u64, String> {
+        self.ashwa_metrics_store
+            .get_metrics(block)
+            .map(|metrics| metrics.dag_score)
+            .map_err(|error| format!("Ashwa DAG-score lookup for {block}: {error:?}"))
+    }
 
-        let selected_parent_blue_score = self.headers_store.get_blue_score(sahyadri_consensus_data.selected_parent).unwrap();
+    fn is_ashwa_chain_ancestor(&self, ancestor: Hash, descendant: Hash) -> Result<bool, String> {
+        crate::processes::ashwa::depth::is_chain_ancestor(ancestor, descendant, |block| self.chain_parent_of(block))
+    }
 
-        let pruning_sample = if sahyadri_consensus_data.selected_parent == self.genesis_hash {
-            self.genesis_hash
-        } else {
-            let selected_parent_pruning_sample =
-                self.pruning_samples_store.pruning_sample_from_pov(sahyadri_consensus_data.selected_parent).unwrap();
-            let selected_parent_pruning_sample_blue_score = self.headers_store.get_blue_score(selected_parent_pruning_sample).unwrap();
+    fn is_pruning_sample_at_score(&self, candidate_score: u64, chain_parent_score: u64) -> bool {
+        candidate_score / self.finality_depth > chain_parent_score / self.finality_depth
+    }
 
-            if self.is_pruning_sample(selected_parent_blue_score, selected_parent_pruning_sample_blue_score, finality_depth) {
-                // The selected parent is the most recent sample
-                sahyadri_consensus_data.selected_parent
-            } else {
-                // ...otherwise take the sample from its pov
-                selected_parent_pruning_sample
-            }
+    /// Calculates the expected pruning sample and pruning point from
+    /// the Ashwa chain-parent and full-DAG score of a candidate.
+    pub fn expected_header_pruning_point(
+        &self,
+        chain_parent: Option<Hash>,
+        candidate_dag_score: u64,
+    ) -> Result<PruningPointReply, String> {
+        let Some(parent) = chain_parent.filter(|parent| *parent != ORIGIN) else {
+            return Ok(PruningPointReply { pruning_sample: self.genesis_hash, pruning_point: self.genesis_hash });
         };
 
-        let is_self_pruning_sample =
-            self.is_pruning_sample(sahyadri_consensus_data.blue_score, selected_parent_blue_score, finality_depth);
-        let selected_parent_pruning_point =
-            self.headers_store.get_header(sahyadri_consensus_data.selected_parent).unwrap().pruning_point;
-        let mut steps = 1;
+        let parent_score = self.dag_score_of(parent)?;
+
+        let parent_sample = if parent == self.genesis_hash {
+            self.genesis_hash
+        } else {
+            self.pruning_samples_store
+                .pruning_sample_from_pov(parent)
+                .map_err(|error| format!("missing Ashwa pruning sample for {parent}: {error:?}"))?
+        };
+
+        let parent_sample_score = self.dag_score_of(parent_sample)?;
+
+        let pruning_sample = if self.is_pruning_sample_at_score(parent_score, parent_sample_score) { parent } else { parent_sample };
+
+        let is_candidate_sample = self.is_pruning_sample_at_score(candidate_dag_score, parent_score);
+
+        let parent_header = self
+            .headers_store
+            .get_header(parent)
+            .map_err(|error| format!("header lookup for Ashwa chain parent {parent}: {error:?}"))?;
+
+        let parent_pruning_point = parent_header.pruning_point;
+
+        if parent_pruning_point != ORIGIN
+            && parent_pruning_point != Hash::default()
+            && parent_pruning_point != self.genesis_hash
+            && !self.is_ashwa_chain_ancestor(parent_pruning_point, parent)?
+        {
+            return Err(format!(
+                "parent pruning point {parent_pruning_point} is not on \
+                 the Ashwa chain-parent path of {parent}"
+            ));
+        }
+
+        let mut steps = 1u64;
         let mut current = pruning_sample;
+
         let pruning_point = loop {
             if current == self.genesis_hash {
                 break current;
             }
-            let current_blue_score = self.headers_store.get_blue_score(current).unwrap();
-            // Find the most recent sample with pruning depth
-            if current_blue_score + pruning_depth <= sahyadri_consensus_data.blue_score {
+
+            let current_score = self.dag_score_of(current)?;
+
+            if current_score.saturating_add(self.pruning_depth) <= candidate_dag_score {
                 break current;
             }
-            // For samples: special clamp for the period right after a blockrate hardfork (where we might reach ceiling(P/F) steps before reaching the new pruning depth)
-            if is_self_pruning_sample && steps == self.pruning_samples_steps {
+
+            // Preserve the bounded sample interval when a candidate crosses
+            // more than one finality epoch.
+            if is_candidate_sample && steps == self.pruning_samples_steps {
                 break current;
             }
-            // For non samples: clamp to selected parent pruning point to maintain monotonicity (needed because of the previous condition)
-            if current == selected_parent_pruning_point {
+
+            // Keep pruning-point progression monotonic.
+            if current == parent_pruning_point {
                 break current;
             }
-            current = self.pruning_samples_store.pruning_sample_from_pov(current).unwrap();
-            steps += 1;
+
+            current = self
+                .pruning_samples_store
+                .pruning_sample_from_pov(current)
+                .map_err(|error| format!("missing preceding Ashwa pruning sample for {current}: {error:?}"))?;
+
+            steps = steps.checked_add(1).ok_or_else(|| "Ashwa pruning sample step overflow".to_string())?;
         };
 
-        PruningPointReply { pruning_sample, pruning_point }
+        Ok(PruningPointReply { pruning_sample, pruning_point })
     }
 
-    /// A block is a pruning sample *iff* its own finality score is larger than its pruning sample
-    /// finality score or its selected parent finality score (or any block in between them).
-    ///
-    /// To see why we can compare to any such block, observe that by definition all blocks in the range
-    /// `[pruning sample, selected parent]` must have the same finality score.
-    pub fn is_pruning_sample(&self, self_blue_score: u64, epoch_chain_ancestor_blue_score: u64, finality_depth: u64) -> bool {
-        self.finality_score(epoch_chain_ancestor_blue_score, finality_depth) < self.finality_score(self_blue_score, finality_depth)
+    /// A block is an Ashwa pruning sample when its DAG-score epoch advances
+    /// beyond the epoch of its canonical chain parent.
+    pub fn is_pruning_sample(&self, candidate: Hash) -> Result<bool, String> {
+        let data = self
+            .ashwa_consensus_store
+            .get_data(candidate)
+            .map_err(|error| format!("Ashwa consensus data for {candidate}: {error:?}"))?;
+
+        let Some(parent) = data.chain_parent.filter(|parent| *parent != ORIGIN) else {
+            return Ok(false);
+        };
+
+        let candidate_score = self.dag_score_of(candidate)?;
+        let parent_score = self.dag_score_of(parent)?;
+
+        Ok(self.is_pruning_sample_at_score(candidate_score, parent_score))
     }
 
-    pub fn next_pruning_points(
+    /// Checks pruning depth from a virtual candidate whose metrics may include
+    /// blocks beyond its chain parent.
+    pub fn is_pruning_point_valid_for_candidate(
         &self,
-        sink_sahyadri_consensus: CompactSahyadriConsensusData,
-        current_pruning_point: Hash,
-    ) -> Vec<Hash> {
-        if sink_sahyadri_consensus.selected_parent.is_origin() {
-            // This only happens when sink is genesis
+        pruning_point: Hash,
+        chain_parent: Option<Hash>,
+        candidate_dag_score: u64,
+    ) -> bool {
+        if pruning_point == self.genesis_hash {
+            return true;
+        }
+
+        let Some(parent) = chain_parent.filter(|parent| *parent != ORIGIN) else {
+            return false;
+        };
+
+        match self.is_ashwa_chain_ancestor(pruning_point, parent) {
+            Ok(true) => {}
+            Ok(false) | Err(_) => return false,
+        }
+
+        let pruning_score = match self.dag_score_of(pruning_point) {
+            Ok(score) => score,
+            Err(_) => return false,
+        };
+
+        candidate_dag_score >= pruning_score.saturating_add(self.pruning_depth)
+    }
+
+    pub fn next_pruning_points(&self, sink_chain_parent: Option<Hash>, sink_dag_score: u64, current_pruning_point: Hash) -> Vec<Hash> {
+        if !self.is_pruning_point_valid_for_candidate(current_pruning_point, sink_chain_parent, sink_dag_score) {
             return vec![];
         }
 
-        let current_pruning_point_blue_score = self.headers_store.get_blue_score(current_pruning_point).unwrap();
+        let reply = match self.expected_header_pruning_point(sink_chain_parent, sink_dag_score) {
+            Ok(reply) => reply,
+            Err(error) => {
+                log::error!("ASHWA_PRUNING: expected pruning point failed: {error}");
+                return vec![];
+            }
+        };
 
-        // Sanity check #1: global pruning point depth from sink >= P
-        if current_pruning_point_blue_score + self.pruning_depth > sink_sahyadri_consensus.blue_score {
-            // During initial IBD the sink can be close to the global pruning point.
+        if reply.pruning_point == current_pruning_point {
             return vec![];
         }
 
-        let sink_pruning_point = self.expected_header_pruning_point(sink_sahyadri_consensus).pruning_point;
-        let sink_pruning_point_blue_score = self.headers_store.get_blue_score(sink_pruning_point).unwrap();
-
-        // Sanity check #2: if the sink pruning point is lower or equal to current, there is no need to search
-        if sink_pruning_point_blue_score <= current_pruning_point_blue_score {
-            return vec![];
+        match self.is_ashwa_chain_ancestor(current_pruning_point, reply.pruning_point) {
+            Ok(true) => {}
+            Ok(false) | Err(_) => return vec![],
         }
 
-        let mut current = sink_pruning_point;
-        let mut deque = VecDeque::with_capacity(self.pruning_samples_steps as usize);
-        // At this point we have verified that sink_pruning_point is a chain block above current_pruning_point
-        // (by comparing blue score) so we know the loop must eventually exit correctly
+        let mut current = reply.pruning_point;
+        let mut deque = VecDeque::new();
+        let mut visited = HashSet::new();
+
         while current != current_pruning_point {
+            if current == self.genesis_hash || !visited.insert(current) {
+                return vec![];
+            }
+
             deque.push_front(current);
-            current = self.pruning_samples_store.pruning_sample_from_pov(current).unwrap();
+
+            current = match self.pruning_samples_store.pruning_sample_from_pov(current) {
+                Ok(previous) => previous,
+                Err(error) => {
+                    log::error!("ASHWA_PRUNING: missing sample while walking from {current}: {error:?}");
+                    return vec![];
+                }
+            };
         }
 
         deque.into()
     }
 
-    /// Returns the floored integer division of blue score by finality depth.
-    /// The returned number represent the sampling epoch this blue score point belongs to.   
-    fn finality_score(&self, blue_score: u64, finality_depth: u64) -> u64 {
-        blue_score / finality_depth
-    }
-
-    fn is_pruning_point_in_pruning_depth(&self, pov_blue_score: u64, pruning_point: Hash, pruning_depth: u64) -> bool {
-        let pp_bs = self.headers_store.get_blue_score(pruning_point).unwrap();
-        pov_blue_score >= pp_bs + pruning_depth
-    }
-
-    pub fn is_valid_pruning_point(&self, pp_candidate: Hash, tip: Hash) -> bool {
-        if pp_candidate == self.genesis_hash {
+    pub fn is_valid_pruning_point(&self, pruning_point: Hash, tip: Hash) -> bool {
+        if pruning_point == self.genesis_hash {
             return true;
         }
-        if !self.reachability_service.is_chain_ancestor_of(pp_candidate, tip) {
-            return false;
-        }
 
-        let tip_bs = self.sahyadri_consensus_store.get_blue_score(tip).unwrap();
-        self.is_pruning_point_in_pruning_depth(tip_bs, pp_candidate, self.pruning_depth)
+        let tip_score = match self.dag_score_of(tip) {
+            Ok(score) => score,
+            Err(_) => return false,
+        };
+
+        self.is_pruning_point_valid_for_candidate(pruning_point, Some(tip), tip_score)
     }
 
-    // Function returns the pruning points on the path
-    // ordered from newest to the oldest
+    /// Returns pruning points on the Ashwa chain-parent path, newest first.
     pub fn pruning_points_on_path_to_syncer_sink(
         &self,
         pruning_point: Hash,
         syncer_sink: Hash,
     ) -> PruningImportResult<VecDeque<Hash>> {
-        let mut pps_on_path = VecDeque::new();
-        for current in self.reachability_service.forward_chain_iterator(pruning_point, syncer_sink, true).skip(1) {
-            let current_header = self.headers_store.get_header(current).unwrap();
-            // Post-raigad: expected header pruning point is no longer part of header validity, but we want to make sure
-            // the syncer's virtual chain indeed coincides with the pruning point and past pruning points before downloading
-            // the REGISTRY_UNIT set and resolving virtual. Hence we perform the check over this chain here.
-            let reply = self.expected_header_pruning_point(self.sahyadri_consensus_store.get_compact_data(current).unwrap());
-            if reply.pruning_point != current_header.pruning_point {
-                return Err(PruningImportError::WrongHeaderPruningPoint(current_header.pruning_point, current));
+        let mut reverse_path = Vec::new();
+        let mut visited = HashSet::new();
+        let mut current = syncer_sink;
+
+        while current != pruning_point {
+            if current == self.genesis_hash || current == ORIGIN || !visited.insert(current) {
+                return Err(PruningImportError::MissingPointedPruningPoint);
             }
-            // Save so that following blocks can recursively use this value
-            self.pruning_samples_store.insert(current, reply.pruning_sample).idempotent().unwrap();
-            // Going up the chain from the pruning point to the sink. The goal is to exit this loop with a queue [P(k),...,P(0), P(-1), P(-2), ..., P(-n)]
-            // where P(0) is the new pruning point, P(-1) is the point before it and P(-n) is the pruning point of P(0). That is,
-            // ceiling(P/F) = n (where n is usually 3).
-            // k is the number of future pruning points on path to virtual beyond the new, currently synced pruning point
-            //
-            // Let C be the current block's pruning point. Push to the front of the queue if:
-            // 1. the queue is empty
-            // 2. the front of the queue is different than C
-            if pps_on_path.front().is_none_or(|&h| h != current_header.pruning_point) {
-                pps_on_path.push_front(current_header.pruning_point);
+
+            reverse_path.push(current);
+
+            let parent = self.chain_parent_of(current).map_err(|_| PruningImportError::MissingPointedPruningPoint)?;
+
+            let Some(parent) = parent else {
+                return Err(PruningImportError::MissingPointedPruningPoint);
+            };
+
+            current = parent;
+        }
+
+        reverse_path.reverse();
+
+        let mut pps_on_path = VecDeque::new();
+
+        for block in reverse_path {
+            let header = self.headers_store.get_header(block).map_err(|_| PruningImportError::MissingPointedPruningPoint)?;
+
+            let data = self.ashwa_consensus_store.get_data(block).map_err(|_| PruningImportError::MissingPointedPruningPoint)?;
+
+            let metrics = self.ashwa_metrics_store.get_metrics(block).map_err(|_| PruningImportError::MissingPointedPruningPoint)?;
+
+            let reply = self
+                .expected_header_pruning_point(data.chain_parent, metrics.dag_score)
+                .map_err(|_| PruningImportError::MissingPointedPruningPoint)?;
+
+            if reply.pruning_point != header.pruning_point {
+                return Err(PruningImportError::WrongHeaderPruningPoint(header.pruning_point, block));
+            }
+
+            self.pruning_samples_store
+                .insert(block, reply.pruning_sample)
+                .idempotent()
+                .map_err(|_| PruningImportError::MissingPointedPruningPoint)?;
+
+            if pps_on_path.front().is_none_or(|&hash| hash != header.pruning_point) {
+                pps_on_path.push_front(header.pruning_point);
             }
         }
+
         Ok(pps_on_path)
     }
 
@@ -269,29 +355,15 @@ impl<
         synced_pp_index: u64,
         syncer_sink: Hash,
     ) -> PruningImportResult<()> {
-        // We want to validate that the past pruning points form a chain to genesis. Since
-        // each pruning point's header doesn't point to the previous pruning point, but to
-        // the pruning point from its POV, we can't just traverse from one pruning point to
-        // the next one by merely relying on the current pruning point header, but instead
-        // we rely on the fact that each pruning point is pointed by another known block or
-        // pruning point.
-        // So in the first stage we go over the selected chain and add to the queue of expected
-        // pruning points all the pruning points from the POV of some chain block, and update pruning samples.
-        // In the second stage we go over the past pruning points from recent to older, check that it's the head
-        // of the queue (by popping the queue), and add its header pruning point to the queue since
-        // we expect to see it later on the list.
-        // The first stage is important because the most recent pruning point is pointing to a few
-        // pruning points before, so the first few pruning points on the list won't be pointed by
-        // any other pruning point in the list, so we are compelled to check if it's referenced by
-        // the selected chain.
         let mut expected_pps_queue = self.pruning_points_on_path_to_syncer_sink(synced_pruning_point, syncer_sink)?;
-        // remove excess pruning points beyond the pruning_point
+
         while let Some(&future_pp) = expected_pps_queue.front() {
             if future_pp == synced_pruning_point {
                 break;
             }
             expected_pps_queue.pop_front();
         }
+
         if expected_pps_queue.is_empty() {
             return Err(PruningImportError::MissingPointedPruningPoint);
         }
@@ -299,8 +371,8 @@ impl<
         for idx in (0..=synced_pp_index).rev() {
             let pp = self.past_pruning_points_store.get(idx).unwrap();
             let pp_header = self.headers_store.get_header(pp).unwrap();
+
             let Some(expected_pp) = expected_pps_queue.pop_front() else {
-                // If we have less than expected pruning points.
                 return Err(PruningImportError::MissingPointedPruningPoint);
             };
 
@@ -309,16 +381,12 @@ impl<
             }
 
             if idx == 0 {
-                // The 0th pruning point should always be genesis, and no
-                // more pruning points should be expected below it.
                 if !expected_pps_queue.is_empty() || pp != self.genesis_hash {
                     return Err(PruningImportError::UnpointedPruningPoint);
                 }
                 break;
             }
 
-            // Add the pruning point from the POV of the current one if it's
-            // not already added.
             match expected_pps_queue.back() {
                 Some(last_added_pp) => {
                     if *last_added_pp != pp_header.pruning_point {
@@ -326,8 +394,6 @@ impl<
                     }
                 }
                 None => {
-                    // expected_pps_queue should always have one block in the queue
-                    // until we reach genesis.
                     return Err(PruningImportError::MissingPointedPruningPoint);
                 }
             }
@@ -348,11 +414,10 @@ mod tests {
 
             let pruning_depth = params.pruning_depth();
             let finality_depth = params.finality_depth();
-            let sahyadri_consensus_k = params.sahyadri_consensus_k();
+            let k = params.sahyadri_consensus_k();
 
-            // Assert P is not a multiple of F +- noise(K)
             let mod_after = pruning_depth % finality_depth;
-            assert!((sahyadri_consensus_k as u64) < mod_after && mod_after < finality_depth - sahyadri_consensus_k as u64);
+            assert!((k as u64) < mod_after && mod_after < finality_depth - k as u64);
         }
     }
 }

@@ -6,6 +6,7 @@
 use std::error::Error;
 use std::time::Instant;
 
+use p3_air::WindowAccess;
 use p3_binary_field::BinaryField128;
 use p3_blake3_air::{Blake3BinaryAir, Blake3CompressionInput, generate_binary_trace_rows};
 use p3_circuit::ops::ByteHash;
@@ -15,7 +16,6 @@ use p3_recursion::artifact::{
 };
 use p3_recursion::verifier::VerifierLimits;
 use p3_whir::{FoldingFactor, ProtocolParameters, SecurityAssumption};
-use p3_air::WindowAccess;
 
 #[global_allocator]
 static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
@@ -53,7 +53,6 @@ impl<AB: p3_air::AirBuilder> p3_air::Air<AB> for PaddedBlake3Air {
     }
 }
 
-
 /// Pads a row-major matrix to the given width by appending zero columns.
 fn pad_trace_width(
     trace: p3_matrix::dense::RowMajorMatrix<F>,
@@ -74,7 +73,6 @@ fn pad_trace_width(
     p3_matrix::dense::RowMajorMatrix::new(padded, padded_width)
 }
 
-
 fn verifier_limits() -> VerifierLimits {
     VerifierLimits {
         max_metadata_entries: 1 << 20,
@@ -84,8 +82,14 @@ fn verifier_limits() -> VerifierLimits {
 
 const SINGLE_BLOCK_FLAGS: u32 = 1 | 2 | 8;
 const BLAKE3_IV: [u32; 8] = [
-    0x6A09_E667, 0xBB67_AE85, 0x3C6E_F372, 0xA54F_F53A,
-    0x510E_527F, 0x9B05_688C, 0x1F83_D9AB, 0x5BE0_CD19,
+    0x6A09_E667,
+    0xBB67_AE85,
+    0x3C6E_F372,
+    0xA54F_F53A,
+    0x510E_527F,
+    0x9B05_688C,
+    0x1F83_D9AB,
+    0x5BE0_CD19,
 ];
 
 fn single_block_input(message: &[u8]) -> Blake3CompressionInput {
@@ -133,7 +137,10 @@ fn main() -> Result<(), Box<dyn Error>> {
     let padded_width = raw_width.next_power_of_two();
     let total_cells = height * padded_width;
     let log_height = p3_util::log2_strict_usize(height * padded_width);
-    println!("Padded width = {}, total cells = {}, log_height = {}", padded_width, total_cells, log_height);
+    println!(
+        "Padded width = {}, total cells = {}, log_height = {}",
+        padded_width, total_cells, log_height
+    );
 
     let padded_trace = pad_trace_width(trace, padded_width);
 
@@ -153,7 +160,9 @@ fn main() -> Result<(), Box<dyn Error>> {
     };
 
     let (prover, authority) = BinaryNativeWhirAuthority::<F, _>::setup(
-        vec![PaddedBlake3Air { inner: Blake3BinaryAir::default() }],
+        vec![PaddedBlake3Air {
+            inner: Blake3BinaryAir::default(),
+        }],
         vec![log_height],
         spec,
         &verifier_limits(),

@@ -30,12 +30,7 @@ use crate::poseidon2b_compression::MERKLE_DOMAIN;
 /// Field-level Poseidon2b compression — identical to `Poseidon2bMmcs::compress`.
 #[inline]
 fn field_compress(a: BinaryField128, b: BinaryField128) -> BinaryField128 {
-    let mut state = [
-        a,
-        b,
-        BinaryField128::ZERO,
-        BinaryField128::from_le_bytes((MERKLE_DOMAIN as u128).to_le_bytes()),
-    ];
+    let mut state = [a, b, BinaryField128::ZERO, BinaryField128::from_le_bytes((MERKLE_DOMAIN as u128).to_le_bytes())];
     poseidon2b_permutation(&mut state);
     state[0] + state[1]
 }
@@ -71,23 +66,14 @@ impl CryptographicHasher<BinaryField128, [u8; 32]> for Poseidon2bFieldHash {
 
         let (d0, d1) = if items.is_empty() {
             // Empty input: hash of zero
-            (
-                field_compress(BinaryField128::ZERO, BinaryField128::ZERO),
-                field_compress(BinaryField128::ZERO, BinaryField128::ZERO),
-            )
+            (field_compress(BinaryField128::ZERO, BinaryField128::ZERO), field_compress(BinaryField128::ZERO, BinaryField128::ZERO))
         } else if items.len() == 1 {
             // Single leaf: matches hash_leaf(a)
             let a = items[0];
-            (
-                field_compress(a, BinaryField128::ZERO),
-                field_compress(BinaryField128::ZERO, a),
-            )
+            (field_compress(a, BinaryField128::ZERO), field_compress(BinaryField128::ZERO, a))
         } else {
             // Multi-item: fold pair-wise starting from hash_leaf(first)
-            let mut acc = (
-                field_compress(items[0], BinaryField128::ZERO),
-                field_compress(BinaryField128::ZERO, items[0]),
-            );
+            let mut acc = (field_compress(items[0], BinaryField128::ZERO), field_compress(BinaryField128::ZERO, items[0]));
             let mut i = 1;
             while i + 1 < items.len() {
                 acc = (field_compress(acc.0, items[i]), field_compress(acc.1, items[i + 1]));
@@ -135,9 +121,7 @@ mod tests {
     use crate::poseidon2b_mmcs::Poseidon2bMmcs;
 
     fn make_leaves(n: u128) -> Vec<BinaryField128> {
-        (0..n)
-            .map(|i| BinaryField128::from_le_bytes((i * 0x1111 + 0xDEAD).to_le_bytes()))
-            .collect()
+        (0..n).map(|i| BinaryField128::from_le_bytes((i * 0x1111 + 0xDEAD).to_le_bytes())).collect()
     }
 
     #[test]
@@ -147,13 +131,9 @@ mod tests {
 
         let hasher = Poseidon2bFieldHash;
         let compressor = Poseidon2bFieldCompress;
-        let mut level: Vec<[u8; 32]> =
-            leaves.iter().map(|&l| hasher.hash_item(l)).collect();
+        let mut level: Vec<[u8; 32]> = leaves.iter().map(|&l| hasher.hash_item(l)).collect();
         while level.len() > 1 {
-            let next: Vec<[u8; 32]> = level
-                .chunks(2)
-                .map(|p| compressor.compress([p[0], p[1]]))
-                .collect();
+            let next: Vec<[u8; 32]> = level.chunks(2).map(|p| compressor.compress([p[0], p[1]])).collect();
             level = next;
         }
         let tree_root = level[0];
@@ -161,10 +141,7 @@ mod tests {
         let mut expected = [0u8; 32];
         expected[..16].copy_from_slice(&field_to_bytes(mmcs_root[0]));
         expected[16..].copy_from_slice(&field_to_bytes(mmcs_root[1]));
-        assert_eq!(
-            tree_root, expected,
-            "MerkleTreeMmcs-style root must match Poseidon2bMmcs::commit"
-        );
+        assert_eq!(tree_root, expected, "MerkleTreeMmcs-style root must match Poseidon2bMmcs::commit");
     }
 
     #[test]
@@ -174,13 +151,9 @@ mod tests {
             let (mmcs_root, _) = Poseidon2bMmcs::commit(&leaves);
             let hasher = Poseidon2bFieldHash;
             let compressor = Poseidon2bFieldCompress;
-            let mut level: Vec<[u8; 32]> =
-                leaves.iter().map(|&l| hasher.hash_item(l)).collect();
+            let mut level: Vec<[u8; 32]> = leaves.iter().map(|&l| hasher.hash_item(l)).collect();
             while level.len() > 1 {
-                let next: Vec<[u8; 32]> = level
-                    .chunks(2)
-                    .map(|p| compressor.compress([p[0], p[1]]))
-                    .collect();
+                let next: Vec<[u8; 32]> = level.chunks(2).map(|p| compressor.compress([p[0], p[1]])).collect();
                 level = next;
             }
             let mut expected = [0u8; 32];

@@ -10,9 +10,9 @@ mod block64;
 mod block8;
 
 pub use bit::*;
-pub use block128::*;
+pub use block8::*;
 pub use block16::*;
-pub use block256::*;
 pub use block32::*;
 pub use block64::*;
-pub use block8::*;
+pub use block128::*;
+pub use block256::*;

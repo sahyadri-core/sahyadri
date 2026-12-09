@@ -1,17 +1,20 @@
+use crate::model::stores::ashwa_consensus::AshwaConsensusStoreReader as _;
+use crate::model::stores::ashwa_metrics::AshwaMetricsStoreReader as _;
 pub mod cache_policy_builder;
 pub mod ctl;
 pub mod factory;
 pub mod services;
 pub mod storage;
 pub mod test_consensus;
-use crate::model::stores::proof_roots::ProofRootsStoreReader;
-use crate::model::stores::did_states::DidStatesStoreReader;
 use crate::model::stores::account_store::AccountStoreReader;
+use crate::model::stores::did_states::DidStatesStoreReader;
+use crate::model::stores::proof_roots::ProofRootsStoreReader;
 use crate::model::stores::smt_nodes::DbSmtNodeStoreBase;
 use crate::pipeline::virtual_processor::did_changes::did_key_hash;
-use sahyadri_smt;
 use sahyadri_consensus_core::api::BlockProof;
+use sahyadri_smt;
 
+use crate::model::stores::ashwa_ordered_mergeset::AshwaOrderedMergesetStoreReader as _;
 use crate::{
     config::Config,
     errors::{BlockProcessResult, RuleError},
@@ -26,11 +29,10 @@ use crate::{
             past_pruning_points::PastPruningPointsStoreReader,
             pruning::PruningStoreReader,
             relations::RelationsStoreReader,
-            sahyadri_consensus::{SahyadriConsensusData, SahyadriConsensusStoreReader},
             selected_chain::SelectedChainStore,
             statuses::StatusesStoreReader,
             tips::{TipsStore, TipsStoreReader},
-            virtual_state::VirtualState,
+            virtual_state::{AshwaVirtualStateData, VirtualState},
         },
     },
     pipeline::{
@@ -41,13 +43,9 @@ use crate::{
         pruning_processor::processor::{PruningProcessingMessage, PruningProcessor},
         virtual_processor::{VirtualStateProcessor, errors::PruningImportResult},
     },
-    processes::{
-        sahyadri_consensus::ordering::SortableBlock,
-        window::{WindowManager, WindowType},
-    },
 };
 use sahyadri_consensus_core::{
-    BlockHashSet, BlueWorkType, ChainPath, HashMapCustomHasher,
+    BlockHashSet, BlueWorkType, ChainPath,
     acceptance_data::{AcceptanceData, MergesetBlockAcceptanceData},
     api::{
         BlockValidationFutures, ConsensusApi, ConsensusStats,
@@ -55,7 +53,7 @@ use sahyadri_consensus_core::{
         stats::BlockCount,
     },
     block::{Block, BlockTemplate, TemplateBuildMode, TemplateTransactionSelector, VirtualStateApproxId},
-    blockhash::BlockHashExtensions,
+    blockhash::{BlockHashExtensions, ORIGIN},
     blockstatus::BlockStatus,
     coinbase::MinerData,
     daa_score_timestamp::DaaScoreTimestamp,
@@ -74,8 +72,8 @@ use sahyadri_consensus_core::{
     pruning::{PruningPointProof, PruningPointTrustedData, PruningPointsList, PruningProofMetadata},
     trusted::{ExternalSahyadriConsensusData, TrustedBlock},
     tx::{
-        MutableTransaction, Transaction, TransactionId, TransactionIndexType, RegistryRef, TransactionQueryResult,
-        TransactionType, RegistryUnit,
+        MutableTransaction, RegistryRef, RegistryUnit, Transaction, TransactionId, TransactionIndexType, TransactionQueryResult,
+        TransactionType,
     },
 };
 use sahyadri_consensus_notify::root::ConsensusNotificationRoot;
@@ -96,8 +94,7 @@ use sahyadri_utils::arc::ArcExtensions;
 
 use std::{
     cmp,
-    cmp::Reverse,
-    collections::{BinaryHeap, HashSet, VecDeque},
+    collections::{HashSet, VecDeque},
     future::Future,
     iter::once,
     ops::Deref,
@@ -108,10 +105,10 @@ use std::{
     thread::{self, JoinHandle},
 };
 
+use crate::model::stores::account_roots::AccountRootsStoreReader;
 use sahyadri_consensus_core::model::proof::AccountProof;
 use sahyadri_consensus_core::tx::ScriptPublicKey;
 use sahyadri_smt::H256;
-use crate::model::stores::account_roots::AccountRootsStoreReader;
 
 use tokio::sync::oneshot;
 
@@ -293,9 +290,16 @@ impl Consensus {
             is_consensus_exiting.clone(),
         ));
 
-        // Ensure the relations stores are initialized
+        // Initialize legacy and Ashwa relation roots before migrating
+        // persisted virtual metadata. In particular, Ashwa ORIGIN
+        // topology and metrics must exist before candidate ordering.
         header_processor.init();
-        // Ensure that some pruning point is registered
+
+        // Rewrite the persisted virtual consensus slot from canonical
+        // Ashwa metadata before virtual initialization or worker startup.
+        virtual_processor.migrate_persisted_virtual_state_metadata();
+
+        // Ensure that some pruning point is registered.
         virtual_processor.init();
 
         // Ensure that genesis was processed
@@ -445,17 +449,31 @@ impl Consensus {
         }
     }
 
-    fn estimate_network_hashes_per_second_impl(
-        &self,
-        sahyadri_consensus_data: &SahyadriConsensusData,
-        window_size: usize,
-    ) -> ConsensusResult<u64> {
-        let window = match self.services.window_manager.block_window(sahyadri_consensus_data, WindowType::VaryingWindow(window_size)) {
-            Ok(w) => w,
-            Err(RuleError::InsufficientDaaWindowSize(s)) => return Err(DifficultyError::InsufficientWindowData(s).into()),
-            Err(e) => panic!("unexpected error: {e}"),
+    fn estimate_network_hashes_per_second_impl(&self, start_hash: Hash, window_size: usize) -> ConsensusResult<u64> {
+        // ASHWA_NETWORK_HASHRATE_AUTHORITY_V1
+        // A varying legacy window used sample_rate=1. Preserve that request
+        // shape while sourcing samples from Ashwa's canonical chain-parent DAG.
+        let params = crate::processes::ashwa::daa::AshwaDaaParams {
+            genesis_hash: self.services.depth_manager.genesis_hash(),
+            window_size,
+            sample_rate: 1,
         };
-        Ok(self.services.window_manager.estimate_network_hashes_per_second(window)?)
+
+        let ashwa_window = self.services.ashwa_daa_engine.build_window(start_hash, params).map_err(|error| match error {
+            crate::processes::ashwa::daa::AshwaDaaError::InsufficientDaaWindowSize(size)
+            | crate::processes::ashwa::daa::AshwaDaaError::HashrateWindowTooSmall(size) => {
+                ConsensusError::DifficultyError(DifficultyError::InsufficientWindowData(size))
+            }
+            other => panic!("unexpected Ashwa hashrate-window error: {other}"),
+        })?;
+
+        self.services.ashwa_daa_engine.estimate_network_hashes_per_second(&ashwa_window).map_err(|error| match error {
+            crate::processes::ashwa::daa::AshwaDaaError::InsufficientDaaWindowSize(size)
+            | crate::processes::ashwa::daa::AshwaDaaError::HashrateWindowTooSmall(size) => {
+                ConsensusError::DifficultyError(DifficultyError::InsufficientWindowData(size))
+            }
+            other => panic!("unexpected Ashwa hashrate calculation error: {other}"),
+        })
     }
 
     fn pruning_point_compact_headers(&self) -> Vec<(Hash, CompactHeaderData)> {
@@ -496,9 +514,15 @@ impl Consensus {
         // Update virtual state based to the new pruning point
         // Updating of the registry_unitset is done separately as it requires downloading the new registry_unitset in its entirety.
         let virtual_parents = vec![new_pruning_point];
+        let virtual_metrics = self.ashwa_metrics_store.get_metrics(new_pruning_point).unwrap();
         let virtual_state = Arc::new(VirtualState {
             parents: virtual_parents.clone(),
-            sahyadri_consensus_data: self.services.sahyadri_consensus_manager.sahyadri_consensus(&virtual_parents),
+            ashwa_consensus_data: AshwaVirtualStateData::from_ashwa(
+                virtual_metrics.dag_score.checked_add(1).expect("Ashwa virtual DAG score overflow during IBD bootstrap"),
+                virtual_metrics.cumulative_work,
+                new_pruning_point,
+                Vec::new(),
+            ),
             ..VirtualState::default()
         });
         self.virtual_stores.write().state.set_batch(&mut batch, virtual_state).unwrap();
@@ -526,39 +550,21 @@ impl Consensus {
         // The new pruning point P can be "finalized" into consensus if:
         // 1) P satisfies P.blue_score>Nf and selected_parent(P).blue_score<=NF
         // where N is some integer (i.e. it is a valid pruning point based on score)
-        let Ok(candidate_sahyadri_consensus_data) = self.get_sahyadri_consensus_data(new_pruning_point) else {
-            return Err(ConsensusError::General(
-                "Catchup cannot be continued since the syncer pruning point could not be confirmed to be a valid pruning point",
-            ));
-        };
-        let Ok(selected_parent_sahyadri_consensus_data) =
-            self.get_sahyadri_consensus_data(candidate_sahyadri_consensus_data.selected_parent)
-        else {
-            return Err(ConsensusError::General(
-                "Catchup cannot be continued since the syncer pruning point could not be confirmed to be a valid pruning point",
-            ));
-        };
-        self.services
+        if !self
+            .services
             .pruning_point_manager
-            .is_pruning_sample(
-                candidate_sahyadri_consensus_data.blue_score,
-                selected_parent_sahyadri_consensus_data.blue_score,
-                self.config.params.finality_depth(),
-            )
-            .then_some(())
-            .ok_or(ConsensusError::General("the alleged pruning point is not a valid pruning point, aborting catchup attempt"))?;
+            .is_pruning_sample(new_pruning_point)
+            .map_err(|error| ConsensusError::GeneralOwned(format!("Ashwa pruning-sample validation failed: {error}")))?
+        {
+            return Err(ConsensusError::General("the alleged pruning point is not an Ashwa pruning sample"));
+        }
 
-        // 2) There are sufficient headers built on top of it, specifically,
-        // a header is validated whose blue_score is greater than P.B+p:
-        let syncer_pp_bscore = self.get_header(new_pruning_point).unwrap().blue_score;
-        let syncer_virtual_bscore = self.get_header(syncer_sink).unwrap().blue_score;
-        if syncer_virtual_bscore < syncer_pp_bscore + self.config.pruning_depth() {
-            return Err(ConsensusError::General("declared pruning point is not of sufficient depth"));
+        // The candidate must be at pruning depth and lie on the syncer's
+        // canonical Ashwa chain-parent path.
+        if !self.services.pruning_point_manager.is_valid_pruning_point(new_pruning_point, syncer_sink) {
+            return Err(ConsensusError::General("declared pruning point fails Ashwa ancestry or depth validation"));
         }
-        // 3) The syncer pruning point is on the selected chain from that header.
-        if !self.services.reachability_service.is_chain_ancestor_of(new_pruning_point, syncer_sink) {
-            return Err(ConsensusError::General("new pruning point is not in the past of syncer sink"));
-        }
+
         info!("Setting {new_pruning_point} as the pruning point");
         // 4) The pruning points declared on headers on that path must be consistent with those already known by the node:
         let pruning_point_read = self.pruning_point_store.read();
@@ -604,19 +610,19 @@ impl Consensus {
     pub fn export_sync_wave(
         &self,
         block_hash: Hash,
-    ) -> Result<
-        sahyadri_consensus_core::model::sync_wave::SyncWaveSnapshot,
-        sahyadri_consensus_core::model::sync_wave::SyncWaveError,
-    > {
+    ) -> Result<sahyadri_consensus_core::model::sync_wave::SyncWaveSnapshot, sahyadri_consensus_core::model::sync_wave::SyncWaveError>
+    {
         use crate::model::sync_wave::SyncWaveExporter;
 
         let exporter = SyncWaveExporter::new(
             self.storage.smt_nodes_store.clone(),
             self.storage.account_states_store.clone(),
+            self.storage.account_store.clone(),
             self.storage.did_states_store.clone(),
             self.storage.account_roots_store.clone(),
             self.storage.headers_store.clone(),
-        );
+        )
+        .with_proof_roots_store(self.storage.proof_roots_store.clone());
         exporter.export(block_hash)
     }
 
@@ -632,6 +638,7 @@ impl Consensus {
         let exporter = SyncWaveExporter::new(
             self.storage.smt_nodes_store.clone(),
             self.storage.account_states_store.clone(),
+            self.storage.account_store.clone(),
             self.storage.did_states_store.clone(),
             self.storage.account_roots_store.clone(),
             self.storage.headers_store.clone(),
@@ -655,14 +662,11 @@ impl ConsensusApi for Consensus {
         self.storage.account_store.get(&script_public_key).ok().map(|state| state.balance)
     }
 
-
     fn export_sync_wave(
         &self,
         block_hash: Hash,
-    ) -> Result<
-        sahyadri_consensus_core::model::sync_wave::SyncWaveSnapshot,
-        sahyadri_consensus_core::model::sync_wave::SyncWaveError,
-    > {
+    ) -> Result<sahyadri_consensus_core::model::sync_wave::SyncWaveSnapshot, sahyadri_consensus_core::model::sync_wave::SyncWaveError>
+    {
         Consensus::export_sync_wave(self, block_hash)
     }
 
@@ -673,64 +677,215 @@ impl ConsensusApi for Consensus {
         Consensus::load_sync_wave(self, snapshot)
     }
 
-    fn get_account_proof(
+    fn persist_sync_wave_checkpoint(
         &self,
-        spk: &ScriptPublicKey,
-        block_hash: Hash,
-    ) -> ConsensusResult<AccountProof> {
-        // 1. Resolve the account root for the block
-        let root_hash = self
+        checkpoint_header: sahyadri_consensus_core::header::Header,
+    ) -> Result<(), sahyadri_consensus_core::model::sync_wave::SyncWaveError> {
+        use crate::model::stores::account_roots::AccountRootsStoreReader as _;
+        use crate::model::stores::ashwa_relations::AshwaRelationsStoreReader as _;
+        use crate::model::stores::headers::HeaderStoreReader as _;
+        use crate::model::stores::statuses::{StatusesStoreBatchExtensions as _, StatusesStoreReader as _};
+        use rocksdb::WriteBatch;
+        use sahyadri_consensus_core::blockstatus::BlockStatus::{StatusDisqualifiedFromChain, StatusHeaderOnly, StatusInvalid};
+
+        use sahyadri_consensus_core::model::sync_wave::SyncWaveError;
+
+        // Recompute the header hash at the persistence boundary. The
+        // bootstrap caller has already authenticated this exact header
+        // against its configured trusted checkpoint hash.
+        let block_hash = checkpoint_header.hash;
+        let calculated_hash = sahyadri_consensus_core::hashing::header::hash(&checkpoint_header);
+
+        if calculated_hash != block_hash {
+            return Err(SyncWaveError::Store(format!(
+                "checkpoint header hash mismatch: declared={}, calculated={}",
+                block_hash, calculated_hash
+            )));
+        }
+
+        let account_root = checkpoint_header.account_commitment;
+        let block_height = checkpoint_header.blue_score;
+
+        // The verified snapshot must already have installed this exact
+        // account root. Do not activate a marker for missing/different state.
+        let stored_root = self
+            .storage
             .account_roots_store
             .get(block_hash)
-            .map_err(|_| ConsensusError::General("account root not found"))?;
+            .map_err(|error| SyncWaveError::Store(format!("SyncWave checkpoint account root is not loaded: {error:?}")))?;
+
+        let expected_root = crate::model::stores::smt_nodes::hash_to_h256(account_root);
+
+        if stored_root != expected_root {
+            return Err(SyncWaveError::Store(format!(
+                "loaded checkpoint root mismatch: header={}, stored={}",
+                account_root,
+                sahyadri_hashes::Hash::from_bytes(stored_root)
+            )));
+        }
+
+        let (block_level, original_parents) = self.header_processor.sync_wave_checkpoint_metadata(&checkpoint_header);
+
+        let mut batch = WriteBatch::default();
+
+        // 1. Install the full authenticated header, or verify the local one.
+        if self
+            .storage
+            .headers_store
+            .has(block_hash)
+            .map_err(|error| SyncWaveError::Store(format!("checkpoint header lookup: {error:?}")))?
+        {
+            let stored = self
+                .storage
+                .headers_store
+                .get_header_with_block_level(block_hash)
+                .map_err(|error| SyncWaveError::Store(format!("read existing checkpoint header: {error:?}")))?;
+
+            let stored_hash = sahyadri_consensus_core::hashing::header::hash(&stored.header);
+
+            if stored_hash != block_hash
+                || stored.header.account_commitment != account_root
+                || stored.header.blue_score != block_height
+                || stored.block_level != block_level
+            {
+                return Err(SyncWaveError::Store(format!(
+                    "existing local checkpoint header conflicts with authenticated checkpoint {}",
+                    block_hash
+                )));
+            }
+        } else {
+            self.storage
+                .headers_store
+                .insert_batch(&mut batch, block_hash, std::sync::Arc::new(checkpoint_header.clone()), block_level)
+                .map_err(|error| SyncWaveError::Store(format!("stage authenticated checkpoint header: {error:?}")))?;
+        }
+
+        // 2. Preserve the header's original direct-parent topology.
+        //    Existing append-only records must match exactly.
+        if self
+            .storage
+            .ashwa_relations_store
+            .has(block_hash)
+            .map_err(|error| SyncWaveError::Store(format!("checkpoint Ashwa parent lookup: {error:?}")))?
+        {
+            let stored_parents = self
+                .storage
+                .ashwa_relations_store
+                .get_parents(block_hash)
+                .map_err(|error| SyncWaveError::Store(format!("read checkpoint Ashwa parents: {error:?}")))?;
+
+            if stored_parents != original_parents {
+                return Err(SyncWaveError::Store(format!(
+                    "existing Ashwa original-parent record conflicts with checkpoint {}",
+                    block_hash
+                )));
+            }
+        } else {
+            self.storage
+                .ashwa_relations_store
+                .insert_batch(&mut batch, block_hash, original_parents)
+                .map_err(|error| SyncWaveError::Store(format!("stage checkpoint Ashwa original-parent anchor: {error:?}")))?;
+        }
+
+        // 3. Never reactivate an invalid or disqualified local header.
+        //    Preserve any existing non-invalid status, including StateValid.
+        let existing_status = {
+            let statuses = self.storage.statuses_store.read();
+
+            match statuses.get(block_hash) {
+                Ok(status) => Some(status),
+                Err(sahyadri_database::prelude::StoreError::KeyNotFound(_)) => None,
+                Err(error) => {
+                    return Err(SyncWaveError::Store(format!("checkpoint status lookup: {error:?}")));
+                }
+            }
+        };
+
+        if existing_status.as_ref().is_some_and(|status| *status == StatusInvalid || *status == StatusDisqualifiedFromChain) {
+            return Err(SyncWaveError::Store(format!("local checkpoint header {} is invalid or disqualified", block_hash)));
+        }
+
+        // The guard must remain alive until the batch is committed.
+        let status_write_guard = if existing_status.is_none() {
+            Some(
+                self.storage
+                    .statuses_store
+                    .set_batch(&mut batch, block_hash, StatusHeaderOnly)
+                    .map_err(|error| SyncWaveError::Store(format!("stage checkpoint header status: {error:?}")))?,
+            )
+        } else {
+            None
+        };
+
+        // 4. Activate the trust marker in the SAME batch as the header
+        //    and parent anchor. A crash cannot expose a marker without them.
+        let checkpoint = crate::model::stores::sync_wave_checkpoint::SyncWaveCheckpoint { block_hash, account_root, block_height };
+
+        self.storage
+            .sync_wave_checkpoint_store
+            .set_active_checkpoint_batch(&mut batch, checkpoint)
+            .map_err(|error| SyncWaveError::Store(format!("stage active SyncWave checkpoint marker: {error:?}")))?;
+
+        self.db
+            .write(batch)
+            .map_err(|error| SyncWaveError::Store(format!("commit authenticated SyncWave checkpoint activation: {error:?}")))?;
+
+        drop(status_write_guard);
+
+        log::info!(
+            "SyncWave: authenticated checkpoint header and Ashwa parent anchor activated (block={}, height={}, level={})",
+            block_hash,
+            block_height,
+            block_level
+        );
+
+        Ok(())
+    }
+
+    fn has_trusted_sync_wave_checkpoint(&self) -> bool {
+        match self.storage.sync_wave_checkpoint_store.get_active_checkpoint() {
+            Ok(Some(_)) => true,
+            Ok(None) => false,
+            Err(error) => {
+                // Fail closed: an unreadable marker must never authorize
+                // skipping the legacy synchronization path.
+                log::error!("SyncWave: checkpoint marker read failed: {:?}", error);
+                false
+            }
+        }
+    }
+
+    fn get_account_proof(&self, spk: &ScriptPublicKey, block_hash: Hash) -> ConsensusResult<AccountProof> {
+        // 1. Resolve the account root for the block
+        let root_hash = self.account_roots_store.get(block_hash).map_err(|_| ConsensusError::General("account root not found"))?;
         let root: H256 = root_hash;
 
         // 2. Build SMT store base (scoped)
         let smt_base = DbSmtNodeStoreBase::new(&*self.smt_nodes_store);
 
         // 3. Generate proof
-        let mut proof = crate::pipeline::virtual_processor::account_changes::prove_account(
-            &smt_base,
-            &*self.account_states_store,
-            root,
-            spk,
-        )
-        .map_err(|_| ConsensusError::General("prove_account failed"))?;
+        let mut proof =
+            crate::pipeline::virtual_processor::account_changes::prove_account(&smt_base, &*self.account_states_store, root, spk)
+                .map_err(|_| ConsensusError::General("prove_account failed"))?;
 
         proof.block_hash = block_hash;
         Ok(proof)
     }
 
-    fn get_chain_proof(
-        &self,
-        block_hash: Hash,
-    ) -> ConsensusResult<Option<sahyadri_consensus_core::api::ChainProofDto>> {
-        let entry = self
-            .proof_roots_store
-            .get(block_hash)
-            .map_err(|_| ConsensusError::General("proof_roots_store read failed"))?;
+    fn get_chain_proof(&self, block_hash: Hash) -> ConsensusResult<Option<sahyadri_consensus_core::api::ChainProofDto>> {
+        let entry = self.proof_roots_store.get(block_hash).map_err(|_| ConsensusError::General("proof_roots_store read failed"))?;
 
         Ok(entry.map(|e| sahyadri_consensus_core::api::ChainProofDto {
             block_hash,
-            proof_bytes: if e.chain_proof.is_empty() {
-                None
-            } else {
-                Some(e.chain_proof.clone())
-            },
+            proof_bytes: if e.chain_proof.is_empty() { None } else { Some(e.chain_proof.clone()) },
             chain_depth: e.chain_depth,
             chain_commitment: e.chain_commitment,
             proof_pending: e.proof_pending,
         }))
     }
 
-    fn get_block_proof(
-        &self,
-        block_hash: Hash,
-    ) -> ConsensusResult<Option<BlockProof>> {
-        let entry = self
-            .proof_roots_store
-            .get(block_hash)
-            .map_err(|_| ConsensusError::General("proof_roots_store read failed"))?;
+    fn get_block_proof(&self, block_hash: Hash) -> ConsensusResult<Option<BlockProof>> {
+        let entry = self.proof_roots_store.get(block_hash).map_err(|_| ConsensusError::General("proof_roots_store read failed"))?;
 
         Ok(entry.map(|e| BlockProof {
             block_hash,
@@ -747,15 +902,12 @@ impl ConsensusApi for Consensus {
         aggregated_count: u32,
         proof_bytes: Vec<u8>,
     ) -> ConsensusResult<()> {
-
         // 1. Deserialize BatchStarkProof (the actual inner proof type)
         use p3_circuit_prover::BatchStarkProof;
-        use sahyadri_plonky3::aggregate::{verify_batch_stark_proof, RecursionConfig};
+        use sahyadri_plonky3::aggregate::{RecursionConfig, verify_batch_stark_proof};
 
         let proof: BatchStarkProof<RecursionConfig> =
-            bincode::deserialize(&proof_bytes).map_err(|_| {
-                ConsensusError::General("block_root_proof: deserialize failed")
-            })?;
+            bincode::deserialize(&proof_bytes).map_err(|_| ConsensusError::General("block_root_proof: deserialize failed"))?;
 
         // 2. Real cryptographic verification
         verify_batch_stark_proof(&proof).map_err(|e| {
@@ -774,24 +926,22 @@ impl ConsensusApi for Consensus {
             nearest_checkpoint: None,
             proof_pending: false,
         };
-        self.proof_roots_store
-            .insert_sync(block_hash, &entry)
-            .map_err(|_| ConsensusError::General("proof_roots insert failed"))?;
+        self.proof_roots_store.insert_sync(block_hash, &entry).map_err(|_| ConsensusError::General("proof_roots insert failed"))?;
         Ok(())
     }
 
     // ============= SAHYADRI DID IMPLEMENTATIONS =============
     fn get_did_document(&self, did: &str) -> Option<sahyadri_consensus_core::api::DidDocumentDto> {
-            let doc = self.resolve_did_from_smt(did)?;
-            Some(sahyadri_consensus_core::api::DidDocumentDto {
-                did: doc.did,
-                csm_address: doc.csm_address,
-                public_key: doc.public_key,
-                document: doc.document,
-                active: doc.active,
-                version: doc.version,
-                created_at: doc.created_at,
-                updated_at: doc.updated_at,
+        let doc = self.resolve_did_from_smt(did)?;
+        Some(sahyadri_consensus_core::api::DidDocumentDto {
+            did: doc.did,
+            csm_address: doc.csm_address,
+            public_key: doc.public_key,
+            document: doc.document,
+            active: doc.active,
+            version: doc.version,
+            created_at: doc.created_at,
+            updated_at: doc.updated_at,
         })
     }
 
@@ -868,22 +1018,60 @@ impl ConsensusApi for Consensus {
     }
 
     fn get_virtual_merge_depth_root(&self) -> Option<Hash> {
-        // TODO: consider saving the merge depth root as part of virtual state
-        let pruning_point = self.pruning_point_store.read().pruning_point().unwrap();
-        let virtual_state = self.lkg_virtual_state.load();
-        let virtual_sahyadri_consensus_data = &virtual_state.sahyadri_consensus_data;
-        let root = self.services.depth_manager.calc_merge_depth_root(virtual_sahyadri_consensus_data, pruning_point);
+        // ASHWA_VIRTUAL_MERGE_DEPTH_API_V2
+        // The selected-chain tip is maintained from the Ashwa ChainPath.
+        let sink = self.get_sink();
+
+        let sink_data =
+            self.storage.ashwa_consensus_store.get_data(sink).expect("Ashwa consensus metadata missing for selected virtual sink");
+
+        let sink_metrics =
+            self.storage.ashwa_metrics_store.get_metrics(sink).expect("Ashwa metrics missing for selected virtual sink");
+
+        let root = crate::processes::ashwa::depth::calculate_depth_point(
+            sink_data.chain_parent,
+            sink_metrics.dag_score,
+            self.pruning_point_store.read().pruning_point().unwrap(),
+            self.services.depth_manager.merge_depth(),
+            self.services.depth_manager.genesis_hash(),
+            |block| {
+                self.storage
+                    .ashwa_consensus_store
+                    .get_data(block)
+                    .map(|data| data.chain_parent)
+                    .map_err(|error| format!("Ashwa chain-parent lookup {block}: {error:?}"))
+            },
+            |block| {
+                self.storage
+                    .ashwa_metrics_store
+                    .get_metrics(block)
+                    .map(|metrics| metrics.dag_score)
+                    .map_err(|error| format!("Ashwa DAG-score lookup {block}: {error:?}"))
+            },
+        )
+        .expect("Ashwa virtual merge-depth calculation failed");
+
         if root.is_origin() { None } else { Some(root) }
     }
 
     fn get_virtual_merge_depth_blue_work_threshold(&self) -> BlueWorkType {
-        // PRUNE SAFETY: merge depth root is never close to being pruned (in terms of block depth)
-        self.get_virtual_merge_depth_root()
-            .map_or(BlueWorkType::ZERO, |root| self.sahyadri_consensus_store.get_blue_work(root).unwrap())
+        // ASHWA_MERGE_DEPTH_CUMULATIVE_WORK_V3
+        // Match the historical threshold semantics: work in the root's
+        // past, excluding the root block's own block_work.
+        self.get_virtual_merge_depth_root().map_or(BlueWorkType::ZERO, |root| {
+            self.storage
+                .ashwa_metrics_store
+                .get_metrics(root)
+                .expect("Ashwa metrics missing for virtual merge-depth root")
+                .cumulative_work
+        })
     }
 
     fn get_sink(&self) -> Hash {
-        self.lkg_virtual_state.load().sahyadri_consensus_data.selected_parent
+        // The selected-chain store is updated from the Ashwa ChainPath
+        // during virtual-state commit. Do not use the legacy
+        // AshwaVirtualStateData.chain_parent compatibility field.
+        self.storage.selected_chain_store.read().get_tip().unwrap().1
     }
 
     fn get_sink_timestamp(&self) -> u64 {
@@ -903,61 +1091,47 @@ impl ConsensusApi for Consensus {
     fn get_current_block_color(&self, hash: Hash) -> Option<bool> {
         let _guard = self.pruning_lock.blocking_read();
 
-        // Verify the block exists and can be assumed to have relations and reachability data
         self.validate_block_exists(hash).ok()?;
 
-        // Verify that the block is in future(retention root), where SahyadriConsensus data is complete
-        self.services.reachability_service.is_dag_ancestor_of(self.get_retention_period_root(), hash).then_some(())?;
-
-        let sink = self.get_sink();
-
-        // Optimization: verify that the block is in past(sink), otherwise the search will fail anyway
-        // (means the block was not merged yet by a virtual chain block)
-        self.services.reachability_service.is_dag_ancestor_of(hash, sink).then_some(())?;
-
-        let mut heap: BinaryHeap<Reverse<SortableBlock>> = BinaryHeap::new();
-        let mut visited = BlockHashSet::new();
-
-        let initial_children = self.get_block_children(hash).unwrap();
-
-        for child in initial_children {
-            if visited.insert(child) {
-                let blue_work = self.sahyadri_consensus_store.get_blue_work(child).unwrap();
-                heap.push(Reverse(SortableBlock::new(child, blue_work)));
-            }
+        let retention_root = self.get_retention_period_root();
+        if !self.services.reachability_service.is_dag_ancestor_of(retention_root, hash) {
+            return None;
         }
 
-        while let Some(Reverse(SortableBlock { hash: decedent, .. })) = heap.pop() {
-            if self.services.reachability_service.is_chain_ancestor_of(decedent, sink) {
-                let decedent_data = self.get_sahyadri_consensus_data(decedent).unwrap();
+        let sink = self.get_sink();
+        if !self.services.reachability_service.is_dag_ancestor_of(hash, sink) {
+            return None;
+        }
 
-                if decedent_data.mergeset_blues.contains(&hash) {
-                    return Some(true);
-                } else if decedent_data.mergeset_reds.contains(&hash) {
-                    return Some(false);
-                }
+        // Compatibility mapping only: true means the block is an Ashwa chain-parent;
+        // false means it appears in an ORDER-DAG mergeset. These are not GHOSTDAG colors.
+        let mut current = sink;
+        let mut visited = std::collections::HashSet::new();
 
-                // Note: because we are doing a topological BFS up (from `hash` towards virtual), the first chain block
-                // found must also be our merging block, so hash will be either in blues or in reds, rendering this line
-                // unreachable.
-                sahyadri_core::warn!("DAG topology inconsistency: {decedent} is expected to be a merging block of {hash}");
-                // TODO: we should consider the option of returning Result<Option<bool>> from this method
+        loop {
+            if !visited.insert(current) {
                 return None;
             }
 
-            let children = self.get_block_children(decedent).unwrap();
-
-            for child in children {
-                if visited.insert(child) {
-                    let blue_work = self.sahyadri_consensus_store.get_blue_work(child).unwrap();
-                    heap.push(Reverse(SortableBlock::new(child, blue_work)));
-                }
+            let data = self.storage.ashwa_consensus_store.get_data(current).ok()?;
+            if data.chain_parent == Some(hash) {
+                return Some(true);
             }
+
+            let ordered_mergeset = self.storage.ashwa_ordered_mergeset_store.get_ordered_mergeset(current).ok()?;
+            if ordered_mergeset.contains(&hash) {
+                return Some(false);
+            }
+
+            if current == retention_root {
+                break;
+            }
+
+            current = data.chain_parent?;
         }
 
         None
     }
-
     fn get_virtual_state_approx_id(&self) -> VirtualStateApproxId {
         self.lkg_virtual_state.load().to_virtual_state_approx_id()
     }
@@ -1126,9 +1300,9 @@ impl ConsensusApi for Consensus {
                     )?)))
                 }
             }
-            TransactionType::SignableTransaction => Err(ConsensusError::UnsupportedInAccountModel(
-                "SignableTransaction queries are not supported in account model".into(),
-            )),
+            TransactionType::SignableTransaction => {
+                Err(ConsensusError::UnsupportedInAccountModel("SignableTransaction queries are not supported in account model".into()))
+            }
         }
     }
 
@@ -1190,9 +1364,9 @@ impl ConsensusApi for Consensus {
                     )))
                 }
             }
-            TransactionType::SignableTransaction => Err(ConsensusError::UnsupportedInAccountModel(
-                "SignableTransaction queries are not supported in account model".into(),
-            )),
+            TransactionType::SignableTransaction => {
+                Err(ConsensusError::UnsupportedInAccountModel("SignableTransaction queries are not supported in account model".into()))
+            }
         }
     }
 
@@ -1437,9 +1611,16 @@ impl ConsensusApi for Consensus {
             Some(BlockStatus::StatusInvalid) => return Err(ConsensusError::InvalidBlock(hash)),
             _ => {}
         };
-        let sahyadri_consensus =
-            self.sahyadri_consensus_store.get_data(hash).optional().unwrap().ok_or(ConsensusError::MissingData(hash))?;
-        Ok((&*sahyadri_consensus).into())
+        let ashwa = self.ashwa_consensus_store.get_data(hash).optional().unwrap().ok_or(ConsensusError::MissingData(hash))?;
+        let metrics = self.ashwa_metrics_store.get_metrics(hash).optional().unwrap().ok_or(ConsensusError::MissingData(hash))?;
+        Ok(ExternalSahyadriConsensusData {
+            blue_score: metrics.dag_score,
+            blue_work: metrics.cumulative_work,
+            selected_parent: ashwa.chain_parent().unwrap_or(ORIGIN),
+            mergeset_blues: Vec::new(),
+            mergeset_reds: Vec::new(),
+            blues_anticone_sizes: Default::default(),
+        })
     }
 
     fn get_block_children(&self, hash: Hash) -> Option<Vec<Hash>> {
@@ -1532,16 +1713,16 @@ impl ConsensusApi for Consensus {
         match start_hash {
             Some(hash) => {
                 self.validate_block_exists(hash)?;
-                let sahyadri_consensus_data = self.sahyadri_consensus_store.get_data(hash).unwrap();
-                // The selected parent header is used within to check for sampling activation, so we verify its existence first
-                if !self.headers_store.has(sahyadri_consensus_data.selected_parent).unwrap() {
+                let ashwa = self.ashwa_consensus_store.get_data(hash).map_err(|_| ConsensusError::MissingData(hash))?;
+                let chain_parent = ashwa.chain_parent().unwrap_or(self.config.params.genesis.hash);
+                if !self.headers_store.has(chain_parent).unwrap_or(false) {
                     return Err(ConsensusError::DifficultyError(DifficultyError::InsufficientWindowData(0)));
                 }
-                self.estimate_network_hashes_per_second_impl(&sahyadri_consensus_data, window_size)
+                self.estimate_network_hashes_per_second_impl(chain_parent, window_size)
             }
             None => {
                 let virtual_state = self.lkg_virtual_state.load();
-                self.estimate_network_hashes_per_second_impl(&virtual_state.sahyadri_consensus_data, window_size)
+                self.estimate_network_hashes_per_second_impl(virtual_state.ashwa_consensus_data.chain_parent, window_size)
             }
         }
     }
@@ -1555,7 +1736,9 @@ impl ConsensusApi for Consensus {
     }
 
     fn finality_point(&self) -> Hash {
-        self.virtual_processor.virtual_finality_point(&self.lkg_virtual_state.load().sahyadri_consensus_data, self.pruning_point())
+        self.virtual_processor
+            .virtual_finality_point(&self.lkg_virtual_state.load().parents, self.pruning_point())
+            .expect("Ashwa virtual finality calculation failed")
     }
 
     /// The registry_unitset is an additive structure,
@@ -1621,21 +1804,12 @@ impl Consensus {
     /// and fetching the content-addressed document from the DID states store.
     ///
     /// Returns `None` if the DID is not present in SMT (never created or deactivated-removed).
-    fn resolve_did_from_smt(
-        &self,
-        did: &str,
-    ) -> Option<crate::model::stores::did_store::DidDocument> {
+    fn resolve_did_from_smt(&self, did: &str) -> Option<crate::model::stores::did_store::DidDocument> {
         // 1. Get the current virtual account root.
         // Get current sink (tip) and read its account root from account_roots_store
         let root = {
-            let sink_block = self
-                .headers_selected_tip_store
-                .read()
-                .get()
-                .ok()?;
-            self.account_roots_store
-                .get(sink_block.hash)
-                .ok()?
+            let sink_block = self.headers_selected_tip_store.read().get().ok()?;
+            self.account_roots_store.get(sink_block.hash).ok()?
         };
 
         // 2. Compute SMT leaf key: H("DID1" || did)

@@ -9,7 +9,7 @@ use rand::{thread_rng, RngCore};
 use std::{
     num::Wrapping,
     sync::{
-        atomic::{AtomicU64, Ordering},
+        atomic::{AtomicBool, AtomicU64, Ordering},
         Arc,
     },
     time::Duration,
@@ -30,11 +30,24 @@ pub struct MinerManager {
     logger_handle: JoinHandle<()>,
     is_synced: bool,
     hashes_tried: Arc<AtomicU64>,
+    worker_stop: Arc<AtomicBool>,
 }
 
 impl Drop for MinerManager {
     fn drop(&mut self) {
+        // Stop workers first, then wake any worker waiting for a new template.
+        self.worker_stop.store(true, Ordering::Release);
+        self.block_channel.swap(None);
         self.logger_handle.abort();
+
+        // Do not leave workers from an old RPC session mining after reconnect.
+        for handle in self.handles.drain(..) {
+            match handle.join() {
+                Ok(Ok(())) => {}
+                Ok(Err(error)) => warn!("CPU miner worker stopped with error: {}", error),
+                Err(_) => warn!("CPU miner worker panicked while stopping"),
+            }
+        }
     }
 }
 
@@ -55,12 +68,14 @@ impl MinerManager {
         block_delay_ms: u64,
     ) -> Self {
         let hashes_tried = Arc::new(AtomicU64::new(0));
+        let worker_stop = Arc::new(AtomicBool::new(false));
         let watch = WatchSwap::empty();
         let handles = Self::launch_cpu_threads(
             send_channel.clone(),
             hashes_tried.clone(),
             watch.clone(),
             shutdown,
+            worker_stop.clone(),
             n_cpus,
             throttle,
             block_delay_ms,
@@ -74,7 +89,8 @@ impl MinerManager {
             logger_handle: task::spawn(Self::log_hashrate(Arc::clone(&hashes_tried))),
             is_synced: true,
             hashes_tried,
-        }
+        
+            worker_stop,}
     }
 
     fn launch_cpu_threads(
@@ -82,6 +98,7 @@ impl MinerManager {
         hashes_tried: Arc<AtomicU64>,
         work_channel: WatchSwap<pow::State>,
         shutdown: ShutdownHandler,
+        worker_stop: Arc<AtomicBool>,
         n_cpus: Option<u16>,
         throttle: Option<Duration>,
         block_delay_ms: u64,
@@ -95,6 +112,7 @@ impl MinerManager {
                 hashes_tried.clone(),
                 throttle,
                 shutdown.clone(),
+                worker_stop.clone(),
                 block_delay_ms,
             )
         })
@@ -123,6 +141,7 @@ impl MinerManager {
         hashes_tried: Arc<AtomicU64>,
         throttle: Option<Duration>,
         shutdown: ShutdownHandler,
+        worker_stop: Arc<AtomicBool>,
         block_delay_ms: u64,
     ) -> MinerHandler {
         // We mark it cold as the function is not called often, and it's not in the hot path
@@ -143,6 +162,9 @@ impl MinerManager {
         std::thread::spawn(move || {
             let mut state = None;
             loop {
+                if shutdown.is_shutdown() || worker_stop.load(Ordering::Acquire) {
+                    return Ok(());
+                }
                 if state.is_none() {
                     state = block_channel.wait_for_change().as_deref().cloned();
                 }
@@ -158,7 +180,7 @@ impl MinerManager {
 
                 if nonce.0 % 128 == 0 {
                     hashes_tried.fetch_add(128, Ordering::Relaxed);
-                    if shutdown.is_shutdown() {
+                    if shutdown.is_shutdown() || worker_stop.load(Ordering::Acquire) {
                         return Ok(());
                     }
                     if let Some(new_state) = block_channel.get_changed() {

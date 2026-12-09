@@ -10,7 +10,7 @@ use crate::mempool::{
 };
 use sahyadri_consensus_core::{
     tx::MutableTransaction,
-    tx::{TransactionId, RegistryRef},
+    tx::{RegistryRef, TransactionId},
 };
 use sahyadri_core::{debug, warn};
 use sahyadri_utils::iter::IterExtensions;
@@ -102,7 +102,7 @@ impl OrphanPool {
         // FlashTx tolerance: masses may be None (bypasses legacy input validation).
         let ncm = match transaction.calculated_non_contextual_masses {
             Some(ncm) => ncm,
-            None => return Ok(()),  // FlashTx: skip mass check
+            None => return Ok(()), // FlashTx: skip mass check
         };
         if ncm.max() > self.config.maximum_orphan_transaction_mass {
             return Err(RuleError::RejectBadOrphanMass(ncm.max(), self.config.maximum_orphan_transaction_mass));

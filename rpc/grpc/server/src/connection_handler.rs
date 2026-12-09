@@ -170,10 +170,8 @@ impl ConnectionHandler {
                 use base64::Engine;
                 format!("Basic {}", base64::engine::general_purpose::STANDARD.encode(format!("{user}:{pass}")))
             });
-            let protowire_server = tonic::service::interceptor::InterceptedService::new(
-                protowire_server,
-                AuthInterceptor { expected: auth_expected },
-            );
+            let protowire_server =
+                tonic::service::interceptor::InterceptedService::new(protowire_server, AuthInterceptor { expected: auth_expected });
 
             let mut builder = TonicServer::builder()
                 .layer(MapRequestBodyLayer::new(move |body| CountBytesBody::new(body, bytes_rx.clone()).boxed_unsync()))

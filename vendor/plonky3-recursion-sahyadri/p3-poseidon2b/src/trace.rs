@@ -9,10 +9,10 @@ pub const N_ROUNDS: usize = R_F + R_P; // 66
 pub const N_STATES: usize = N_ROUNDS + 2; // input + MDS + 66 rounds = 68
 
 pub const STATE_OFFSET: usize = 0;
-pub const SBOX_IN_OFFSET: usize = N_STATES * 4;             // 272
+pub const SBOX_IN_OFFSET: usize = N_STATES * 4; // 272
 pub const SBOX_OUT_OFFSET: usize = SBOX_IN_OFFSET + N_ROUNDS * 4; // 536
 
-pub const ACTIVE_WIDTH: usize = SBOX_OUT_OFFSET + N_ROUNDS * 4;   // 800
+pub const ACTIVE_WIDTH: usize = SBOX_OUT_OFFSET + N_ROUNDS * 4; // 800
 pub const WIDTH: usize = 1024; // padded to power-of-two
 
 #[inline]

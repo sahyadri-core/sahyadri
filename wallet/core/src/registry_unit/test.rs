@@ -1,10 +1,10 @@
 use crate::imports::*;
+use crate::registry_unit::*;
 use crate::result::Result;
 use crate::tests::RpcCoreMock;
 use crate::tx::generator::test::*;
 use crate::tx::*;
 use crate::utils::*;
-use crate::registry_unit::*;
 
 #[tokio::test]
 async fn test_registry_unit_subsystem_bootstrap() -> Result<()> {

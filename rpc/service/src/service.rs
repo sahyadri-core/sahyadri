@@ -3,6 +3,7 @@ use super::collector::CollectorFromConsensus;
 use crate::converter::feerate_estimate::{FeeEstimateConverter, FeeEstimateVerboseConverter};
 use crate::converter::{consensus::ConsensusConverter, protocol::ProtocolConverter};
 use async_trait::async_trait;
+use dashmap::DashMap;
 use faster_hex::hex_decode;
 use sahyadri_consensus_core::api::counters::ProcessingCounters;
 use sahyadri_consensus_core::daa_score_timestamp::DaaScoreTimestamp;
@@ -51,6 +52,9 @@ use sahyadri_p2p_flows::flow_context::FlowContext;
 use sahyadri_p2p_lib::common::ProtocolError;
 use sahyadri_p2p_mining::rule_engine::MiningRuleEngine;
 use sahyadri_perf_monitor::{Monitor as PerfMonitor, counters::CountersSnapshot};
+use sahyadri_rpc_core::model::sync_wave::{
+    DownloadSyncWaveChunkRequest, DownloadSyncWaveChunkResponse, GetSyncWaveMetadataRequest, RpcSyncWaveMetadata,
+};
 use sahyadri_rpc_core::{
     Notification, RpcError, RpcResult,
     api::{
@@ -74,13 +78,8 @@ use std::{
     time::Instant,
     vec,
 };
-use dashmap::DashMap;
 use tokio::join;
 use workflow_rpc::server::WebSocketCounters as WrpcServerCounters;
-use sahyadri_rpc_core::model::sync_wave::{
-    DownloadSyncWaveChunkRequest, DownloadSyncWaveChunkResponse,
-    GetSyncWaveMetadataRequest, RpcSyncWaveMetadata,
-};
 /// A service implementing the Rpc API at sahyadri_rpc_core level.
 ///
 /// Collects notifications from the consensus and forwards them to
@@ -124,10 +123,13 @@ pub struct RpcCoreService {
     /// Caches the most recently exported SyncWave snapshot to avoid
     /// re-walking the SMT for every chunk download. Evicted when a
     /// different block_hash is requested.
-    sync_wave_cache: Arc<std::sync::RwLock<std::collections::HashMap<sahyadri_hashes::Hash, Arc<sahyadri_consensus_core::model::sync_wave::SyncWaveSnapshot>>>>,
+    sync_wave_cache: Arc<
+        std::sync::RwLock<
+            std::collections::HashMap<sahyadri_hashes::Hash, Arc<sahyadri_consensus_core::model::sync_wave::SyncWaveSnapshot>>,
+        >,
+    >,
     sync_wave_rate_limiter: Arc<SyncWaveRateLimiter>,
 }
-
 
 /// Global rate limiter for SyncWave serving. Sliding 60-second window.
 /// Prevents anonymous clients from alternating block hashes to force a
@@ -139,10 +141,7 @@ struct SyncWaveRateLimiter {
 
 impl SyncWaveRateLimiter {
     fn new(max_per_minute: u32) -> Self {
-        Self {
-            window: std::sync::Mutex::new(std::collections::VecDeque::with_capacity(64)),
-            max_per_minute,
-        }
+        Self { window: std::sync::Mutex::new(std::collections::VecDeque::with_capacity(64)), max_per_minute }
     }
 
     fn try_acquire(&self) -> bool {
@@ -163,9 +162,7 @@ impl SyncWaveRateLimiter {
 const SYNC_WAVE_MAX_PER_MINUTE: u32 = 60;
 const SYNC_WAVE_MAX_CACHE_ENTRIES: usize = 8;
 
-
 const RPC_CORE: &str = "rpc-core";
-
 
 // ============================================================================
 // DWN RELAY — RAM-only encrypted envelope forwarding
@@ -216,8 +213,7 @@ impl RelayState {
 
     fn cleanup(&self) {
         let now = Instant::now();
-        self.sessions
-            .retain(|_, s| now.duration_since(s.last_seen) < Duration::from_secs(90));
+        self.sessions.retain(|_, s| now.duration_since(s.last_seen) < Duration::from_secs(90));
         let ttl = self.ttl;
         self.queues.retain(|_, q| {
             while let Some(front) = q.front() {
@@ -232,10 +228,7 @@ impl RelayState {
     }
 
     fn ensure_cleanup_task(self: Arc<Self>) {
-        if self
-            .cleanup_started
-            .swap(true, std::sync::atomic::Ordering::SeqCst)
-        {
+        if self.cleanup_started.swap(true, std::sync::atomic::Ordering::SeqCst) {
             return;
         }
         tokio::spawn(async move {
@@ -256,9 +249,7 @@ impl RpcCoreService {
         // Apply global rate limit before any expensive work. Prevents
         // alternating-hash clients from forcing a full SMT walk per request.
         if !self.sync_wave_rate_limiter.try_acquire() {
-            return Err(RpcError::General(
-                "sync wave rate limit exceeded (60 req/min). Retry in a minute.".into(),
-            ));
+            return Err(RpcError::General("sync wave rate limit exceeded (60 req/min). Retry in a minute.".into()));
         }
 
         // Fast path: cached for this block
@@ -368,7 +359,6 @@ impl RpcCoreService {
         }
     }
 
-
     fn drain_queue(&self, did: &str, limit: usize) -> Vec<RelayEnvelope> {
         let mut out = Vec::new();
         if let Some(mut q) = self.relay_state.queues.get_mut(did) {
@@ -379,12 +369,7 @@ impl RpcCoreService {
                 }
             }
         }
-        let empty = self
-            .relay_state
-            .queues
-            .get(did)
-            .map(|q| q.is_empty())
-            .unwrap_or(false);
+        let empty = self.relay_state.queues.get(did).map(|q| q.is_empty()).unwrap_or(false);
         if empty {
             self.relay_state.queues.remove(did);
         }
@@ -423,20 +408,15 @@ impl RpcCoreService {
         // buildFlashTransactionHex() (matches FlashTransaction::to_transaction).
         // We just decode hex and embed it. No reconstruction.
         if request.payload_hex.len() % 2 != 0 {
-            return Err(RpcError::General(
-                "payload_hex must have even length".into(),
-            ));
+            return Err(RpcError::General("payload_hex must have even length".into()));
         }
 
         let mut payload = vec![0u8; request.payload_hex.len() / 2];
-        hex_decode(request.payload_hex.as_bytes(), &mut payload)
-            .map_err(|_| RpcError::General("Invalid payload_hex".into()))?;
+        hex_decode(request.payload_hex.as_bytes(), &mut payload).map_err(|_| RpcError::General("Invalid payload_hex".into()))?;
 
         // Sanity check: FLASH_V1 magic prefix
         if payload.len() < 8 || &payload[..8] != b"FLASH_V1" {
-            return Err(RpcError::General(
-                "payload missing FLASH_V1 magic prefix".into(),
-            ));
+            return Err(RpcError::General("payload missing FLASH_V1 magic prefix".into()));
         }
 
         // Build transaction exactly as FlashTransaction::to_transaction does:
@@ -472,10 +452,9 @@ impl RpcCoreService {
     ) -> RpcResult<SubmitFlashTransactionResponse> {
         // 1. Decode hex → bytes
         let mut flash_bytes = vec![0u8; request.flash_hex.len() / 2];
-        hex_decode(request.flash_hex.as_bytes(), &mut flash_bytes)
-            .map_err(|_| RpcError::General("Invalid flash tx hex".into()))?;
+        hex_decode(request.flash_hex.as_bytes(), &mut flash_bytes).map_err(|_| RpcError::General("Invalid flash tx hex".into()))?;
 
-        // 2. Wrap in Transaction envelope (FLASH_V1 payload lives inside)
+        // 2. Wrap the exact FLASH_STARK payload bytes in a Transaction envelope.
         let tx = sahyadri_consensus_core::tx::Transaction::new(
             0,
             vec![],
@@ -486,9 +465,10 @@ impl RpcCoreService {
             flash_bytes,
         );
 
-        // 3. Sanity: must decode as FlashTransaction
-        let _flash_tx = sahyadri_consensus_core::tx::FlashTransaction::from_transaction(&tx)
-            .ok_or_else(|| RpcError::General("Invalid FLASH_V1 payload".into()))?;
+        // 3. Pure signatureless enforcement: only FLASH_STARK is active (Dilithium FLASH_V1 deactivated)
+        if sahyadri_consensus_core::tx::StarkFlashTransaction::from_transaction(&tx).is_none() {
+            return Err(RpcError::General("Invalid or legacy payload: node only accepts signatureless FLASH_STARK".into()));
+        }
 
         let tx_id = tx.id();
 
@@ -505,110 +485,74 @@ impl RpcCoreService {
         }
     }
 
-    async fn submit_did_create(
-        &self,
-        request: SubmitDidCreateRequest,
-    ) -> RpcResult<SubmitDidCreateResponse> {
-        log::debug!("[DID CREATE] Creating DID transaction for did={}", request.did);
+    async fn submit_did_create(&self, request: SubmitDidCreateRequest) -> RpcResult<SubmitDidCreateResponse> {
+        log::debug!("[DID_STARK CREATE] Creating pure signatureless DID transaction for did={}", request.did);
 
-        // ──── STEP 1: BUILD + VERIFY SIGNATURE ────
-        // Decode pubkey and signature from hex
-        let mut pubkey_bytes = vec![0u8; request.public_key_hex.len() / 2];
-        faster_hex::hex_decode(request.public_key_hex.as_bytes(), &mut pubkey_bytes)
-            .map_err(|_| RpcError::General("Invalid public key hex".into()))?;
-
-        let mut sig_bytes = vec![0u8; request.signature.len() / 2];
-        faster_hex::hex_decode(request.signature.as_bytes(), &mut sig_bytes)
-            .map_err(|_| RpcError::General("Invalid signature hex".into()))?;
-
-        // Compute binding hash — must match consensus did_binding_hash
-        let binding_hex = {
-            use sha3::{Digest, Sha3_256};
-            let mut out: Vec<u8> = Vec::new();
-            // put_str: u32 LE length prefix + bytes
-            let put_str = |out: &mut Vec<u8>, s: &str| {
-                let b = s.as_bytes();
-                out.extend_from_slice(&(b.len() as u32).to_le_bytes());
-                out.extend_from_slice(b);
-            };
-            put_str(&mut out, &request.did);
-            put_str(&mut out, &request.sender);
-            put_str(&mut out, &request.public_key_hex);
-            put_str(&mut out, &request.document);
-            out.extend_from_slice(&1u64.to_le_bytes()); // version = 1
-
-            let mut h = Sha3_256::new();
-            h.update(b"SAHYADRI_DID_BIND_V1");
-            h.update(&out);
-            faster_hex::hex_string(&h.finalize())
-        };
-
-        // Reconstruct signed message — matches wallet
-        let message = format!("did:create:{}:1:{}", request.sender, binding_hex);
-
-        // Verify ML-DSA-65 signature
-        let sig = sahyadri_dilithium::DilithiumSignature::from_slice(&sig_bytes);
-        let msg_bytes = message.as_bytes();
-        let is_valid = sahyadri_dilithium::DilithiumKeyPair::verify(
-            &pubkey_bytes,
-            &sig,
-            msg_bytes,
-            b"",
-            sahyadri_dilithium::SAHYADRI_MODE,
-        );
-
-        if !is_valid {
-            log::debug!("[DID CREATE] Signature verification FAILED");
+        if !request.public_key_hex.is_empty() {
             return Ok(SubmitDidCreateResponse {
-                transaction_id: "".to_string(),
-                error: Some("Invalid signature — DID create rejected".to_string()),
+                transaction_id: String::new(),
+                error: Some("Legacy Dilithium public_key_hex is deactivated; leave empty for signatureless DID_STARK".into()),
             });
         }
-        log::debug!("[DID CREATE] Signature verified");
-        
-        // ──── STEP 2: Build payload (raw bytes, no length prefixes for fixed-size fields) ────
-        let mut payload = Vec::new();
-        payload.extend_from_slice(b"DCRT");
-        
-        // DID string (length-prefixed)
-        let did_bytes = request.did.as_bytes();
-        payload.extend_from_slice(&(did_bytes.len() as u32).to_le_bytes());
-        payload.extend_from_slice(did_bytes);
-        
-        // Public key — RAW 1952 bytes, NO length prefix
-        payload.extend_from_slice(&pubkey_bytes);
-        
-        // Address/sender (length-prefixed)
-        let addr_bytes = request.sender.as_bytes();
-        payload.extend_from_slice(&(addr_bytes.len() as u32).to_le_bytes());
-        payload.extend_from_slice(addr_bytes);
-        
-        // Document JSON (length-prefixed)
-        let doc_bytes = request.document.as_bytes();
-        payload.extend_from_slice(&(doc_bytes.len() as u32).to_le_bytes());
-        payload.extend_from_slice(doc_bytes);
-        
-        // Timestamp (8 bytes — needed by processor for message reconstruction)
-        payload.extend_from_slice(&request.timestamp.to_le_bytes());
-        
-        // Signature — RAW 3309 bytes, at end, NO length prefix
-        payload.extend_from_slice(&sig_bytes);
-        
-        // Parse sender address → real P2PKH script (mempool requires standard form)
+
+        let Some(proof_bytes) = decode_stark_proof_bytes(&request.signature) else {
+            return Ok(SubmitDidCreateResponse {
+                transaction_id: String::new(),
+                error: Some("Invalid STARK auth proof encoding".into()),
+            });
+        };
+
         let sender_address = sahyadri_addresses::Address::try_from(request.sender.as_str())
             .map_err(|_| RpcError::General("Invalid sender address".into()))?;
-        let sender_spk = sahyadri_txscript::pay_to_address_script(&sender_address);
+        if sender_address.version != sahyadri_addresses::Version::SignaturelessStark {
+            return Ok(SubmitDidCreateResponse {
+                transaction_id: String::new(),
+                error: Some("Sender must be a Version::SignaturelessStark address".into()),
+            });
+        }
+        let sender_addr32: [u8; 32] = sender_address
+            .payload
+            .as_slice()
+            .try_into()
+            .map_err(|_| RpcError::General("Signatureless address payload must be 32 bytes".into()))?;
 
-        // Create transaction
+        let challenge =
+            did_stark_challenge_bytes("did:create", &request.did, &request.sender, &request.document, 1, request.timestamp);
+        let Ok(auth_proof) = sahyadri_plonky3::signatureless_auth::decode_signatureless_auth_proof(&proof_bytes) else {
+            return Ok(SubmitDidCreateResponse {
+                transaction_id: String::new(),
+                error: Some("Malformed SignaturelessAuthProof".into()),
+            });
+        };
+        if sahyadri_plonky3::signatureless_auth::verify_signatureless_auth(&sender_addr32, &challenge, &auth_proof).is_err() {
+            return Ok(SubmitDidCreateResponse {
+                transaction_id: String::new(),
+                error: Some("Signatureless STARK proof verification failed — DID create rejected".into()),
+            });
+        }
+
+        let mut payload = Vec::new();
+        payload.extend_from_slice(b"DCRT_STARK");
+        let put_str = |out: &mut Vec<u8>, s: &str| {
+            out.extend_from_slice(&(s.len() as u32).to_le_bytes());
+            out.extend_from_slice(s.as_bytes());
+        };
+        put_str(&mut payload, &request.did);
+        put_str(&mut payload, &request.sender);
+        put_str(&mut payload, &request.document);
+        payload.extend_from_slice(&request.timestamp.to_le_bytes());
+        payload.extend_from_slice(&(proof_bytes.len() as u32).to_le_bytes());
+        payload.extend_from_slice(&proof_bytes);
+
+        let sender_spk = sahyadri_txscript::pay_to_address_script(&sender_address);
         let tx = sahyadri_consensus_core::tx::Transaction::new(
             0,
             vec![],
-            vec![sahyadri_consensus_core::tx::TransactionOutput {
-                value: 0,  // Free DID — no CSM needed
-                script_public_key: sender_spk,
-            }],
+            vec![sahyadri_consensus_core::tx::TransactionOutput { value: 0, script_public_key: sender_spk }],
             0,
-            sahyadri_consensus_core::subnets::SubnetworkId::from_bytes([b'D', b'I', b'D', b'_', 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]),
+            sahyadri_consensus_core::subnets::SubnetworkId::from_bytes([
+                b'D', b'I', b'D', b'_', 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+            ]),
             1000,
             payload,
         );
@@ -624,45 +568,57 @@ impl RpcCoreService {
         Ok(SubmitDidCreateResponse { transaction_id: transaction_id.to_string(), error: None })
     }
 
-    async fn submit_did_update(
-        &self,
-        request: SubmitDidUpdateRequest,
-    ) -> RpcResult<SubmitDidUpdateResponse> {
-        log::debug!("[DID UPDATE] Updating DID transaction for did={}", request.did);
-        
-        let mut payload = Vec::new();
-        payload.extend_from_slice(b"DUPD");
+    async fn submit_did_update(&self, request: SubmitDidUpdateRequest) -> RpcResult<SubmitDidUpdateResponse> {
+        log::debug!("[DID_STARK UPDATE] Updating signatureless DID transaction for did={}", request.did);
 
-        // DID string (length-prefixed — matches parser's rd_str)
-        let did_bytes = request.did.as_bytes();
-        payload.extend_from_slice(&(did_bytes.len() as u32).to_le_bytes());
-        payload.extend_from_slice(did_bytes);
+        if !request.current_public_key_hex.is_empty() {
+            return Ok(SubmitDidUpdateResponse {
+                transaction_id: String::new(),
+                error: Some("Legacy Dilithium current_public_key_hex is deactivated; leave empty for DID_STARK".into()),
+            });
+        }
 
-        // Document (length-prefixed string — matches parser's rd_str).
-        // The new public key and purposes are embedded in the document JSON.
-        let document = format!(
-            r#"{{"publicKey":"{}","purposes":"{}"}}"#,
-            json_escape(&request.new_public_key_hex),
-            json_escape(&request.purposes)
-        );
-        let doc_bytes = document.as_bytes();
-        payload.extend_from_slice(&(doc_bytes.len() as u32).to_le_bytes());
-        payload.extend_from_slice(doc_bytes);
-
-        // Timestamp (8 bytes LE — parser reads last_u64 from body)
-        let timestamp = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap_or_default()
-            .as_secs();
-        payload.extend_from_slice(&timestamp.to_le_bytes());
-
-        // Signature (raw 3309 bytes at end, NO length prefix — matches parser)
-        let Some(sig_bytes) = did_sig_bytes(&request.signature) else {
-            return Ok(SubmitDidUpdateResponse { transaction_id: String::new(), error: Some("Invalid signature encoding".to_string()) });
+        let Some(proof_bytes) = decode_stark_proof_bytes(&request.signature) else {
+            return Ok(SubmitDidUpdateResponse {
+                transaction_id: String::new(),
+                error: Some("Invalid STARK auth proof encoding".into()),
+            });
         };
-        payload.extend_from_slice(&sig_bytes);
-        
-        // Create transaction
+
+        let document = if request.new_public_key_hex.trim_start().starts_with('{') {
+            request.new_public_key_hex.clone()
+        } else if !request.new_public_key_hex.is_empty() {
+            return Ok(SubmitDidUpdateResponse {
+                transaction_id: String::new(),
+                error: Some("Legacy Dilithium new_public_key_hex is deactivated; pass JSON document or leave empty".into()),
+            });
+        } else {
+            format!(
+                r#"{{"purposes":"{}","addServices":"{}","removeServices":"{}"}}"#,
+                json_escape(&request.purposes),
+                json_escape(&request.add_services),
+                json_escape(&request.remove_services),
+            )
+        };
+
+        let timestamp = if request.timestamp > 0 {
+            request.timestamp
+        } else {
+            std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_secs()
+        };
+
+        let mut payload = Vec::new();
+        payload.extend_from_slice(b"DUPD_STARK");
+        let put_str = |out: &mut Vec<u8>, s: &str| {
+            out.extend_from_slice(&(s.len() as u32).to_le_bytes());
+            out.extend_from_slice(s.as_bytes());
+        };
+        put_str(&mut payload, &request.did);
+        put_str(&mut payload, &document);
+        payload.extend_from_slice(&timestamp.to_le_bytes());
+        payload.extend_from_slice(&(proof_bytes.len() as u32).to_le_bytes());
+        payload.extend_from_slice(&proof_bytes);
+
         let tx = sahyadri_consensus_core::tx::Transaction::new(
             0,
             vec![],
@@ -671,11 +627,13 @@ impl RpcCoreService {
                 script_public_key: sahyadri_consensus_core::tx::ScriptPublicKey::from_vec(0, vec![]),
             }],
             0,
-            sahyadri_consensus_core::subnets::SubnetworkId::from_bytes([b'D', b'I', b'D', b'_', 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]),
+            sahyadri_consensus_core::subnets::SubnetworkId::from_bytes([
+                b'D', b'I', b'D', b'_', 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+            ]),
             1000,
             payload,
         );
-        
+
         let transaction_id = tx.id();
         let session = self.consensus_manager.consensus().unguarded_session();
         self.flow_context.submit_rpc_transaction(&session, tx, Orphan::Forbidden).await.map_err(|err| {
@@ -683,33 +641,44 @@ impl RpcCoreService {
             debug!("{err}");
             err
         })?;
-        
+
         Ok(SubmitDidUpdateResponse { transaction_id: transaction_id.to_string(), error: None })
     }
 
-    async fn submit_did_deactivate(
-        &self,
-        request: SubmitDidDeactivateRequest,
-    ) -> RpcResult<SubmitDidDeactivateResponse> {
-        log::debug!("[DID DEACTIVATE] Deactivating DID for did={}", request.did);
-        
-        let mut payload = Vec::new();
-        payload.extend_from_slice(b"DDEC");
-        
-        // DID string
-        let did_bytes = request.did.as_bytes();
-        payload.extend_from_slice(&(did_bytes.len() as u32).to_le_bytes());
-        payload.extend_from_slice(did_bytes);
-        
-        // Timestamp (8 bytes LE), then the raw signature at the end with no length prefix.
-        let timestamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_secs();
-        payload.extend_from_slice(&timestamp.to_le_bytes());
-        let Some(sig_bytes) = did_sig_bytes(&request.signature) else {
-            return Ok(SubmitDidDeactivateResponse { transaction_id: String::new(), error: Some("Invalid signature encoding".to_string()) });
+    async fn submit_did_deactivate(&self, request: SubmitDidDeactivateRequest) -> RpcResult<SubmitDidDeactivateResponse> {
+        log::debug!("[DID_STARK DEACTIVATE] Deactivating signatureless DID for did={}", request.did);
+
+        if !request.public_key_hex.is_empty() {
+            return Ok(SubmitDidDeactivateResponse {
+                transaction_id: String::new(),
+                error: Some("Legacy Dilithium public_key_hex is deactivated; leave empty for DID_STARK".into()),
+            });
+        }
+
+        let Some(proof_bytes) = decode_stark_proof_bytes(&request.signature) else {
+            return Ok(SubmitDidDeactivateResponse {
+                transaction_id: String::new(),
+                error: Some("Invalid STARK auth proof encoding".into()),
+            });
         };
-        payload.extend_from_slice(&sig_bytes);
-        
-        // Create transaction
+
+        let timestamp = if request.timestamp > 0 {
+            request.timestamp
+        } else {
+            std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_secs()
+        };
+
+        let mut payload = Vec::new();
+        payload.extend_from_slice(b"DDEC_STARK");
+        let put_str = |out: &mut Vec<u8>, s: &str| {
+            out.extend_from_slice(&(s.len() as u32).to_le_bytes());
+            out.extend_from_slice(s.as_bytes());
+        };
+        put_str(&mut payload, &request.did);
+        payload.extend_from_slice(&timestamp.to_le_bytes());
+        payload.extend_from_slice(&(proof_bytes.len() as u32).to_le_bytes());
+        payload.extend_from_slice(&proof_bytes);
+
         let tx = sahyadri_consensus_core::tx::Transaction::new(
             0,
             vec![],
@@ -718,11 +687,13 @@ impl RpcCoreService {
                 script_public_key: sahyadri_consensus_core::tx::ScriptPublicKey::from_vec(0, vec![]),
             }],
             0,
-            sahyadri_consensus_core::subnets::SubnetworkId::from_bytes([b'D', b'I', b'D', b'_', 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]),
+            sahyadri_consensus_core::subnets::SubnetworkId::from_bytes([
+                b'D', b'I', b'D', b'_', 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+            ]),
             1000,
             payload,
         );
-        
+
         let transaction_id = tx.id();
         let session = self.consensus_manager.consensus().unguarded_session();
         self.flow_context.submit_rpc_transaction(&session, tx, Orphan::Forbidden).await.map_err(|err| {
@@ -730,7 +701,7 @@ impl RpcCoreService {
             debug!("{err}");
             err
         })?;
-        
+
         Ok(SubmitDidDeactivateResponse { transaction_id: transaction_id.to_string(), error: None })
     }
 
@@ -823,17 +794,13 @@ NOTE: This error usually indicates an RPC conversion error between the node and 
     }
 
     async fn get_block_proof_call(
-
         &self,
         _connection: Option<&DynRpcConnection>,
         request: GetBlockProofRequest,
     ) -> RpcResult<GetBlockProofResponse> {
         let session = self.consensus_manager.consensus().session().await;
 
-        let result = session
-            .async_get_block_proof(request.block_hash)
-            .await
-            .map_err(|e| RpcError::General(format!("{e:?}")))?;
+        let result = session.async_get_block_proof(request.block_hash).await.map_err(|e| RpcError::General(format!("{e:?}")))?;
 
         Ok(match result {
             Some(bp) => GetBlockProofResponse {
@@ -842,12 +809,9 @@ NOTE: This error usually indicates an RPC conversion error between the node and 
                 aggregated_count: Some(bp.aggregated_count),
                 proof_bytes: Some(bp.proof_bytes),
             },
-            None => GetBlockProofResponse {
-                block_hash: request.block_hash,
-                blue_score: None,
-                aggregated_count: None,
-                proof_bytes: None,
-            },
+            None => {
+                GetBlockProofResponse { block_hash: request.block_hash, blue_score: None, aggregated_count: None, proof_bytes: None }
+            }
         })
     }
 
@@ -991,9 +955,7 @@ NOTE: This error usually indicates an RPC conversion error between the node and 
         // disabled by default and must be explicitly opted into via
         // `--unsafe-rpc` so a public-facing node doesn't leak bulk state.
         if !self.config.unsafe_rpc {
-            return Err(RpcError::General(
-                "sync wave serving disabled; enable with --unsafe-rpc".into(),
-            ));
+            return Err(RpcError::General("sync wave serving disabled; enable with --unsafe-rpc".into()));
         }
         let block_hash = match request.block_hash {
             Some(h) => h,
@@ -1015,6 +977,7 @@ NOTE: This error usually indicates an RPC conversion error between the node and 
             total_did_states: m.total_did_states,
             chunk_size: m.chunk_size,
             total_chunks: m.total_chunks,
+            chain_proof_wire: m.chain_proof_wire.clone(),
         }))
     }
 
@@ -1025,9 +988,7 @@ NOTE: This error usually indicates an RPC conversion error between the node and 
     ) -> RpcResult<DownloadSyncWaveChunkResponse> {
         // Same gate as metadata.
         if !self.config.unsafe_rpc {
-            return Err(RpcError::General(
-                "sync wave serving disabled; enable with --unsafe-rpc".into(),
-            ));
+            return Err(RpcError::General("sync wave serving disabled; enable with --unsafe-rpc".into()));
         }
         let snapshot = self.get_or_export_sync_wave(request.block_hash).await?;
 
@@ -1043,9 +1004,7 @@ NOTE: This error usually indicates an RPC conversion error between the node and 
 
         // Concatenate (smt_nodes, account_states, did_states) and slice
         let start = request.chunk_index as usize * chunk_size;
-        let total_items = snapshot.smt_nodes.len()
-            + snapshot.account_states.len()
-            + snapshot.did_states.len();
+        let total_items = snapshot.smt_nodes.len() + snapshot.account_states.len() + snapshot.did_states.len();
         let end = (start + chunk_size).min(total_items);
 
         // Slice smt_nodes first
@@ -1070,8 +1029,7 @@ NOTE: This error usually indicates an RPC conversion error between the node and 
             account_states: snapshot.account_states[acct_start..acct_end].to_vec(),
             did_states: snapshot.did_states[did_start..did_end].to_vec(),
         };
-        let data = bincode::serialize(&chunk)
-            .map_err(|e| RpcError::General(format!("serialize chunk: {e}")))?;
+        let data = bincode::serialize(&chunk).map_err(|e| RpcError::General(format!("serialize chunk: {e}")))?;
 
         Ok(DownloadSyncWaveChunkResponse::new(data, request.chunk_index, total_chunks))
     }
@@ -1081,7 +1039,7 @@ NOTE: This error usually indicates an RPC conversion error between the node and 
             p2p_id: self.flow_context.node_id.to_string(),
             mempool_size: self.mining_manager.transaction_count_sample(TransactionQuery::TransactionsOnly),
             server_version: version().to_string(),
-            is_registry_unit_indexed: false,  // SAHYADRI: REGISTRY_UNIT index disabled
+            is_registry_unit_indexed: false, // SAHYADRI: REGISTRY_UNIT index disabled
             is_synced: true,
 
             has_notify_command: true,
@@ -1151,11 +1109,7 @@ NOTE: This error usually indicates an RPC conversion error between the node and 
         self.submit_account_transaction_call(request).await
     }
 
-    async fn get_account_proof(
-        &self,
-        address: RpcAddress,
-        block_hash: Option<RpcHash>,
-    ) -> RpcResult<GetAccountProofResponse> {
+    async fn get_account_proof(&self, address: RpcAddress, block_hash: Option<RpcHash>) -> RpcResult<GetAccountProofResponse> {
         self.get_account_proof_call(None, GetAccountProofRequest::new(address, block_hash)).await
     }
 
@@ -1173,15 +1127,11 @@ NOTE: This error usually indicates an RPC conversion error between the node and 
             }
         };
         let spk = sahyadri_txscript::pay_to_address_script(&request.address);
-        let proof = session
-            .async_get_account_proof(spk, block_hash)
-            .await
-            .map_err(|e| RpcError::General(format!("{e:?}")))?;
+        let proof = session.async_get_account_proof(spk, block_hash).await.map_err(|e| RpcError::General(format!("{e:?}")))?;
         Ok(GetAccountProofResponse::new(proof.into()))
     }
 
     async fn get_chain_proof_call(
-
         &self,
         _connection: Option<&DynRpcConnection>,
         request: GetChainProofRequest,
@@ -1190,13 +1140,10 @@ NOTE: This error usually indicates an RPC conversion error between the node and 
 
         let session = self.consensus_manager.consensus().session().await;
 
-        let proof = session
-            .async_get_chain_proof(block_hash)
-            .await
-            .map_err(|e| RpcError::General(format!("get_chain_proof: {e:?}")))?;
+        let proof =
+            session.async_get_chain_proof(block_hash).await.map_err(|e| RpcError::General(format!("get_chain_proof: {e:?}")))?;
 
         match proof {
-
             Some(dto) => Ok(GetChainProofResponse {
                 block_hash: RpcHash::from(dto.block_hash),
                 proof_bytes: dto.proof_bytes,
@@ -1216,11 +1163,7 @@ NOTE: This error usually indicates an RPC conversion error between the node and 
         self.submit_account_transaction(request).await
     }
 
-
-    async fn submit_flash_transaction(
-        &self,
-        request: SubmitFlashTransactionRequest,
-    ) -> RpcResult<SubmitFlashTransactionResponse> {
+    async fn submit_flash_transaction(&self, request: SubmitFlashTransactionRequest) -> RpcResult<SubmitFlashTransactionResponse> {
         self.submit_flash_transaction_call(request).await
     }
 
@@ -1413,7 +1356,11 @@ NOTE: This error usually indicates an RPC conversion error between the node and 
                 let registry_unit_entry =
                     sahyadri_rpc_core::RpcRegistryUnit { amount: balance, script_public_key, block_daa_score: 0, is_coinbase: false };
 
-                entries.push(sahyadri_rpc_core::RpcRegistryByAddressesEntry { address: Some(address.clone()), outpoint, registry_unit_entry });
+                entries.push(sahyadri_rpc_core::RpcRegistryByAddressesEntry {
+                    address: Some(address.clone()),
+                    outpoint,
+                    registry_unit_entry,
+                });
             }
         }
 
@@ -1510,12 +1457,9 @@ NOTE: This error usually indicates an RPC conversion error between the node and 
         let session = self.consensus_manager.consensus().unguarded_session();
 
         match session.get_did_by_address(&request.address) {
-            Some(doc) => Ok(ResolveDidByAddressResponse {
-                found: true,
-                did: Some(doc.did),
-                document: Some(doc.document),
-                error: None,
-            }),
+            Some(doc) => {
+                Ok(ResolveDidByAddressResponse { found: true, did: Some(doc.did), document: Some(doc.document), error: None })
+            }
             None => Ok(ResolveDidByAddressResponse {
                 found: false,
                 did: None,
@@ -1524,7 +1468,6 @@ NOTE: This error usually indicates an RPC conversion error between the node and 
             }),
         }
     }
-
 
     async fn relay_subscribe_call(
         &self,
@@ -1544,11 +1487,7 @@ NOTE: This error usually indicates an RPC conversion error between the node and 
         };
 
         if request.did.is_empty() {
-            return Ok(RelaySubscribeResponse {
-                subscribed: false,
-                pending: Vec::new(),
-                error: Some("did required".to_string()),
-            });
+            return Ok(RelaySubscribeResponse { subscribed: false, pending: Vec::new(), error: Some("did required".to_string()) });
         }
 
         // Verify DID ownership via ML-DSA-65 signature proof.
@@ -1563,9 +1502,7 @@ NOTE: This error usually indicates an RPC conversion error between the node and 
         // Prevent session hijacking: if the DID already has an active session
         // bound to a different connection, reject the new subscriber.
         if let Some(existing) = self.relay_state.sessions.get(&request.did) {
-            if existing.conn_id != conn_id
-                && Instant::now().duration_since(existing.last_seen) < Duration::from_secs(90)
-            {
+            if existing.conn_id != conn_id && Instant::now().duration_since(existing.last_seen) < Duration::from_secs(90) {
                 return Ok(RelaySubscribeResponse {
                     subscribed: false,
                     pending: Vec::new(),
@@ -1575,9 +1512,7 @@ NOTE: This error usually indicates an RPC conversion error between the node and 
         }
 
         // Enforce global queue cap.
-        if self.relay_state.queues.len() >= self.relay_state.max_total_queues
-            && !self.relay_state.queues.contains_key(&request.did)
-        {
+        if self.relay_state.queues.len() >= self.relay_state.max_total_queues && !self.relay_state.queues.contains_key(&request.did) {
             return Ok(RelaySubscribeResponse {
                 subscribed: false,
                 pending: Vec::new(),
@@ -1585,25 +1520,14 @@ NOTE: This error usually indicates an RPC conversion error between the node and 
             });
         }
 
-        self.relay_state.sessions.insert(
-            request.did.clone(),
-            SessionInfo { conn_id, last_seen: Instant::now() },
-        );
+        self.relay_state.sessions.insert(request.did.clone(), SessionInfo { conn_id, last_seen: Instant::now() });
 
         // Do not drain the queue on subscribe. The subscriber must call
         // relay_poll, which enforces connection ownership, to retrieve messages.
-        Ok(RelaySubscribeResponse {
-            subscribed: true,
-            pending: Vec::new(),
-            error: None,
-        })
+        Ok(RelaySubscribeResponse { subscribed: true, pending: Vec::new(), error: None })
     }
 
-    async fn relay_send_call(
-        &self,
-        connection: Option<&DynRpcConnection>,
-        request: RelaySendRequest,
-    ) -> RpcResult<RelaySendResponse> {
+    async fn relay_send_call(&self, connection: Option<&DynRpcConnection>, request: RelaySendRequest) -> RpcResult<RelaySendResponse> {
         self.relay_state.clone().ensure_cleanup_task();
         let conn_id = match connection.map(|c| c.id()) {
             Some(id) => id,
@@ -1636,19 +1560,13 @@ NOTE: This error usually indicates an RPC conversion error between the node and 
         }
 
         if request.to.is_empty() || request.id.is_empty() {
-            return Ok(RelaySendResponse {
-                status: "error".to_string(),
-                error: Some("to and id are required".to_string()),
-            });
+            return Ok(RelaySendResponse { status: "error".to_string(), error: Some("to and id are required".to_string()) });
         }
 
         if request.envelope.len() > self.relay_state.max_envelope_bytes {
             return Ok(RelaySendResponse {
                 status: "error".to_string(),
-                error: Some(format!(
-                    "envelope exceeds {} bytes",
-                    self.relay_state.max_envelope_bytes
-                )),
+                error: Some(format!("envelope exceeds {} bytes", self.relay_state.max_envelope_bytes)),
             });
         }
 
@@ -1672,11 +1590,7 @@ NOTE: This error usually indicates an RPC conversion error between the node and 
                     error: Some("relay global envelope capacity reached".to_string()),
                 });
             }
-            let mut entry = self
-                .relay_state
-                .queues
-                .entry(request.to.clone())
-                .or_insert_with(VecDeque::new);
+            let mut entry = self.relay_state.queues.entry(request.to.clone()).or_insert_with(VecDeque::new);
             // Reject new envelopes when the per-DID queue is full instead of
             // evicting existing (potentially legitimate) messages.
             if entry.len() >= max {
@@ -1685,27 +1599,13 @@ NOTE: This error usually indicates an RPC conversion error between the node and 
                     error: Some(format!("recipient queue is full (max {})", max)),
                 });
             }
-            entry.push_back(QueuedEnvelope {
-                envelope,
-                enqueued_at: Instant::now(),
-            });
+            entry.push_back(QueuedEnvelope { envelope, enqueued_at: Instant::now() });
         }
 
-        Ok(RelaySendResponse {
-            status: if recipient_online {
-                "delivered".to_string()
-            } else {
-                "queued".to_string()
-            },
-            error: None,
-        })
+        Ok(RelaySendResponse { status: if recipient_online { "delivered".to_string() } else { "queued".to_string() }, error: None })
     }
 
-    async fn relay_poll_call(
-        &self,
-        connection: Option<&DynRpcConnection>,
-        request: RelayPollRequest,
-    ) -> RpcResult<RelayPollResponse> {
+    async fn relay_poll_call(&self, connection: Option<&DynRpcConnection>, request: RelayPollRequest) -> RpcResult<RelayPollResponse> {
         self.relay_state.clone().ensure_cleanup_task();
 
         let conn_id = match connection.map(|c| c.id()) {
@@ -1720,11 +1620,7 @@ NOTE: This error usually indicates an RPC conversion error between the node and 
         };
 
         if request.did.is_empty() {
-            return Ok(RelayPollResponse {
-                envelopes: Vec::new(),
-                remaining: 0,
-                error: Some("did required".to_string()),
-            });
+            return Ok(RelayPollResponse { envelopes: Vec::new(), remaining: 0, error: Some("did required".to_string()) });
         }
 
         // Verify DID ownership via ML-DSA-65 signature proof.
@@ -1761,18 +1657,9 @@ NOTE: This error usually indicates an RPC conversion error between the node and 
         let limit = request.limit.clamp(1, 200) as usize;
         let envelopes = self.drain_queue(&request.did, limit);
 
-        let remaining = self
-            .relay_state
-            .queues
-            .get(&request.did)
-            .map(|q| q.len() as u32)
-            .unwrap_or(0);
+        let remaining = self.relay_state.queues.get(&request.did).map(|q| q.len() as u32).unwrap_or(0);
 
-        Ok(RelayPollResponse {
-            envelopes,
-            remaining,
-            error: None,
-        })
+        Ok(RelayPollResponse { envelopes, remaining, error: None })
     }
 
     async fn relay_presence_call(
@@ -1785,12 +1672,7 @@ NOTE: This error usually indicates an RPC conversion error between the node and 
         let stale = Duration::from_secs(90);
         let mut statuses = HashMap::new();
         for did in request.dids {
-            let online = self
-                .relay_state
-                .sessions
-                .get(&did)
-                .map(|s| now.duration_since(s.last_seen) < stale)
-                .unwrap_or(false);
+            let online = self.relay_state.sessions.get(&did).map(|s| now.duration_since(s.last_seen) < stale).unwrap_or(false);
             statuses.insert(did, online);
         }
         Ok(RelayPresenceResponse { statuses })
@@ -1980,7 +1862,9 @@ NOTE: This error usually indicates an RPC conversion error between the node and 
                     Err(RpcError::General("account-model: registry_unit entry not available".to_string()))
                 }
             }
-            TransactionQueryResult::Transaction(_) => Err(RpcError::General("account-model: registry_unit return address unavailable".to_string())),
+            TransactionQueryResult::Transaction(_) => {
+                Err(RpcError::General("account-model: registry_unit return address unavailable".to_string()))
+            }
         }
     }
 
@@ -2293,7 +2177,7 @@ NOTE: This error usually indicates an RPC conversion error between the node and 
             rpc_api_revision: RPC_API_REVISION,
             server_version: version().to_string(),
             network_id: self.config.net,
-            has_registry_unit_index: false,  // SAHYADRI: REGISTRY_UNIT index disabled
+            has_registry_unit_index: false, // SAHYADRI: REGISTRY_UNIT index disabled
             is_synced,
             virtual_daa_score,
         })
@@ -2379,7 +2263,9 @@ NOTE: This error usually indicates an RPC conversion error between the node and 
     /// Start sending notifications of some type to a listener.
     async fn start_notify(&self, id: ListenerId, scope: Scope) -> RpcResult<()> {
         match scope {
-            Scope::RegistryChanged(ref registry_changed_scope) if !self.config.unsafe_rpc && registry_changed_scope.addresses.is_empty() => {
+            Scope::RegistryChanged(ref registry_changed_scope)
+                if !self.config.unsafe_rpc && registry_changed_scope.addresses.is_empty() =>
+            {
                 // The subscription to blanket RegistryChanged notifications is restricted to unsafe mode only
                 // since the notifications yielded are highly resource intensive.
                 //
@@ -2401,7 +2287,6 @@ NOTE: This error usually indicates an RPC conversion error between the node and 
         self.notifier.clone().stop_notify(id, scope).await?;
         Ok(())
     }
-
 }
 
 // It might be necessary to opt this out in the context of wasm32
@@ -2446,17 +2331,14 @@ impl AsyncService for RpcCoreService {
 }
 
 impl RpcCoreService {
-    /// Verifies that the caller owns the given DID by checking an ML-DSA-65
-    /// signature against the DID document's registered public key.
+    /// Verifies DID ownership with a canonical Signatureless STARK proof
+    /// bound to the DID identifier and relay timestamp challenge.
     fn verify_did_proof(&self, did: &str, proof: &[u8], timestamp: u64) -> bool {
         if proof.is_empty() {
             return false;
         }
         // Reject stale or future timestamps (5-minute window).
-        let now = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map(|d| d.as_secs())
-            .unwrap_or(0);
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
         if timestamp.abs_diff(now) > 300 {
             return false;
         }
@@ -2466,29 +2348,57 @@ impl RpcCoreService {
             Some(d) if d.active => d,
             _ => return false,
         };
-        // Decode the public key from hex.
-        let hex_str = doc.public_key.as_bytes();
-        if hex_str.len() % 2 != 0 {
+        // Pure signatureless Web5 relay auth via Plonky3 STARK proof against doc.csm_address.
+        let Ok(addr) = sahyadri_addresses::Address::try_from(doc.csm_address.as_str()) else {
+            return false;
+        };
+        if addr.version != sahyadri_addresses::Version::SignaturelessStark {
             return false;
         }
-        let mut pubkey_bytes = vec![0u8; hex_str.len() / 2];
-        if faster_hex::hex_decode(hex_str, &mut pubkey_bytes).is_err() {
+        let Ok(sender_addr32) = <[u8; 32]>::try_from(addr.payload.as_slice()) else {
             return false;
-        }
-        // Build the signed message: did_bytes || timestamp_le_bytes.
-        let mut msg = Vec::with_capacity(did.len() + 8);
-        msg.extend_from_slice(did.as_bytes());
-        msg.extend_from_slice(&timestamp.to_le_bytes());
-        // Verify the ML-DSA-65 signature.
-        use sahyadri_dilithium::{DilithiumKeyPair, DilithiumSignature, SAHYADRI_MODE};
-        let sig = DilithiumSignature::from_slice(proof);
-        DilithiumKeyPair::verify(&pubkey_bytes, &sig, &msg, b"sahyadri-relay", SAHYADRI_MODE)
+        };
+        let mut h = <sha3::Sha3_256 as sha3::Digest>::new();
+        sha3::Digest::update(&mut h, b"SAHYADRI_RELAY_AUTH_V1");
+        sha3::Digest::update(&mut h, did.as_bytes());
+        sha3::Digest::update(&mut h, &timestamp.to_le_bytes());
+        let challenge: [u8; 32] = sha3::Digest::finalize(h).into();
+        let Ok(auth_proof) = sahyadri_plonky3::signatureless_auth::decode_signatureless_auth_proof(proof) else {
+            return false;
+        };
+        sahyadri_plonky3::signatureless_auth::verify_signatureless_auth(&sender_addr32, &challenge, &auth_proof).is_ok()
     }
-
 }
 
+fn did_stark_challenge_bytes(op_tag: &str, did: &str, csm_address: &str, document: &str, version: u64, timestamp: u64) -> [u8; 32] {
+    let mut out = Vec::with_capacity(256 + document.len());
+    let put_str = |buf: &mut Vec<u8>, s: &str| {
+        buf.extend_from_slice(&(s.len() as u32).to_le_bytes());
+        buf.extend_from_slice(s.as_bytes());
+    };
+    put_str(&mut out, op_tag);
+    put_str(&mut out, did);
+    put_str(&mut out, csm_address);
+    put_str(&mut out, document);
+    out.extend_from_slice(&version.to_le_bytes());
+    out.extend_from_slice(&timestamp.to_le_bytes());
+    let mut h = <sha3::Sha3_256 as sha3::Digest>::new();
+    sha3::Digest::update(&mut h, b"SAHYADRI_DID_STARK_CHALLENGE_V1");
+    sha3::Digest::update(&mut h, &out);
+    sha3::Digest::finalize(h).into()
+}
 
-/// Accepts a signature as hex (2 x SIG_SIZE chars) or as raw bytes (SIG_SIZE); returns the raw bytes.
+fn decode_stark_proof_bytes(proof_hex: &str) -> Option<Vec<u8>> {
+    let raw = proof_hex.trim();
+    if raw.is_empty() || raw.len() % 2 != 0 || raw.len() > (4 * 1024 * 1024 + 64) * 2 {
+        return None;
+    }
+    let mut out = vec![0u8; raw.len() / 2];
+    faster_hex::hex_decode(raw.as_bytes(), &mut out).ok()?;
+    Some(out)
+}
+
+#[allow(dead_code)]
 fn did_sig_bytes(sig: &str) -> Option<Vec<u8>> {
     let want = sahyadri_dilithium::SIG_SIZE;
     let raw = sig.as_bytes();

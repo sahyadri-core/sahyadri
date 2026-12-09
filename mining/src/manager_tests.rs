@@ -25,8 +25,8 @@ mod tests {
         mass::{NonContextualMasses, transaction_estimated_serialized_size},
         subnets::SUBNETWORK_ID_NATIVE,
         tx::{
-            MutableTransaction, ScriptPublicKey, Transaction, TransactionId, TransactionInput, RegistryRef, TransactionOutput,
-            RegistryUnit, scriptvec,
+            MutableTransaction, RegistryRef, RegistryUnit, ScriptPublicKey, Transaction, TransactionId, TransactionInput,
+            TransactionOutput, scriptvec,
         },
     };
     use sahyadri_hashes::Hash;
@@ -1438,7 +1438,10 @@ mod tests {
     ) {
         transactions.for_each(|transaction| {
             let result = mining_manager.validate_and_insert_transaction(consensus, transaction.clone(), priority, orphan, rbf_policy);
-            assert!(result.is_ok(), "the mempool should accept a valid transaction when it is able to populate its REGISTRY_UNIT entries");
+            assert!(
+                result.is_ok(),
+                "the mempool should accept a valid transaction when it is able to populate its REGISTRY_UNIT entries"
+            );
         });
     }
 

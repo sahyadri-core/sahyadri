@@ -4,7 +4,7 @@ use rayon::prelude::*;
 use sahyadri_consensus_core::{
     muhash::MuHashExtensions,
     subnets::SUBNETWORK_ID_NATIVE,
-    tx::{ScriptPublicKey, SignableTransaction, Transaction, TransactionInput, RegistryRef, TransactionOutput, RegistryUnit},
+    tx::{RegistryRef, RegistryUnit, ScriptPublicKey, SignableTransaction, Transaction, TransactionInput, TransactionOutput},
 };
 use sahyadri_hashes::TransactionID;
 use sahyadri_muhash::MuHash;

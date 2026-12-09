@@ -3,10 +3,10 @@ use crate::{
     script_builder::{ScriptBuilder, ScriptBuilderResult},
     script_class::ScriptClass,
 };
-use sha3::{Sha3_256, Digest};
 use sahyadri_addresses::{Address, Prefix, Version};
 use sahyadri_consensus_core::tx::{ScriptPublicKey, ScriptVec};
 use sahyadri_txscript_errors::TxScriptError;
+use sha3::{Digest, Sha3_256};
 use smallvec::SmallVec;
 use std::iter::once;
 
@@ -53,6 +53,7 @@ pub fn pay_to_address_script(address: &Address) -> ScriptPublicKey {
         Version::PubKeyECDSA => pay_to_pub_key_ecdsa(address.payload.as_slice()),
         Version::ScriptHash => pay_to_script_hash(address.payload.as_slice()),
         Version::PubKeyDilithium => pay_to_pub_key_dilithium(address.payload.as_slice()),
+        Version::SignaturelessStark => pay_to_pub_key(address.payload.as_slice()),
     };
     ScriptPublicKey::new(ScriptClass::from(address.version).version(), script)
 }
@@ -101,7 +102,7 @@ pub mod test_helpers {
     use sahyadri_consensus_core::{
         constants::TX_VERSION,
         subnets::SUBNETWORK_ID_NATIVE,
-        tx::{Transaction, TransactionInput, RegistryRef, TransactionOutput},
+        tx::{RegistryRef, Transaction, TransactionInput, TransactionOutput},
     };
 
     /// Returns a P2SH script paying to an anyone-can-spend address,
@@ -234,5 +235,55 @@ mod tests {
                 assert_eq!(encoded, test.script_pub_key, "encode public key script test failed for '{}'", test.name);
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod signatureless_stark_address_script_regression_tests {
+    use super::*;
+    use sahyadri_consensus_core::network::{NetworkId, NetworkType};
+
+    #[test]
+    fn signatureless_stark_address_uses_exact_32_byte_p2pk_script() {
+        let prefix: Prefix = NetworkId::new(NetworkType::Mainnet).into();
+
+        // Two addresses deliberately share their first 20 bytes.
+        // Their final 12 bytes differ, so truncation must be detected.
+        let first = [0x5au8; 32];
+        let mut second = first;
+        second[31] ^= 0x01;
+
+        let first_address = Address::new(prefix, Version::SignaturelessStark, &first);
+
+        let second_address = Address::new(prefix, Version::SignaturelessStark, &second);
+
+        let first_spk = pay_to_address_script(&first_address);
+        let second_spk = pay_to_address_script(&second_address);
+
+        // Consensus FLASH_STARK account scripts use version zero.
+        assert_eq!(first_spk.version(), 0);
+        assert_eq!(second_spk.version(), 0);
+
+        let first_script = first_spk.script();
+        let second_script = second_spk.script();
+
+        // Exact standard P2PK layout:
+        // OP_DATA_32 || 32-byte address || OP_CHECKSIG
+        assert_eq!(first_script.len(), 34);
+        assert_eq!(first_script[0], 0x20);
+        assert_eq!(&first_script[1..33], &first);
+        assert_eq!(first_script[33], 0xac);
+
+        assert_eq!(second_script.len(), 34);
+        assert_eq!(second_script[0], 0x20);
+        assert_eq!(&second_script[1..33], &second);
+        assert_eq!(second_script[33], 0xac);
+
+        // Full 32-byte address must affect the resulting script.
+        assert_ne!(first_script, second_script);
+
+        // Both are recognized as the standard P2PK script class.
+        assert_eq!(ScriptClass::from_script(&first_spk), ScriptClass::PubKey);
+        assert_eq!(ScriptClass::from_script(&second_spk), ScriptClass::PubKey);
     }
 }

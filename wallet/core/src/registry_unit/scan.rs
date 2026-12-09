@@ -64,7 +64,11 @@ impl Scan {
         }
     }
 
-    pub async fn scan_with_address_manager(&self, address_manager: &Arc<AddressManager>, registry_unit_context: &RegistryUnitContext) -> Result<()> {
+    pub async fn scan_with_address_manager(
+        &self,
+        address_manager: &Arc<AddressManager>,
+        registry_unit_context: &RegistryUnitContext,
+    ) -> Result<()> {
         let params = registry_unit_context.processor().network_params()?;
 
         let window_size = self.window_size.unwrap_or(DEFAULT_WINDOW_SIZE) as u32;
@@ -145,7 +149,11 @@ impl Scan {
         Ok(())
     }
 
-    pub async fn scan_with_address_set(&self, address_set: &HashSet<Address>, registry_unit_context: &RegistryUnitContext) -> Result<()> {
+    pub async fn scan_with_address_set(
+        &self,
+        address_set: &HashSet<Address>,
+        registry_unit_context: &RegistryUnitContext,
+    ) -> Result<()> {
         let params = registry_unit_context.processor().network_params()?;
         let address_vec = address_set.iter().cloned().collect::<Vec<_>>();
 

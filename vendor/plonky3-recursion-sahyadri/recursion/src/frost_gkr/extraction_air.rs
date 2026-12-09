@@ -28,8 +28,12 @@ const COL_RHO: usize = COL_PERM_STATES + N_SQUEEZES * STATE_SIZE;
 pub struct ExtractionAir;
 
 impl<F> BaseAir<F> for ExtractionAir {
-    fn width(&self) -> usize { WIDTH }
-    fn num_public_values(&self) -> usize { N_PUBLIC }
+    fn width(&self) -> usize {
+        WIDTH
+    }
+    fn num_public_values(&self) -> usize {
+        N_PUBLIC
+    }
 }
 
 impl<AB: AirBuilder<F = BinaryField128>> Air<AB> for ExtractionAir {
@@ -38,8 +42,7 @@ impl<AB: AirBuilder<F = BinaryField128>> Air<AB> for ExtractionAir {
             let main = b.main();
             main.current_slice().iter().map(|v| (*v).into()).collect()
         };
-        let public: Vec<AB::Expr> =
-            b.public_values().iter().map(|v| (*v).into()).collect();
+        let public: Vec<AB::Expr> = b.public_values().iter().map(|v| (*v).into()).collect();
 
         let digest = |i: usize| -> AB::Expr { cur[COL_DIGEST + i].clone() };
         let perm = |sqz: usize, lane: usize| -> AB::Expr {
@@ -75,7 +78,7 @@ impl<AB: AirBuilder<F = BinaryField128>> Air<AB> for ExtractionAir {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use p3_air::{check_constraints, BaseAir};
+    use p3_air::{BaseAir, check_constraints};
     use p3_matrix::dense::RowMajorMatrix;
 
     fn fe(v: u128) -> BinaryField128 {

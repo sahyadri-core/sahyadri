@@ -1,28 +1,21 @@
 use sahyadri_consensus_core::{
-    BlockHashMap, BlockHashSet,
     coinbase::*,
     config::params::ForkedParam,
     errors::coinbase::{CoinbaseError, CoinbaseResult},
     tx::{ScriptPublicKey, ScriptVec},
 };
-use std::collections::HashMap;
 use std::convert::TryInto;
-
-use crate::model::stores::sahyadri_consensus::SahyadriConsensusData;
 
 const LENGTH_OF_BLUE_SCORE: usize = size_of::<u64>();
 const LENGTH_OF_SUBSIDY: usize = size_of::<u64>();
 const LENGTH_OF_SCRIPT_PUB_KEY_VERSION: usize = size_of::<u16>();
 const LENGTH_OF_SCRIPT_PUB_KEY_LENGTH: usize = size_of::<u8>();
-/// Bech32 form of the treasury address.
+/// Bech32m v130 form of the signatureless Poseidon2 treasury address.
 ///
-/// Vestigial: the account-model commit path identifies the treasury by its
-/// raw Dilithium public key (`SAHYADRI_TREASURY_PUBKEY_HEX` in
-/// `pipeline::virtual_processor::processor`). Only the unused
-/// `expected_coinbase_transaction` helper below uses this string form.
-/// New reward credits must go through `SAHYADRI_TREASURY_PUBKEY_HEX`.
+/// The account-model commit path credits the corresponding 32-byte payload
+/// (`SAHYADRI_TREASURY_PUBKEY_HEX` in `pipeline::virtual_processor::processor`).
 #[allow(dead_code)]
-pub const SAHYADRI_TREASURY_ADDRESS: &str = "csm1sxh5at56p0c6s9gwtj0mumwcly258gexk5zxp0xvj6";
+pub const SAHYADRI_TREASURY_ADDRESS: &str = "csm1s22yj9pjl0wzkfhhs0e9wtasp0zlxljq9wwgjx2ldzg4v0zdv2xjkyahwq5g0";
 
 /// Split a block subsidy into `(miner_share, treasury_share)`.
 /// The treasury receives one twentieth (5%) of the subsidy.
@@ -108,94 +101,6 @@ impl CoinbaseManager {
         self._bps_history.clone()
     }
 
-    // Legacy mergeset-based reward helper.
-    //
-    // Not called by the current pipeline: `commit_virtual_state` walks a
-    // linear `chain_path` and computes rewards from `calc_block_subsidy`,
-    // so this function's `mergeset_rewards` and `mergeset_non_daa` inputs
-    // have no producer in the live path. Kept for reference only; the
-    // authoritative split logic lives in `split_block_subsidy` and
-    // `split_transaction_fees` above.
-    #[allow(dead_code)]
-    pub fn expected_coinbase_transaction<T: AsRef<[u8]>>(
-        &self,
-        _daa_score: u64,
-        miner_data: MinerData<T>,
-        sahyadri_consensus_data: &SahyadriConsensusData,
-        mergeset_rewards: &BlockHashMap<BlockRewardData>,
-        mergeset_non_daa: &BlockHashSet,
-    ) -> CoinbaseResult<HashMap<String, i64>> {
-        let mut account_rewards: HashMap<String, i64> = HashMap::new();
-
-        // Native formatting to string to bypass complex address traits for now
-        let extract_address = |script: &ScriptPublicKey| -> String {
-            let script_bytes = script.script();
-            let version = script.version();
-            // Build proper script hex: version(2) + len(1) + script_bytes
-            let mut full_script = Vec::new();
-            full_script.extend_from_slice(&version.to_le_bytes());
-            full_script.push(script_bytes.len() as u8);
-            full_script.extend_from_slice(script_bytes);
-            faster_hex::hex_string(&full_script)
-        };
-
-        // --- 1. SAHYADRI BLUE BLOCK REWARD SPLIT ---
-        for blue in sahyadri_consensus_data.mergeset_blues.iter().filter(|h| !mergeset_non_daa.contains(h)) {
-            let reward_data = match mergeset_rewards.get(blue) {
-                Some(data) => data,
-                None => continue,
-            };
-
-            let total_reward = reward_data.subsidy + reward_data.total_fees;
-
-            if total_reward > 0 {
-                let (_, subsidy_dev_fee) = split_block_subsidy(reward_data.subsidy);
-                let (_, tx_dev_fee) = split_transaction_fees(reward_data.total_fees);
-                let total_dev_fee = subsidy_dev_fee + tx_dev_fee;
-                let miner_reward = total_reward - total_dev_fee;
-
-                let miner_address = extract_address(&reward_data.script_public_key);
-
-                *account_rewards.entry(miner_address).or_insert(0) += miner_reward as i64;
-                *account_rewards.entry(SAHYADRI_TREASURY_ADDRESS.to_string()).or_insert(0) += total_dev_fee as i64;
-            }
-        }
-
-        // --- 2. SAHYADRI RED BLOCK REWARD SPLIT ---
-        let mut red_subsidy = 0u64;
-        let mut red_fees = 0u64;
-
-        for red in sahyadri_consensus_data.mergeset_reds.iter() {
-            let reward_data = match mergeset_rewards.get(red) {
-                Some(data) => data,
-                None => continue,
-            };
-
-            if mergeset_non_daa.contains(red) {
-                red_fees += reward_data.total_fees;
-            } else {
-                red_subsidy += reward_data.subsidy;
-                red_fees += reward_data.total_fees;
-            }
-        }
-
-        let total_red_reward = red_subsidy + red_fees;
-
-        if total_red_reward > 0 {
-            let (_, subsidy_dev_fee) = split_block_subsidy(red_subsidy);
-            let (_, tx_dev_fee) = split_transaction_fees(red_fees);
-            let total_dev_fee = subsidy_dev_fee + tx_dev_fee;
-            let miner_reward = total_red_reward - total_dev_fee;
-
-            let miner_address = extract_address(&miner_data.script_public_key);
-
-            *account_rewards.entry(miner_address).or_insert(0) += miner_reward as i64;
-            *account_rewards.entry(SAHYADRI_TREASURY_ADDRESS.to_string()).or_insert(0) += total_dev_fee as i64;
-        }
-
-        Ok(account_rewards)
-    }
-
     pub fn serialize_coinbase_payload<T: AsRef<[u8]>>(&self, data: &CoinbaseData<T>) -> CoinbaseResult<Vec<u8>> {
         let script_pub_key_len = data.miner_data.script_public_key.script().len();
         if script_pub_key_len > self.coinbase_payload_script_public_key_max_len as usize {
@@ -274,8 +179,8 @@ impl CoinbaseManager {
         Ok(CoinbaseData { blue_score, subsidy, miner_data: MinerData { script_public_key, extra_data } })
     }
 
-        pub fn calc_block_subsidy(&self, blue_score: u64) -> u64 {
-        subsidy_for(blue_score, self._bps_history.after())
+    pub fn calc_block_subsidy(&self, dag_score: u64) -> u64 {
+        subsidy_for(dag_score, self._bps_history.after())
     }
     /// Get the subsidy month as function of the current DAA score.
     ///
@@ -350,15 +255,17 @@ mod tests {
     }
 }
 
-/// Block subsidy in kana for a blue score and network block rate.
-/// The per-block reward is divided by `bps`, so the total emission over all
-/// halvings stays below the 21,000,000 CSM cap at any block rate.
-pub(crate) fn subsidy_for(blue_score: u64, bps: u64) -> u64 {
+/// Block subsidy in Kana indexed by Ashwa strict-past DAG score.
+/// The per-block amount is floor(BASE_REWARD_KANA / BPS), and the halving
+/// interval is scaled by BPS. This preserves the configured BPS emission
+/// schedule; it is not by itself a global hard-cap counter for an unbounded
+/// adversarial anticone.
+pub(crate) fn subsidy_for(dag_score: u64, bps: u64) -> u64 {
     const BASE_REWARD_KANA: u64 = 8_318_123;
     const BLOCKS_PER_HALVING_AT_1_BPS: u64 = 126_230_400;
     let bps = bps.max(1);
     let halving_interval = BLOCKS_PER_HALVING_AT_1_BPS.saturating_mul(bps);
-    let halvings = blue_score / halving_interval;
+    let halvings = dag_score / halving_interval;
     if halvings >= 64 {
         return 0;
     }
@@ -381,6 +288,42 @@ mod emission_tests {
                 total += reward * interval;
             }
             assert!(total <= CAP_KANA, "bps={} emits {} kana, cap is {}", bps, total, CAP_KANA);
+        }
+    }
+
+    #[test]
+    fn bps_divides_each_block_reward_and_scales_halving_interval() {
+        const BASE_REWARD_KANA: u64 = 8_318_123;
+        const BASE_INTERVAL: u64 = 126_230_400;
+        for bps in [1u64, 2, 5, 10, 20, 32, 100] {
+            assert_eq!(subsidy_for(0, bps), BASE_REWARD_KANA / bps);
+            assert_eq!(subsidy_for(BASE_INTERVAL * bps, bps), (BASE_REWARD_KANA / bps) / 2);
+        }
+    }
+
+    #[test]
+    fn configured_bps_parallel_batch_model_stays_within_the_21m_schedule() {
+        // Model the configured target-rate case: BPS blocks arrive in
+        // parallel with the same strict-past score, followed by a merge
+        // that advances score by BPS. This is not a proof against an
+        // unbounded adversarial anticone; that needs a separate issuance
+        // entitlement rule if a hard global cap is required.
+        const BASE_REWARD_KANA: u128 = 8_318_123;
+        const BASE_INTERVAL: u128 = 126_230_400;
+        for bps in [1u64, 2, 5, 10, 20, 32, 100] {
+            let bps128 = bps as u128;
+            let blocks_per_epoch = BASE_INTERVAL * bps128;
+            let parallel_slots_per_epoch = BASE_INTERVAL;
+            let mut total = 0u128;
+            for halving in 0..64u128 {
+                let score = (halving * blocks_per_epoch) as u64;
+                let per_block = subsidy_for(score, bps) as u128;
+                // Each slot contributes BPS concurrent blocks at the same
+                // score; after the slot's merge, score advances by BPS.
+                total += per_block * bps128 * parallel_slots_per_epoch;
+            }
+            assert!(total <= CAP_KANA, "parallel bps={} emits {} kana, cap is {}", bps, total, CAP_KANA);
+            assert!(total <= BASE_REWARD_KANA * BASE_INTERVAL * 2);
         }
     }
 

@@ -1,6 +1,6 @@
 use sahyadri_consensus_core::{
     errors::tx::TxRuleError,
-    tx::{TransactionId, RegistryRef},
+    tx::{RegistryRef, TransactionId},
 };
 use thiserror::Error;
 

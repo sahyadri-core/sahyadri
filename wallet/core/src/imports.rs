@@ -12,14 +12,16 @@ pub use crate::error::Error;
 pub use crate::events::{EventKind, Events, SyncState};
 pub use crate::factory::{Factory, factories};
 pub use crate::metrics::{MetricsUpdate, MetricsUpdateKind};
+pub use crate::registry_unit::balance::Balance;
+pub use crate::registry_unit::scan::{Scan, ScanExtent};
+pub use crate::registry_unit::{
+    Maturity, NetworkParams, OutgoingTransaction, RegistryUnitContext, RegistryUnitProcessor, RegistryUnitRef,
+};
 pub use crate::result::Result;
 pub use crate::rpc::Rpc;
 pub use crate::rpc::{DynRpcApi, RpcCtl};
 pub use crate::serializer::*;
 pub use crate::storage::*;
-pub use crate::registry_unit::balance::Balance;
-pub use crate::registry_unit::scan::{Scan, ScanExtent};
-pub use crate::registry_unit::{Maturity, NetworkParams, OutgoingTransaction, RegistryUnitContext, RegistryUnitRef, RegistryUnitProcessor};
 pub use crate::wallet::*;
 pub use crate::{storage, utils};
 

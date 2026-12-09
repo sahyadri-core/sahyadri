@@ -8,8 +8,8 @@ use sahyadri_consensus_core::{
     hashing::tx::hash,
     header::Header,
     tx::{
-        MutableTransaction, SignableTransaction, Transaction, TransactionId, TransactionInput, TransactionOutput,
-        TransactionQueryResult, TransactionType, RegistryUnit,
+        MutableTransaction, RegistryUnit, SignableTransaction, Transaction, TransactionId, TransactionInput, TransactionOutput,
+        TransactionQueryResult, TransactionType,
     },
 };
 use sahyadri_consensus_notify::notification::{self as consensus_notify, Notification as ConsensusNotification};
@@ -21,13 +21,12 @@ use sahyadri_notify::converter::Converter;
 use sahyadri_rpc_core::{
     BlockAddedNotification, Notification, RpcAcceptanceDataVerbosity, RpcAcceptedTransactionIds, RpcBlock, RpcBlockVerboseData,
     RpcChainBlockAcceptedTransactions, RpcError, RpcHash, RpcHeaderVerbosity, RpcMempoolEntry, RpcMempoolEntryByAddress,
-    RpcMergesetBlockAcceptanceDataVerbosity, RpcOptionalHeader, RpcOptionalTransaction, RpcOptionalTransactionInput,
-    RpcOptionalTransactionInputVerboseData, RpcOptionalTransactionOutput, RpcOptionalTransactionOutputVerboseData,
-    RpcOptionalTransactionVerboseData, RpcOptionalRegistryUnit, RpcOptionalRegistryUnitVerboseData, RpcResult, RpcTransaction,
-    RpcTransactionInput, RpcTransactionInputVerboseDataVerbosity, RpcTransactionInputVerbosity, RpcTransactionOutput,
-    RpcTransactionOutputVerboseData, RpcTransactionOutputVerboseDataVerbosity, RpcTransactionOutputVerbosity,
-    RpcTransactionVerboseData, RpcTransactionVerboseDataVerbosity, RpcTransactionVerbosity, RpcRegistryUnitVerboseDataVerbosity,
-    RpcRegistryUnitVerbosity,
+    RpcMergesetBlockAcceptanceDataVerbosity, RpcOptionalHeader, RpcOptionalRegistryUnit, RpcOptionalRegistryUnitVerboseData,
+    RpcOptionalTransaction, RpcOptionalTransactionInput, RpcOptionalTransactionInputVerboseData, RpcOptionalTransactionOutput,
+    RpcOptionalTransactionOutputVerboseData, RpcOptionalTransactionVerboseData, RpcRegistryUnitVerboseDataVerbosity,
+    RpcRegistryUnitVerbosity, RpcResult, RpcTransaction, RpcTransactionInput, RpcTransactionInputVerboseDataVerbosity,
+    RpcTransactionInputVerbosity, RpcTransactionOutput, RpcTransactionOutputVerboseData, RpcTransactionOutputVerboseDataVerbosity,
+    RpcTransactionOutputVerbosity, RpcTransactionVerboseData, RpcTransactionVerboseDataVerbosity, RpcTransactionVerbosity,
 };
 use sahyadri_txscript::{extract_script_pub_key_address, script_class::ScriptClass};
 use std::{collections::HashMap, fmt::Debug, sync::Arc};
@@ -248,7 +247,11 @@ impl ConsensusConverter {
             } else {
                 Default::default()
             },
-            is_coinbase: if verbosity.include_is_coinbase.unwrap_or(false) { Some(registry_unit.is_coinbase) } else { Default::default() },
+            is_coinbase: if verbosity.include_is_coinbase.unwrap_or(false) {
+                Some(registry_unit.is_coinbase)
+            } else {
+                Default::default()
+            },
             verbose_data: if let Some(registry_unit_entry_verbosity) = verbosity.verbose_data_verbosity.as_ref() {
                 Some(self.get_registry_unit_verbose_data_with_verbosity(&registry_unit, registry_unit_entry_verbosity)?)
             } else {

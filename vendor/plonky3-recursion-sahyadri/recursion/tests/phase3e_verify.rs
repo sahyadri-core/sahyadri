@@ -3,12 +3,11 @@
 use p3_binary_field::BinaryField128;
 use p3_binary_pcs::{BinaryPcs, BinaryPcsConfig, BinaryPcsParams, GroupedCodewordMmcs};
 use p3_field::PrimeCharacteristicRing;
-use p3_matrix::dense::RowMajorMatrix;
 use p3_matrix::Matrix;
+use p3_matrix::dense::RowMajorMatrix;
 use p3_multi_stark::config::MultiStarkConfig;
 use p3_multi_stark::{
-    prove, setup, verify, ProverInstance, ProverInstances,
-    VerifierInstance, VerifierInstances,
+    ProverInstance, ProverInstances, VerifierInstance, VerifierInstances, prove, setup, verify,
 };
 use p3_sumcheck::layout::{Layout, SuffixProver, Table};
 use p3_test_utils::binary_field_params::blake3;
@@ -26,7 +25,9 @@ type M = GroupedCodewordMmcs<Tree>;
 type ME = GroupedCodewordMmcs<RoundTree>;
 type Ch = blake3::LevelChallenger<F>;
 
-fn blk(n: u128) -> F { F::from_le_bytes(n.to_le_bytes()) }
+fn blk(n: u128) -> F {
+    F::from_le_bytes(n.to_le_bytes())
+}
 
 fn build_trace_from_proof(
     proof: &sahyadri_fri_binius::FriProof,
@@ -89,44 +90,71 @@ fn build_trace_from_proof(
     (RowMajorMatrix::new(values, WIDTH), public)
 }
 
-struct Cfg { pcs: BinaryPcs<F, E, M, ME> }
+struct Cfg {
+    pcs: BinaryPcs<F, E, M, ME>,
+}
 
 impl MultiStarkConfig for Cfg {
-    type Val = F; type Challenge = E; type Challenger = Ch;
+    type Val = F;
+    type Challenge = E;
+    type Challenger = Ch;
     type Pcs = BinaryPcs<F, E, M, ME>;
-    fn pcs(&self) -> &Self::Pcs { &self.pcs }
-    fn min_num_variables(&self) -> usize { 1 }
+    fn pcs(&self) -> &Self::Pcs {
+        &self.pcs
+    }
+    fn min_num_variables(&self) -> usize {
+        1
+    }
     fn build_witness(&self, tables: Vec<Table<F>>) -> p3_sumcheck::layout::Witness<F> {
         SuffixProver::<F, E>::new_witness(tables, 0)
     }
-    fn committed_table<'a>(&self, data: &'a p3_binary_pcs::BinaryPcsProverData<F, E, M>, index: usize) -> &'a Table<F> {
+    fn committed_table<'a>(
+        &self,
+        data: &'a p3_binary_pcs::BinaryPcsProverData<F, E, M>,
+        index: usize,
+    ) -> &'a Table<F> {
         data.table(index)
     }
 }
 
-fn make_ch() -> Ch { Ch::from_hasher(vec![], blake3::byte_hash()) }
+fn make_ch() -> Ch {
+    Ch::from_hasher(vec![], blake3::byte_hash())
+}
 
 fn build_config(arity: usize) -> Cfg {
     let cfg = BinaryPcsConfig::try_new::<F, E>(
         arity,
-        BinaryPcsParams { log_inv_rate: 2, pow_bits: 0, security_level: 40 },
-    ).unwrap();
+        BinaryPcsParams {
+            log_inv_rate: 2,
+            pow_bits: 0,
+            security_level: 40,
+        },
+    )
+    .unwrap();
     let mmcs = Tree::new(
         blake3::FieldHash::new(blake3::byte_hash()),
-        blake3::Compress::new(blake3::byte_hash()), 0,
+        blake3::Compress::new(blake3::byte_hash()),
+        0,
     );
     let round = RoundTree::new(
         blake3::FieldHash::new(blake3::byte_hash()),
-        blake3::Compress::new(blake3::byte_hash()), 0,
+        blake3::Compress::new(blake3::byte_hash()),
+        0,
     );
-    Cfg { pcs: BinaryPcs::new(cfg, M::new(mmcs, 8), ME::for_folding(round, &cfg)).unwrap() }
+    Cfg {
+        pcs: BinaryPcs::new(cfg, M::new(mmcs, 8), ME::for_folding(round, &cfg)).unwrap(),
+    }
 }
 
 #[test]
 #[ignore]
 fn full_pipeline_prove_and_verify() {
     // 1. Generate FRI proof
-    let prover = FriProver::new(FriParams { log_inv_rate: 2, num_queries: 8, pow_bits: 0 });
+    let prover = FriProver::new(FriParams {
+        log_inv_rate: 2,
+        num_queries: 8,
+        pow_bits: 0,
+    });
     let seed = b"3e-verify";
     let evals: Vec<BinaryField128> = (0..32u128)
         .map(|n| BinaryField128::from_le_bytes(n.to_le_bytes()))
@@ -142,8 +170,13 @@ fn full_pipeline_prove_and_verify() {
 
     let arity = (trace_pow2 * WIDTH).next_power_of_two().trailing_zeros() as usize;
     let log_height = trace_pow2.trailing_zeros() as usize;
-    println!("trace {}x{}, arity {}, log_height {}",
-        padded_trace.height(), padded_trace.width(), arity, log_height);
+    println!(
+        "trace {}x{}, arity {}, log_height {}",
+        padded_trace.height(),
+        padded_trace.width(),
+        arity,
+        log_height
+    );
 
     // 3. Setup — retain both pk AND vk
     let config = build_config(arity);
@@ -156,18 +189,26 @@ fn full_pipeline_prove_and_verify() {
     let instance = ProverInstance::new(&air, table, &pk, &public);
     let mut ch_prove = make_ch();
     let start = Instant::now();
-    let proof = prove(&config, ProverInstances::new(vec![instance]), 0, &mut ch_prove).unwrap();
+    let proof = prove(
+        &config,
+        ProverInstances::new(vec![instance]),
+        0,
+        &mut ch_prove,
+    )
+    .unwrap();
     let prove_time = start.elapsed();
-    println!("PROVE: {:?}, ~{} B", prove_time, core::mem::size_of_val(&proof));
+    println!(
+        "PROVE: {:?}, ~{} B",
+        prove_time,
+        core::mem::size_of_val(&proof)
+    );
 
     // 5. Verify with a fresh challenger
     let mut ch_verify = make_ch();
-    let instances = VerifierInstances::new(vec![
-        VerifierInstance::new(&air, &vk, log_height, &public)
-    ]);
+    let instances =
+        VerifierInstances::new(vec![VerifierInstance::new(&air, &vk, log_height, &public)]);
     let start = Instant::now();
-    verify(&config, instances, &proof, 0, &mut ch_verify)
-        .expect("honest proof must verify");
+    verify(&config, instances, &proof, 0, &mut ch_verify).expect("honest proof must verify");
     let verify_time = start.elapsed();
     println!("VERIFY: {:?}", verify_time);
 
@@ -180,7 +221,11 @@ fn full_pipeline_prove_and_verify() {
 #[test]
 #[ignore]
 fn tampered_fri_proof_fails_verify() {
-    let prover = FriProver::new(FriParams { log_inv_rate: 2, num_queries: 8, pow_bits: 0 });
+    let prover = FriProver::new(FriParams {
+        log_inv_rate: 2,
+        num_queries: 8,
+        pow_bits: 0,
+    });
     let seed = b"3e-verify-tamper";
     let evals: Vec<BinaryField128> = (0..32u128)
         .map(|n| BinaryField128::from_le_bytes(n.to_le_bytes()))
@@ -213,19 +258,25 @@ fn tampered_fri_proof_fails_verify() {
     let instance = ProverInstance::new(&air, table, &pk, &public);
     let mut ch_prove = make_ch();
     let prove_result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        prove(&config, ProverInstances::new(vec![instance]), 0, &mut ch_prove)
+        prove(
+            &config,
+            ProverInstances::new(vec![instance]),
+            0,
+            &mut ch_prove,
+        )
     }));
 
     match prove_result {
         Ok(Ok(proof)) => {
             // Prover emitted a proof; verifier must reject
             let mut ch_verify = make_ch();
-            let instances = VerifierInstances::new(vec![
-                VerifierInstance::new(&air, &vk, log_height, &public)
-            ]);
+            let instances =
+                VerifierInstances::new(vec![VerifierInstance::new(&air, &vk, log_height, &public)]);
             let verify_result = verify(&config, instances, &proof, 0, &mut ch_verify);
-            assert!(verify_result.is_err(),
-                "tampered FRI proof must fail verify (prover emitted proof)");
+            assert!(
+                verify_result.is_err(),
+                "tampered FRI proof must fail verify (prover emitted proof)"
+            );
             println!("PASS: prover emitted, verifier rejected");
         }
         Ok(Err(_)) | Err(_) => {

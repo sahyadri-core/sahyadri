@@ -144,6 +144,8 @@ pub enum Version {
     ScriptHash = 8,
     /// Dilithium3 post-quantum: version 2, payload is 20-byte SHA256 hash of the full Dilithium public key
     PubKeyDilithium = 129,
+    /// Pure signatureless 32-byte Poseidon2 address (Bech32m leading 's')
+    SignaturelessStark = 130,
 }
 
 impl TryFrom<&str> for Version {
@@ -155,6 +157,7 @@ impl TryFrom<&str> for Version {
             "PubKeyECDSA" => Ok(Version::PubKeyECDSA),
             "ScriptHash" => Ok(Version::ScriptHash),
             "PubKeyDilithium" => Ok(Version::PubKeyDilithium),
+            "SignaturelessStark" => Ok(Version::SignaturelessStark),
             _ => Err(AddressError::InvalidVersionString(value.to_owned())),
         }
     }
@@ -167,6 +170,7 @@ impl Version {
             Version::PubKeyECDSA => 33,
             Version::ScriptHash => 32,
             Version::PubKeyDilithium => 20,
+            Version::SignaturelessStark => 32,
         }
     }
 }
@@ -180,6 +184,7 @@ impl TryFrom<u8> for Version {
             1 => Ok(Version::PubKeyECDSA),
             8 => Ok(Version::ScriptHash),
             129 => Ok(Version::PubKeyDilithium),
+            130 => Ok(Version::SignaturelessStark),
             _ => Err(AddressError::InvalidVersion(value)),
         }
     }
@@ -192,6 +197,7 @@ impl Display for Version {
             Version::PubKeyECDSA => write!(f, "PubKeyECDSA"),
             Version::ScriptHash => write!(f, "ScriptHash"),
             Version::PubKeyDilithium => write!(f, "PubKeyDilithium"),
+            Version::SignaturelessStark => write!(f, "SignaturelessStark"),
         }
     }
 }
@@ -209,7 +215,7 @@ pub type PayloadVec = SmallVec<[u8; PAYLOAD_VECTOR_SIZE]>;
 ///
 /// @category Address
 #[derive(PartialEq, Eq, PartialOrd, Ord, Clone, Hash, CastFromJs)]
-#[wasm_bindgen(inspectable)]
+#[wasm_bindgen]
 pub struct Address {
     #[wasm_bindgen(skip)]
     pub prefix: Prefix,

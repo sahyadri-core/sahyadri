@@ -1,15 +1,13 @@
 // Tests for the single-permutation bound Poseidon2 STARK.
 
 use p3_field::PrimeCharacteristicRing;
-use p3_goldilocks::{Poseidon2Goldilocks, Goldilocks};
+use p3_goldilocks::{Goldilocks, Poseidon2Goldilocks};
 use p3_symmetric::Permutation;
 use rand::rngs::Xoshiro256PlusPlus;
 use rand::SeedableRng;
 
 use sahyadri_plonky3::config::build_stark_config;
-use sahyadri_plonky3::smt_stark::poseidon2_bound::{
-    prove_single_bound, verify_single_bound,
-};
+use sahyadri_plonky3::smt_stark::poseidon2_bound::{prove_single_bound, verify_single_bound};
 
 type F = Goldilocks;
 

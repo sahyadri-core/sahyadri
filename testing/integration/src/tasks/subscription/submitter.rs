@@ -8,7 +8,7 @@ use rand_distr::{Distribution, Exp};
 use sahyadri_addresses::Address;
 use sahyadri_core::warn;
 use sahyadri_grpc_client::GrpcClient;
-use sahyadri_notify::scope::{Scope, RegistryChangedScope};
+use sahyadri_notify::scope::{RegistryChangedScope, Scope};
 use sahyadri_rpc_core::api::rpc::RpcApi;
 use sahyadri_utils::{channel::Channel, triggers::SingleTrigger};
 use std::{cmp::max, collections::HashMap, sync::Arc, time::Duration};

@@ -63,20 +63,17 @@ fn prove_extraction_air_whir() {
     public.extend_from_slice(&valid_row[34..34 + 15]);
 
     // Duplicate row to fill 512 x 512.
-    let values: Vec<F> = (0..height).flat_map(|_| valid_row.iter().copied()).collect();
+    let values: Vec<F> = (0..height)
+        .flat_map(|_| valid_row.iter().copied())
+        .collect();
     let trace = RowMajorMatrix::new(values, width);
 
     let log_trace_height = 9usize; // 2^9 = 512 rows
     let arity = 18usize; // log2(512 * 512) // 2^9 = 512 rows
 
     let spec = BinaryNativeVerifierSpec {
-        main: BinaryNativeWhirPcsParameters::<F>::new(
-            arity,
-            protocol(),
-            ByteHash::Keccak256,
-            0,
-        )
-        .expect("pcs parameters"),
+        main: BinaryNativeWhirPcsParameters::<F>::new(arity, protocol(), ByteHash::Keccak256, 0)
+            .expect("pcs parameters"),
         preprocessed: None,
         transcript_hash: ByteHash::Keccak256,
         initial_bytes: b"day4-extraction-v1".to_vec(),
@@ -98,9 +95,7 @@ fn prove_extraction_air_whir() {
 
     let expected: Vec<Vec<F>> = vec![public];
     let proof = prover.prove(&expected, vec![trace]).expect("prove");
-    let _checked = authority
-        .verify_native(&proof, &expected)
-        .expect("verify");
+    let _checked = authority.verify_native(&proof, &expected).expect("verify");
 
     println!("SUCCESS: single ExtractionAir WHIR proof round-tripped");
 }

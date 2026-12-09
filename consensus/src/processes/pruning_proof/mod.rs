@@ -15,15 +15,14 @@ use parking_lot::{Mutex, RwLock};
 use rocksdb::WriteBatch;
 
 use sahyadri_consensus_core::{
-    BlockHashMap, BlockHashSet, BlockLevel, HashMapCustomHasher, KType,
-    blockhash::{self, BlockHashExtensions},
+    BlockHashMap, BlockHashSet, BlockLevel, HashMapCustomHasher, blockhash,
     errors::{
         consensus::{ConsensusError, ConsensusResult},
         pruning::{PruningImportError, PruningImportResult},
     },
     header::Header,
     pruning::{PruningPointProof, PruningPointTrustedData},
-    trusted::{TrustedHeader, TrustedSahyadriConsensusData},
+    trusted::{ExternalAshwaConsensusData, ExternalSahyadriConsensusData, TrustedHeader},
 };
 use sahyadri_core::info;
 use sahyadri_database::prelude::StoreResultExt;
@@ -33,39 +32,36 @@ use thiserror::Error;
 
 use crate::{
     consensus::{
-        services::{DbDagTraversalManager, DbParentsManager, DbSahyadriConsensusManager, DbWindowManager},
+        services::{DbDagTraversalManager, DbParentsManager},
         storage::ConsensusStorage,
     },
     model::{
         services::reachability::MTReachabilityService,
         stores::{
             DB,
+            ashwa_consensus::{AshwaConsensusStoreReader, DbAshwaConsensusStore},
+            ashwa_metrics::AshwaMetricsStoreReader,
+            ashwa_ordered_mergeset::DbAshwaOrderedMergesetStore,
+            ashwa_relations::DbAshwaRelationsStore,
             depth::DbDepthStore,
             headers::{DbHeadersStore, HeaderStore, HeaderStoreReader},
             headers_selected_tip::DbHeadersSelectedTipStore,
-            past_pruning_points::{DbPastPruningPointsStore, PastPruningPointsStore},
+            past_pruning_points::{DbPastPruningPointsStore, PastPruningPointsStoreReader},
             pruning::{DbPruningStore, PruningStoreReader},
             pruning_meta::PruningMetaStores,
-            pruning_samples::{DbPruningSamplesStore, PruningSamplesStore},
+            pruning_samples::{DbPruningSamplesStore, PruningSamplesStoreReader},
             reachability::DbReachabilityStore,
             relations::{DbRelationsStore, RelationsStoreReader},
-            sahyadri_consensus::{DbSahyadriConsensusStore, SahyadriConsensusStoreReader},
             selected_chain::DbSelectedChainStore,
             tips::DbTipsStore,
             virtual_state::{VirtualStateStoreReader, VirtualStores},
         },
     },
-    processes::window::WindowType,
 };
-
-use super::window::WindowManager;
 
 /// Pruning proof manager internal errors
 #[derive(Error, Debug)]
 enum ProofInternalError {
-    #[error("block at depth error: {0}")]
-    BlockAtDepth(String),
-
     #[error("missing headers to build proof: {0}")]
     NotEnoughHeadersToBuildProof(String),
 }
@@ -91,7 +87,10 @@ pub struct PruningProofManager {
     reachability_store: Arc<RwLock<DbReachabilityStore>>,
     reachability_relations_store: Arc<RwLock<DbRelationsStore>>,
     reachability_service: MTReachabilityService<DbReachabilityStore>,
-    sahyadri_consensus_store: Arc<DbSahyadriConsensusStore>,
+    ashwa_consensus_store: Arc<DbAshwaConsensusStore>,
+    ashwa_ordered_mergeset_store: Arc<DbAshwaOrderedMergesetStore>,
+    ashwa_metrics_store: Arc<crate::model::stores::ashwa_metrics::DbAshwaMetricsStore>,
+    ashwa_relations_store: Arc<DbAshwaRelationsStore>,
     relations_store: Arc<RwLock<DbRelationsStore>>,
     pruning_point_store: Arc<RwLock<DbPruningStore>>,
     past_pruning_points_store: Arc<DbPastPruningPointsStore>,
@@ -103,9 +102,10 @@ pub struct PruningProofManager {
     pruning_samples_store: Arc<DbPruningSamplesStore>,
     _pruning_meta_stores: Arc<RwLock<PruningMetaStores>>,
 
-    sahyadri_consensus_manager: DbSahyadriConsensusManager,
     traversal_manager: DbDagTraversalManager,
-    window_manager: DbWindowManager,
+    // ASHWA_PRUNING_COVER_SHADOW_V3: diagnostic-only comparison.
+    ashwa_daa_engine: crate::processes::ashwa::daa::AshwaDaaEngine,
+    ashwa_daa_params: crate::processes::ashwa::daa::AshwaDaaParams,
     parents_manager: DbParentsManager,
 
     cached_proof: Mutex<Option<CachedPruningPointData<PruningPointProof>>>,
@@ -115,7 +115,7 @@ pub struct PruningProofManager {
     genesis_hash: Hash,
     pruning_proof_m: u64,
     anticone_finalization_depth: u64,
-    sahyadri_consensus_k: KType,
+    ashwa_chain_context_depth: usize,
     skip_proof_of_work: bool,
 
     is_consensus_exiting: Arc<AtomicBool>,
@@ -128,14 +128,14 @@ impl PruningProofManager {
         storage: &Arc<ConsensusStorage>,
         parents_manager: DbParentsManager,
         reachability_service: MTReachabilityService<DbReachabilityStore>,
-        sahyadri_consensus_manager: DbSahyadriConsensusManager,
         traversal_manager: DbDagTraversalManager,
-        window_manager: DbWindowManager,
+        ashwa_daa_engine: crate::processes::ashwa::daa::AshwaDaaEngine,
+        ashwa_daa_params: crate::processes::ashwa::daa::AshwaDaaParams,
         max_block_level: BlockLevel,
         genesis_hash: Hash,
         pruning_proof_m: u64,
         anticone_finalization_depth: u64,
-        sahyadri_consensus_k: KType,
+        ashwa_chain_context_depth: usize,
         skip_proof_of_work: bool,
         is_consensus_exiting: Arc<AtomicBool>,
     ) -> Self {
@@ -145,7 +145,10 @@ impl PruningProofManager {
             reachability_store: storage.reachability_store.clone(),
             reachability_relations_store: storage.reachability_relations_store.clone(),
             reachability_service,
-            sahyadri_consensus_store: storage.sahyadri_consensus_store.clone(),
+            ashwa_consensus_store: storage.ashwa_consensus_store.clone(),
+            ashwa_ordered_mergeset_store: storage.ashwa_ordered_mergeset_store.clone(),
+            ashwa_metrics_store: storage.ashwa_metrics_store.clone(),
+            ashwa_relations_store: storage.ashwa_relations_store.clone(),
             relations_store: storage.relations_store.clone(),
             pruning_point_store: storage.pruning_point_store.clone(),
             _pruning_meta_stores: storage.pruning_meta_stores.clone(),
@@ -157,9 +160,9 @@ impl PruningProofManager {
             depth_store: storage.depth_store.clone(),
             pruning_samples_store: storage.pruning_samples_store.clone(),
 
-            sahyadri_consensus_manager,
             traversal_manager,
-            window_manager,
+            ashwa_daa_engine,
+            ashwa_daa_params,
             parents_manager,
 
             cached_proof: Mutex::new(None),
@@ -169,7 +172,7 @@ impl PruningProofManager {
             genesis_hash,
             pruning_proof_m,
             anticone_finalization_depth,
-            sahyadri_consensus_k,
+            ashwa_chain_context_depth,
             skip_proof_of_work,
 
             is_consensus_exiting,
@@ -177,42 +180,134 @@ impl PruningProofManager {
     }
 
     pub fn import_pruning_points(&self, pruning_points: &[Arc<Header>]) -> PruningImportResult<()> {
-        let unique_count = pruning_points.iter().map(|h| h.hash).unique().count();
-        if unique_count < pruning_points.len() {
+        if pruning_points.is_empty() {
+            return Err(PruningImportError::PruningProofNotEnoughHeaders);
+        }
+
+        let unique_count = pruning_points.iter().map(|header| header.hash).collect::<std::collections::HashSet<_>>().len();
+
+        if unique_count != pruning_points.len() {
             return Err(PruningImportError::DuplicatedPastPruningPoints(pruning_points.len() - unique_count));
         }
-        for (i, header) in pruning_points.iter().enumerate() {
-            self.past_pruning_points_store.set(i as u64, header.hash).unwrap();
 
-            if i > 0 {
-                let prev_blue_score = pruning_points[i - 1].blue_score;
-                // This is a sufficient condition for running expected pruning point algo (v2)
-                // over blocks B s.t. pruning point ∈ chain(B) w/o a risk of not converging
-                if prev_blue_score >= header.blue_score {
-                    return Err(PruningImportError::InconsistentPastPruningPoints(i - 1, i, prev_blue_score, header.blue_score));
+        if pruning_points[0].hash != self.genesis_hash {
+            return Err(PruningImportError::WrongPointedPruningPoint);
+        }
+
+        let genesis = pruning_points[0].hash;
+
+        let genesis_consensus =
+            self.ashwa_consensus_store.get_data(genesis).map_err(|_| PruningImportError::AshwaConsensusMismatch(genesis))?;
+
+        let genesis_metrics =
+            self.ashwa_metrics_store.get_metrics(genesis).map_err(|_| PruningImportError::AshwaConsensusMismatch(genesis))?;
+
+        if genesis_consensus.chain_parent().is_some() || genesis_metrics.dag_score != 0 {
+            return Err(PruningImportError::AshwaConsensusMismatch(genesis));
+        }
+
+        let mut scores = Vec::with_capacity(pruning_points.len());
+        let mut missing_points = Vec::new();
+        let mut missing_samples = Vec::new();
+        let mut missing_headers = Vec::new();
+        let mut history_has_gap = false;
+
+        for (index, header) in pruning_points.iter().enumerate() {
+            let hash = header.hash;
+
+            let consensus_data =
+                self.ashwa_consensus_store.get_data(hash).map_err(|_| PruningImportError::AshwaConsensusMismatch(hash))?;
+
+            let metrics = self.ashwa_metrics_store.get_metrics(hash).map_err(|_| PruningImportError::AshwaConsensusMismatch(hash))?;
+
+            if index > 0 {
+                let previous_hash = pruning_points[index - 1].hash;
+                let previous_score = scores[index - 1];
+
+                if metrics.dag_score <= previous_score {
+                    return Err(PruningImportError::InconsistentPastPruningPointDagScore(
+                        index - 1,
+                        index,
+                        previous_score,
+                        metrics.dag_score,
+                    ));
                 }
-                // Store the i-1 pruning point as the last pruning sample from POV of the i'th pruning point.
-                // If this data is inconsistent, then blocks above the pruning point will fail the expected
-                // pruning point validation performed at are_pruning_points_in_valid_chain
-                self.pruning_samples_store.insert(header.hash, pruning_points[i - 1].hash).unwrap();
+
+                let is_ancestor = crate::processes::ashwa::depth::is_chain_ancestor(previous_hash, hash, |block| {
+                    self.ashwa_consensus_store.get_data(block).map(|data| data.chain_parent()).map_err(|error| format!("{error:?}"))
+                })
+                .map_err(|_| PruningImportError::AshwaConsensusMismatch(hash))?;
+
+                if !is_ancestor {
+                    return Err(PruningImportError::PastPruningPointsNotOnAshwaChain(index - 1, index));
+                }
+
+                match self.pruning_samples_store.pruning_sample_from_pov(hash).optional().unwrap() {
+                    Some(existing) if existing != previous_hash => {
+                        return Err(PruningImportError::WrongPointedPruningPoint);
+                    }
+                    Some(_) => {}
+                    None => missing_samples.push((hash, previous_hash)),
+                }
             }
 
-            if self.headers_store.has(header.hash).unwrap() {
-                continue;
+            if index > 0 && consensus_data.chain_parent().is_none() {
+                return Err(PruningImportError::AshwaConsensusMismatch(hash));
             }
 
-            let block_level = calc_block_level(header, self.max_block_level);
-            self.headers_store.insert(header.hash, header.clone(), block_level).unwrap();
+            scores.push(metrics.dag_score);
+
+            match self.past_pruning_points_store.get(index as u64).optional().unwrap() {
+                Some(existing) if existing == hash && !history_has_gap => {}
+                Some(_) => {
+                    return Err(PruningImportError::WrongPointedPruningPoint);
+                }
+                None => {
+                    history_has_gap = true;
+                    missing_points.push((index as u64, hash));
+                }
+            }
+
+            if !self.headers_store.has(hash).unwrap() {
+                missing_headers.push(header.clone());
+            }
+        }
+
+        // The imported list must extend the existing history, not truncate it.
+        if self.past_pruning_points_store.get(pruning_points.len() as u64).optional().unwrap().is_some() {
+            return Err(PruningImportError::WrongPointedPruningPoint);
+        }
+
+        // Header records are installed only after the complete history has
+        // passed its Ashwa ancestry and DAG-score checks.
+        for header in missing_headers {
+            let block_level = calc_block_level(&header, self.max_block_level);
+
+            self.headers_store.insert(header.hash, header, block_level).unwrap();
         }
 
         let new_pruning_point = pruning_points.last().unwrap().hash;
-        info!("Setting {new_pruning_point} as the staging pruning point");
+
+        let mut batch = WriteBatch::default();
+
+        for (index, hash) in missing_points {
+            self.past_pruning_points_store.insert_batch(&mut batch, index, hash).unwrap();
+        }
+
+        for (hash, sample) in missing_samples {
+            self.pruning_samples_store.insert_batch(&mut batch, hash, sample).unwrap();
+        }
+
+        info!("Setting {} as the staging pruning point", new_pruning_point);
 
         let mut pruning_point_write = self.pruning_point_store.write();
-        let mut batch = WriteBatch::default();
+
         pruning_point_write.set_batch(&mut batch, new_pruning_point, (pruning_points.len() - 1) as u64).unwrap();
+
         pruning_point_write.set_retention_checkpoint(&mut batch, new_pruning_point).unwrap();
+
         pruning_point_write.set_retention_period_root(&mut batch, new_pruning_point).unwrap();
+
         self.db.write(batch).unwrap();
         drop(pruning_point_write);
 
@@ -226,24 +321,48 @@ impl PruningProofManager {
         proof.iter().map(|l| l.len()).sum::<usize>().min((approx_unique_full_levels + 1) * self.pruning_proof_m as usize)
     }
 
-    /// Returns the k + 1 chain blocks below this hash (inclusive). If data is missing
+    /// Returns a bounded Ashwa chain-parent context (inclusive). If data is missing
     /// the search is halted and a partial chain is returned.
     ///
-    /// The returned hashes are guaranteed to have SAHYADRI_CONSENSUS data
-    pub(crate) fn get_sahyadri_consensus_chain_k_depth(&self, hash: Hash, sahyadri_consensus_k: KType) -> Vec<Hash> {
-        let mut hashes = Vec::with_capacity(sahyadri_consensus_k as usize + 1);
+    /// The returned hashes are guaranteed to have Ashwa consensus metadata
+    pub(crate) fn get_ashwa_chain_parent_context(&self, hash: Hash, depth: usize) -> Vec<Hash> {
+        let mut hashes = Vec::with_capacity(depth as usize + 1);
         let mut current = hash;
-        for _ in 0..=sahyadri_consensus_k {
+
+        for _ in 0..=depth {
             hashes.push(current);
-            let Some(parent) = self.sahyadri_consensus_store.get_selected_parent(current).optional().unwrap() else {
+
+            let consensus = self.ashwa_consensus_store.get_data(current).unwrap();
+
+            let Some(parent) = consensus.chain_parent() else {
                 break;
             };
+
             if parent == self.genesis_hash || parent == blockhash::ORIGIN {
                 break;
             }
+
             current = parent;
         }
+
         hashes
+    }
+
+    fn make_trusted_header(&self, header: Arc<Header>) -> TrustedHeader {
+        let hash = header.hash;
+
+        // Deprecated trusted GHOSTDAG payload: keep the wire slot empty.
+        // Ashwa chain-parent metadata below is the authoritative claim.
+        let sahyadri_consensus = ExternalSahyadriConsensusData::default();
+
+        let ashwa_consensus = self
+            .ashwa_consensus_store
+            .get_data(hash)
+            .optional()
+            .unwrap()
+            .map(|data| ExternalAshwaConsensusData::new(data.chain_parent()));
+
+        TrustedHeader::new_with_ashwa(header, sahyadri_consensus, ashwa_consensus)
     }
 
     pub(crate) fn calculate_pruning_point_anticone_and_trusted_data(
@@ -251,76 +370,88 @@ impl PruningProofManager {
         pruning_point: Hash,
         virtual_parents: impl Iterator<Item = Hash>,
     ) -> PruningPointTrustedData {
-        let anticone = self
+        let mut anticone = self
             .traversal_manager
             .anticone(pruning_point, virtual_parents, None)
             .expect("no error is expected when max_traversal_allowed is None");
-        let mut anticone = self.sahyadri_consensus_manager.sort_blocks(anticone);
+
+        // DAG score is strictly increasing along ancestry. Hash provides
+        // a deterministic tie-break between unrelated blocks.
+        anticone.sort_by_key(|hash| {
+            let metrics = self.ashwa_metrics_store.get_metrics(*hash).unwrap();
+            (metrics.dag_score, *hash)
+        });
+
         anticone.insert(0, pruning_point);
 
         let mut daa_window_blocks = BlockHashMap::new();
-        let mut sahyadri_consensus_blocks = BlockHashMap::new();
+        let ashwa_chain_context_depth = self.ashwa_chain_context_depth;
 
-        let sahyadri_consensus_k = self.sahyadri_consensus_k;
-
-        // PRUNE SAFETY: called either via consensus under the prune guard or by the pruning processor (hence no pruning in parallel)
+        // PRUNE SAFETY: this method runs under the pruning guard, so the
+        // underlying DAG and its Ashwa metadata cannot be pruned in parallel.
 
         for anticone_block in anticone.iter().copied() {
-            let sahyadri_consensus = self.sahyadri_consensus_store.get_data(anticone_block).unwrap();
-            let window = self.window_manager.block_window(&sahyadri_consensus, WindowType::DifficultyWindow).unwrap();
-            let cover = self.window_manager.consecutive_cover_for_window(sahyadri_consensus, &window);
+            // Generate the trusted DAA cover from Ashwa, not the legacy
+            // GHOSTDAG difficulty window.
+            let ashwa_window = self
+                .ashwa_daa_engine
+                .build_window(anticone_block, self.ashwa_daa_params)
+                .unwrap_or_else(|error| panic!("cannot build Ashwa DAA window for pruning block {}: {:?}", anticone_block, error));
 
-            for hash in cover {
-                if let Entry::Vacant(e) = daa_window_blocks.entry(hash) {
-                    e.insert(TrustedHeader {
-                        header: self.headers_store.get_header(hash).unwrap(),
-                        sahyadri_consensus: (&*self.sahyadri_consensus_store.get_data(hash).unwrap()).into(),
-                    });
+            let ashwa_cover = self
+                .ashwa_daa_engine
+                .consecutive_cover_for_window(anticone_block, ashwa_window.as_ref(), self.ashwa_daa_params.genesis_hash)
+                .unwrap_or_else(|error| {
+                    panic!("cannot build Ashwa consecutive cover for pruning block {}: {:?}", anticone_block, error)
+                });
+
+            for hash in ashwa_cover {
+                if let Entry::Vacant(entry) = daa_window_blocks.entry(hash) {
+                    entry.insert(self.make_trusted_header(self.headers_store.get_header(hash).unwrap()));
                 }
             }
 
-            let sahyadri_consensus_chain = self.get_sahyadri_consensus_chain_k_depth(anticone_block, sahyadri_consensus_k);
-            for hash in sahyadri_consensus_chain {
-                if let Entry::Vacant(e) = sahyadri_consensus_blocks.entry(hash) {
-                    let sahyadri_consensus = self.sahyadri_consensus_store.get_data(hash).unwrap();
-                    e.insert((&*sahyadri_consensus).into());
+            // Preserve the bounded Ashwa chain-parent header context needed by
+            // trusted-proof verification, but do not attach legacy GHOSTDAG data.
+            let chain = self.get_ashwa_chain_parent_context(anticone_block, ashwa_chain_context_depth);
 
-                    // We fill `sahyadri_consensus_blocks` only for sahyadrid-go legacy reasons, but the real set we
-                    // send is `daa_window_blocks` which represents the full trusted sub-DAG in the antifuture
-                    // of the pruning point which sahyadrid-rust nodes expect to get when synced with headers proof
-                    if let Entry::Vacant(e) = daa_window_blocks.entry(hash) {
-                        e.insert(TrustedHeader {
-                            header: self.headers_store.get_header(hash).unwrap(),
-                            sahyadri_consensus: (&*sahyadri_consensus).into(),
-                        });
-                    }
+            for hash in chain {
+                if let Entry::Vacant(entry) = daa_window_blocks.entry(hash) {
+                    entry.insert(self.make_trusted_header(self.headers_store.get_header(hash).unwrap()));
                 }
             }
         }
 
-        // We traverse the DAG in the past of the pruning point and its anticone in order to make sure
-        // that the sub-DAG we share (which contains the union of DAA windows), is contiguous and includes
-        // all blocks between the pruning point and the DAA window blocks. This is crucial for the syncee
-        // to be able to build full reachability data of the sub-DAG and to actually validate that only the
-        // claimed anticone is indeed the pp anticone and all the rest of the blocks are in the pp past.
+        // Complete the trusted sub-DAG between the anticone and the Ashwa
+        // DAA cover. DAG score is monotonic along every ancestor edge, so
+        // ancestors below the minimum trusted score cannot lead back into
+        // the trusted cover.
+        let minimum_dag_score = daa_window_blocks
+            .keys()
+            .map(|hash| self.ashwa_metrics_store.get_metrics(*hash).unwrap().dag_score)
+            .min()
+            .expect("Ashwa trusted DAA cover must not be empty");
 
-        // We use the min blue-work in order to identify where the traversal can halt
-        let min_blue_work = daa_window_blocks.values().map(|th| th.header.blue_work).min().expect("non empty");
         let mut queue = VecDeque::from_iter(anticone.iter().copied());
-        let mut visited = BlockHashSet::from_iter(queue.iter().copied().chain(std::iter::once(blockhash::ORIGIN))); // Mark origin as visited to avoid processing it
+
+        let mut visited = BlockHashSet::from_iter(queue.iter().copied().chain(std::iter::once(blockhash::ORIGIN)));
+
         while let Some(current) = queue.pop_front() {
-            if let Entry::Vacant(e) = daa_window_blocks.entry(current) {
-                let header = self.headers_store.get_header(current).unwrap();
-                if header.blue_work < min_blue_work {
+            if let Entry::Vacant(entry) = daa_window_blocks.entry(current) {
+                let metrics = self.ashwa_metrics_store.get_metrics(current).unwrap();
+
+                if metrics.dag_score < minimum_dag_score {
                     continue;
                 }
-                let sahyadri_consensus = (&*self.sahyadri_consensus_store.get_data(current).unwrap()).into();
-                e.insert(TrustedHeader { header, sahyadri_consensus });
+
+                let header = self.headers_store.get_header(current).unwrap();
+                entry.insert(self.make_trusted_header(header));
             }
 
-            // The relation store signifies precisely the node's contiguous Dag segment -
-            // direct parents not included in it are not taken into account in the bfs traversal
+            // Follow the stored contiguous DAG relations. A parent omitted
+            // from this segment is not part of this reachability traversal.
             let known_parents = self.relations_store.read().get_parents(current).unwrap();
+
             for parent in known_parents.iter().copied() {
                 if visited.insert(parent) {
                     queue.push_back(parent);
@@ -331,10 +462,7 @@ impl PruningProofManager {
         PruningPointTrustedData {
             anticone,
             daa_window_blocks: daa_window_blocks.into_values().collect_vec(),
-            sahyadri_consensus_blocks: sahyadri_consensus_blocks
-                .into_iter()
-                .map(|(hash, sahyadri_consensus)| TrustedSahyadriConsensusData { hash, sahyadri_consensus })
-                .collect_vec(),
+            sahyadri_consensus_blocks: Vec::new(),
         }
     }
 
@@ -366,10 +494,13 @@ impl PruningProofManager {
         }
 
         let virtual_state = self.virtual_stores.read().state.get().unwrap();
-        let pp_bs = self.headers_store.get_blue_score(pp).unwrap();
+        let pp_dag_score = self.ashwa_metrics_store.get_metrics(pp).unwrap().dag_score;
 
         // The anticone is considered final only if the pruning point is at sufficient depth from virtual
-        if virtual_state.sahyadri_consensus_data.blue_score >= pp_bs + self.anticone_finalization_depth {
+        if pp_dag_score
+            .checked_add(self.anticone_finalization_depth)
+            .is_some_and(|required| virtual_state.ashwa_consensus_data.dag_score >= required)
+        {
             let anticone = Arc::new(self.calculate_pruning_point_anticone_and_trusted_data(pp, virtual_state.parents.iter().copied()));
             cache_lock.replace(CachedPruningPointData { pruning_point: pp, data: anticone.clone() });
             Ok(anticone)
@@ -378,33 +509,3 @@ impl PruningProofManager {
         }
     }
 }
-
-trait SahyadriConsensusReaderExt
-where
-    Self: SahyadriConsensusStoreReader,
-{
-    /// Extension method to get the block at blue depth `depth` from `high` via this store reader. Used by build and validate.
-    fn block_at_depth(&self, high: Hash, depth: u64) -> Result<Hash, ProofInternalError> {
-        let high_gd = self
-            .get_compact_data(high)
-            .map_err(|err| ProofInternalError::BlockAtDepth(format!("high: {high}, depth: {depth}, {err}")))?;
-        let mut current_gd = high_gd;
-        let mut current = high;
-        while current_gd.blue_score + depth >= high_gd.blue_score {
-            if current_gd.selected_parent.is_origin() {
-                break;
-            }
-            let prev = current;
-            current = current_gd.selected_parent;
-            current_gd = self.get_compact_data(current).map_err(|err| {
-                ProofInternalError::BlockAtDepth(format!(
-                    "high: {}, depth: {}, current: {}, high blue score: {}, current blue score: {}, {}",
-                    high, depth, prev, high_gd.blue_score, current_gd.blue_score, err
-                ))
-            })?;
-        }
-        Ok(current)
-    }
-}
-
-impl<T: SahyadriConsensusStoreReader> SahyadriConsensusReaderExt for T {}

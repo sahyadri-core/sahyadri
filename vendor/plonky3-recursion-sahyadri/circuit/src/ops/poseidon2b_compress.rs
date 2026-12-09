@@ -17,9 +17,9 @@ use p3_poseidon2b::poseidon2b_permutation;
 
 use crate::builder::{CircuitBuilderError, NonPrimitiveOperationData};
 use crate::errors::CircuitError;
-use crate::ops::keccak_perm::{limb_fn, LimbFn};
+use crate::ops::keccak_perm::{LimbFn, limb_fn};
 use crate::ops::{
-    ExecutionContext, NpoConfig, NpoTypeId, NonPrimitiveExecutor, Op, OpStateMap,
+    ExecutionContext, NonPrimitiveExecutor, NpoConfig, NpoTypeId, Op, OpStateMap,
     PreprocessedWriter,
 };
 use crate::tables::{NonPrimitiveTrace, TraceGeneratorFn};
@@ -123,22 +123,20 @@ impl<F: Field + Send + Sync + 'static> NonPrimitiveExecutor<F> for Poseidon2bCom
         for i in 0..8 {
             let va = ctx.get_witness(inputs[0][i])?;
             let vb = ctx.get_witness(inputs[0][8 + i])?;
-            let la = (self.limb_fn)(&va).ok_or_else(|| {
-                CircuitError::InvalidNonPrimitiveOpInput {
+            let la =
+                (self.limb_fn)(&va).ok_or_else(|| CircuitError::InvalidNonPrimitiveOpInput {
                     op: self.op_type.clone(),
                     witness_id: inputs[0][i],
                     expected: "a base-field integer below 2^16",
                     got: alloc::string::ToString::to_string(&va),
-                }
-            })?;
-            let lb = (self.limb_fn)(&vb).ok_or_else(|| {
-                CircuitError::InvalidNonPrimitiveOpInput {
+                })?;
+            let lb =
+                (self.limb_fn)(&vb).ok_or_else(|| CircuitError::InvalidNonPrimitiveOpInput {
                     op: self.op_type.clone(),
                     witness_id: inputs[0][8 + i],
                     expected: "a base-field integer below 2^16",
                     got: alloc::string::ToString::to_string(&vb),
-                }
-            })?;
+                })?;
             a_bytes[2 * i] = (la & 0xFF) as u8;
             a_bytes[2 * i + 1] = ((la >> 8) & 0xFF) as u8;
             b_bytes[2 * i] = (lb & 0xFF) as u8;

@@ -16,20 +16,20 @@ use std::sync::Arc;
 use sahyadri_consensus_core::model::sync_wave::{
     SyncWaveDidState, SyncWaveFlashEntry, SyncWaveMetadata, SyncWaveNode, SyncWaveSnapshot, SyncWaveState,
 };
-use sahyadri_consensus_core::Hash;
+use sahyadri_consensus_core::{tx::ScriptPublicKey, Hash};
 use sahyadri_database::prelude::StoreError;
-use sahyadri_smt::{Node as SmtNode, NodeStore as SmtNodeStoreTrait, H256};
 use sahyadri_smt::EMPTY as SMT_EMPTY;
+use sahyadri_smt::{Node as SmtNode, NodeStore as SmtNodeStoreTrait, H256};
 
+use crate::model::stores::account_roots::AccountRootsStore;
+use crate::model::stores::account_states::{AccountStatesStore, AccountStatesStoreReader, DbAccountStatesStore};
+use crate::model::stores::account_store::{AccountState, AccountStore, DbAccountStore, FlashEntry};
+use crate::model::stores::did_states::{DbDidStatesStore, DidStatesStore, DidStatesStoreReader};
 use crate::model::stores::did_store::DidDocument;
-use crate::model::stores::did_states::{DbDidStatesStore, DidStatesStoreReader};
-use crate::pipeline::virtual_processor::did_changes::{
-    did_content_hash, did_key_hash,
-};
-use crate::model::stores::account_states::{AccountStatesStoreReader, DbAccountStatesStore};
-use crate::model::stores::account_store::{AccountState, FlashEntry};
 use crate::model::stores::headers::{DbHeadersStore, HeaderStoreReader};
-use crate::model::stores::smt_nodes::{h256_to_hash, hash_to_h256, DbSmtNodeStore, DbSmtNodeStoreBase};
+use crate::model::stores::proof_roots::{DbProofRootsStore, ProofRootsStoreReader};
+use crate::model::stores::smt_nodes::{h256_to_hash, hash_to_h256, DbSmtNodeStore, DbSmtNodeStoreBase, SmtNodeStore};
+use crate::pipeline::virtual_processor::did_changes::{did_content_hash, did_key_hash};
 
 // ═══════════════════════════════════════════════════════════════
 // Errors
@@ -37,7 +37,6 @@ use crate::model::stores::smt_nodes::{h256_to_hash, hash_to_h256, DbSmtNodeStore
 
 pub use sahyadri_consensus_core::model::sync_wave::SyncWaveError;
 pub type SyncWaveResult<T> = Result<T, SyncWaveError>;
-
 
 /// Local helper: convert a `StoreError` into a `SyncWaveError`.
 ///
@@ -61,15 +60,14 @@ pub const DEFAULT_CHUNK_SIZE: u32 = 2048;
 pub struct SyncWaveExporter {
     pub smt_nodes_store: Arc<DbSmtNodeStore>,
     pub account_states_store: Arc<DbAccountStatesStore>,
+    pub account_store: Arc<DbAccountStore>,
     pub did_states_store: Arc<DbDidStatesStore>,
     pub account_roots_store: Arc<crate::model::stores::account_roots::DbAccountRootsStore>,
     pub headers_store: Arc<DbHeadersStore>,
+    pub proof_roots_store: Option<Arc<DbProofRootsStore>>,
 }
 
-fn consume_leaf_value(
-    remaining: &mut HashMap<H256, u64>,
-    state_hash: Hash,
-) -> SyncWaveResult<()> {
+fn consume_leaf_value(remaining: &mut HashMap<H256, u64>, state_hash: Hash) -> SyncWaveResult<()> {
     let leaf_hash = hash_to_h256(state_hash);
     match remaining.get_mut(&leaf_hash) {
         Some(count) if *count > 0 => {
@@ -87,6 +85,7 @@ impl SyncWaveExporter {
     pub fn new(
         smt_nodes_store: Arc<DbSmtNodeStore>,
         account_states_store: Arc<DbAccountStatesStore>,
+        account_store: Arc<DbAccountStore>,
         did_states_store: Arc<DbDidStatesStore>,
         account_roots_store: Arc<crate::model::stores::account_roots::DbAccountRootsStore>,
         headers_store: Arc<DbHeadersStore>,
@@ -94,10 +93,50 @@ impl SyncWaveExporter {
         Self {
             smt_nodes_store,
             account_states_store,
+            account_store,
             did_states_store,
             account_roots_store,
             headers_store,
+            proof_roots_store: None,
         }
+    }
+
+    pub fn with_proof_roots_store(mut self, proof_roots_store: Arc<DbProofRootsStore>) -> Self {
+        self.proof_roots_store = Some(proof_roots_store);
+        self
+    }
+
+    /// Verify the optional O(1) `ChainProofWire` attached to `metadata` against a locally pinned
+    /// trusted verifier artifact.
+    pub fn verify_chain_proof(
+        metadata: &SyncWaveMetadata,
+        pinned_verifier_artifact: &[u8],
+    ) -> SyncWaveResult<sahyadri_plonky3::chain_recursion::RecursiveChainStatement> {
+        let bytes = metadata
+            .chain_proof_wire
+            .as_deref()
+            .ok_or_else(|| SyncWaveError::ChainProofInvalid("metadata missing O(1) chain_proof_wire".into()))?;
+        let wire = sahyadri_plonky3::chain_recursion::ChainProofWire::from_bytes(bytes).map_err(SyncWaveError::ChainProofInvalid)?;
+        wire.verify_against_pinned(pinned_verifier_artifact).map_err(SyncWaveError::ChainProofInvalid)?;
+        if Hash::from_bytes(wire.statement.block_hash_end) != metadata.block_hash {
+            return Err(SyncWaveError::ChainProofInvalid("chain proof tip block hash does not match SyncWave metadata".into()));
+        }
+        if wire.statement.depth_start.checked_add(wire.statement.step_count) != Some(wire.statement.depth_end) {
+            return Err(SyncWaveError::ChainProofInvalid("chain proof depth_start + step_count does not equal depth_end".into()));
+        }
+        if wire.statement.order_tag != crate::pipeline::virtual_processor::chain_proof::LINK_ORDER_ASHWA {
+            return Err(SyncWaveError::ChainProofInvalid("chain proof uses the wrong selected-chain order tag".into()));
+        }
+        if wire.statement.block_hash_end != metadata.block_hash.as_bytes() {
+            return Err(SyncWaveError::ChainProofInvalid("chain proof tip block hash does not match SyncWave metadata".into()));
+        }
+        if wire.statement.step_count == 0
+            || wire.statement.depth_end == 0
+            || wire.statement.depth_start.checked_add(wire.statement.step_count) != Some(wire.statement.depth_end)
+        {
+            return Err(SyncWaveError::ChainProofInvalid("chain proof has invalid depth/step_count endpoints".into()));
+        }
+        Ok(wire.statement)
     }
 
     // ─────────────────────────────────────────────────────────────
@@ -105,10 +144,7 @@ impl SyncWaveExporter {
     // ─────────────────────────────────────────────────────────────
 
     pub fn export(&self, block_hash: Hash) -> SyncWaveResult<SyncWaveSnapshot> {
-        let header = self
-            .headers_store
-            .get_header(block_hash)
-            .map_err(|_| SyncWaveError::HeaderNotFound(block_hash))?;
+        let header = self.headers_store.get_header(block_hash).map_err(|_| SyncWaveError::HeaderNotFound(block_hash))?;
         let root = hash_to_h256(header.account_commitment);
 
         // 1. Walk SMT from root, collect all nodes
@@ -121,17 +157,29 @@ impl SyncWaveExporter {
         let mut did_states: Vec<(Hash, SyncWaveDidState)> = Vec::new();
 
         for node in nodes.values() {
-            if let SyncWaveNode::Leaf { value, .. } = node {
+            if let SyncWaveNode::Leaf { key, value } = node {
                 let state_hash = h256_to_hash(*value);
 
                 if let Ok(state) = self.account_states_store.get(state_hash) {
-                    states.push((state_hash, to_sync_state(&state)));
+                    let account_key_hash = h256_to_hash(*key);
+
+                    let script_public_key = self.account_store.get_script_public_key(account_key_hash).map_err(store_err)?;
+
+                    let recomputed_key = crate::pipeline::virtual_processor::account_changes::account_key_hash(&script_public_key);
+
+                    if recomputed_key != *key {
+                        return Err(SyncWaveError::Store(format!("account key index mismatch for state {state_hash}")));
+                    }
+
+                    states.push((state_hash, to_sync_state(&state, &script_public_key)));
                     continue;
                 }
+
                 if let Ok(doc) = self.did_states_store.get(state_hash) {
                     did_states.push((state_hash, to_sync_did_state(&doc)));
                     continue;
                 }
+
                 return Err(SyncWaveError::MissingNode(*value));
             }
         }
@@ -140,8 +188,16 @@ impl SyncWaveExporter {
         let total_accounts = states.len() as u64;
         let total_did_states = did_states.len() as u64;
         let chunk_size = DEFAULT_CHUNK_SIZE;
-        let total_chunks = ((total_smt_nodes + total_accounts + total_did_states) as u32)
-            .div_ceil(chunk_size);
+        let total_chunks = ((total_smt_nodes + total_accounts + total_did_states) as u32).div_ceil(chunk_size);
+
+        let chain_proof_wire = match self.proof_roots_store.as_ref() {
+            Some(store) => match store.get(block_hash).map_err(store_err)? {
+                Some(entry) => crate::pipeline::virtual_processor::chain_proof::chain_proof_wire_for_sync_wave(&entry.chain_proof)
+                    .map_err(SyncWaveError::ChainProofInvalid)?,
+                None => None,
+            },
+            None => None,
+        };
 
         let metadata = SyncWaveMetadata {
             block_hash,
@@ -152,16 +208,12 @@ impl SyncWaveExporter {
             total_did_states,
             chunk_size,
             total_chunks,
+            chain_proof_wire,
         };
 
         let smt_nodes: Vec<(H256, SyncWaveNode)> = nodes.into_iter().collect();
 
-        Ok(SyncWaveSnapshot {
-            metadata,
-            smt_nodes,
-            account_states: states,
-            did_states,
-        })
+        Ok(SyncWaveSnapshot { metadata, smt_nodes, account_states: states, did_states })
     }
 
     /// DFS over the SMT, collecting every reachable node into `out`.
@@ -212,8 +264,7 @@ impl SyncWaveExporter {
 
         let root = hash_to_h256(snapshot.metadata.account_root);
 
-        let mut index: HashMap<H256, &SyncWaveNode> =
-            HashMap::with_capacity(snapshot.smt_nodes.len());
+        let mut index: HashMap<H256, &SyncWaveNode> = HashMap::with_capacity(snapshot.smt_nodes.len());
         for (h, node) in &snapshot.smt_nodes {
             if node.hash() != *h {
                 return Err(SyncWaveError::NodeHashMismatch(*h));
@@ -259,10 +310,22 @@ impl SyncWaveExporter {
 
         // Account states
         for (state_hash, state) in &snapshot.account_states {
-            let s = from_sync_state(state);
-            if s.content_hash() != *state_hash {
+            let account_state = from_sync_state(state);
+
+            if account_state.content_hash() != *state_hash {
                 return Err(SyncWaveError::StateHashMismatch(*state_hash));
             }
+
+            let script_public_key = ScriptPublicKey::from_vec(state.script_public_key_version, state.script_public_key.clone());
+
+            let expected_key = crate::pipeline::virtual_processor::account_changes::account_key_hash(&script_public_key);
+
+            let expected_value = hash_to_h256(*state_hash);
+
+            if leaf_key_values.get(&expected_key) != Some(&expected_value) {
+                return Err(SyncWaveError::StateHashMismatch(*state_hash));
+            }
+
             consume_leaf_value(&mut remaining_leaf_values, *state_hash)?;
         }
 
@@ -285,28 +348,20 @@ impl SyncWaveExporter {
         }
 
         if let Some((unmatched_leaf, _)) = remaining_leaf_values.into_iter().next() {
-            return Err(SyncWaveError::StateHashMismatch(
-                h256_to_hash(unmatched_leaf),
-            ));
+            return Err(SyncWaveError::StateHashMismatch(h256_to_hash(unmatched_leaf)));
         }
 
         Ok(())
     }
 
-    fn walk_and_check(
-        hash: H256,
-        index: &HashMap<H256, &SyncWaveNode>,
-        visited: &mut HashMap<H256, ()>,
-    ) -> SyncWaveResult<()> {
+    fn walk_and_check(hash: H256, index: &HashMap<H256, &SyncWaveNode>, visited: &mut HashMap<H256, ()>) -> SyncWaveResult<()> {
         if hash == SMT_EMPTY {
             return Ok(());
         }
         if visited.contains_key(&hash) {
             return Ok(());
         }
-        let node = index
-            .get(&hash)
-            .ok_or(SyncWaveError::DanglingReference(hash))?;
+        let node = index.get(&hash).ok_or(SyncWaveError::DanglingReference(hash))?;
         visited.insert(hash, ());
         if let SyncWaveNode::Branch { left, right } = node {
             Self::walk_and_check(*left, index, visited)?;
@@ -320,46 +375,54 @@ impl SyncWaveExporter {
     // ─────────────────────────────────────────────────────────────
 
     pub fn load(&self, snapshot: &SyncWaveSnapshot) -> SyncWaveResult<()> {
+        // Stage all snapshot records in one RocksDB batch.
+        let mut batch = rocksdb::WriteBatch::default();
+
+        // The in-memory SMT pool is updated only after the DB commit.
+        let mut smt_nodes_for_cache = Vec::with_capacity(snapshot.smt_nodes.len());
+
         // 1. SMT nodes
-        for (h, node) in &snapshot.smt_nodes {
+        for (hash, node) in &snapshot.smt_nodes {
             let smt_node = match node {
-                SyncWaveNode::Leaf { key, value } => SmtNode::Leaf {
-                    key: *key,
-                    value: *value,
-                },
-                SyncWaveNode::Branch { left, right } => SmtNode::Branch {
-                    left: *left,
-                    right: *right,
-                },
+                SyncWaveNode::Leaf { key, value } => SmtNode::Leaf { key: *key, value: *value },
+                SyncWaveNode::Branch { left, right } => SmtNode::Branch { left: *left, right: *right },
             };
-            self.smt_nodes_store
-                .insert_sync(*h, smt_node)
-                .map_err(store_err)?;
+
+            self.smt_nodes_store.insert_batch(&mut batch, *hash, smt_node.clone()).map_err(store_err)?;
+
+            smt_nodes_for_cache.push((*hash, smt_node));
         }
 
-        // 2a. Account states
+        // 2. Account states and account-key identity index
         for (state_hash, state) in &snapshot.account_states {
-            let s = from_sync_state(state);
-            self.account_states_store
-                .insert_sync(*state_hash, &s)
-                .map_err(store_err)?;
+            let account_state = from_sync_state(state);
+
+            self.account_states_store.insert_batch(&mut batch, *state_hash, &account_state).map_err(store_err)?;
+
+            let script_public_key = ScriptPublicKey::from_vec(state.script_public_key_version, state.script_public_key.clone());
+
+            self.account_store.set_batch(&mut batch, &script_public_key, account_state).map_err(store_err)?;
         }
 
-        // 2b. DID states
+        // 3. DID states
         for (state_hash, did_state) in &snapshot.did_states {
             let doc = from_sync_did_state(did_state);
-            self.did_states_store
-                .insert_sync(*state_hash, &doc)
-                .map_err(store_err)?;
+
+            self.did_states_store.insert_batch(&mut batch, *state_hash, &doc).map_err(store_err)?;
         }
 
-        // 3. Account root — keyed by the checkpoint block hash
+        // 4. Checkpoint account root
         self.account_roots_store
-            .insert_sync(
-                snapshot.metadata.block_hash,
-                hash_to_h256(snapshot.metadata.account_root),
-            )
+            .insert_batch(&mut batch, snapshot.metadata.block_hash, hash_to_h256(snapshot.metadata.account_root))
             .map_err(store_err)?;
+
+        // 5. Commit every snapshot record in one DB write.
+        self.account_roots_store.commit_batch(batch).map_err(store_err)?;
+
+        // 6. Publish imported SMT nodes to the in-memory pool after commit.
+        for (hash, node) in smt_nodes_for_cache {
+            self.smt_nodes_store.mem_put(hash, node);
+        }
 
         Ok(())
     }
@@ -369,17 +432,16 @@ impl SyncWaveExporter {
 // Conversions
 // ═══════════════════════════════════════════════════════════════
 
-fn to_sync_state(s: &AccountState) -> SyncWaveState {
+fn to_sync_state(s: &AccountState, spk: &ScriptPublicKey) -> SyncWaveState {
     SyncWaveState {
         balance: s.balance,
         recent_flashes: s
             .recent_flashes
             .iter()
-            .map(|f| SyncWaveFlashEntry {
-                flash_id: f.flash_id,
-                expiry_daa_score: f.expiry_daa_score,
-            })
+            .map(|f| SyncWaveFlashEntry { flash_id: f.flash_id, expiry_daa_score: f.expiry_daa_score })
             .collect(),
+        script_public_key_version: spk.version(),
+        script_public_key: spk.script().to_vec(),
     }
 }
 
@@ -391,11 +453,7 @@ fn from_sync_state(s: &SyncWaveState) -> AccountState {
         recent_flashes: s
             .recent_flashes
             .iter()
-            .map(|f| FlashEntry {
-                flash_id: f.flash_id,
-                expiry_daa_score: f.expiry_daa_score,
-                block_hash: Hash::default(),
-            })
+            .map(|f| FlashEntry { flash_id: f.flash_id, expiry_daa_score: f.expiry_daa_score, block_hash: Hash::default() })
             .collect(),
     }
 }
@@ -437,12 +495,8 @@ fn from_sync_did_state(s: &SyncWaveDidState) -> DidDocument {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use sahyadri_smt::{update, MemStore, EMPTY};
     use sahyadri_consensus_core::model::sync_wave::SyncWaveNode;
-
-    fn test_key(seed: u8) -> H256 {
-        [seed; 32]
-    }
+    use sahyadri_smt::{update, MemStore, EMPTY};
 
     /// Build an in-memory SMT, return (store, root, snapshot).
     fn build_snapshot(num_leaves: u8) -> (MemStore, H256, SyncWaveSnapshot) {
@@ -456,8 +510,13 @@ mod tests {
             let state_hash = state.content_hash();
             let value: H256 = state_hash.as_bytes();
 
-            root = update(&mut smt, root, &test_key(i), Some(value)).unwrap();
-            states_by_hash.insert(state_hash, to_sync_state(&state));
+            // Use a real ScriptPublicKey so the test snapshot's SMT key
+            // is cryptographically bound to the identity carried in SyncWaveState.
+            let script_public_key = ScriptPublicKey::from_vec(0, vec![i]);
+            let account_key = crate::pipeline::virtual_processor::account_changes::account_key_hash(&script_public_key);
+
+            root = update(&mut smt, root, &account_key, Some(value)).unwrap();
+            states_by_hash.insert(state_hash, to_sync_state(&state, &script_public_key));
         }
 
         // Walk the SMT
@@ -478,6 +537,7 @@ mod tests {
                 total_did_states: 0,
                 chunk_size: 2048,
                 total_chunks: 1,
+                chain_proof_wire: None,
             },
             smt_nodes,
             account_states: states,
@@ -486,11 +546,7 @@ mod tests {
         (smt, root, snapshot)
     }
 
-    fn collect_mem<S: SmtNodeStoreTrait>(
-        store: &S,
-        hash: H256,
-        out: &mut HashMap<H256, SyncWaveNode>,
-    ) -> SyncWaveResult<()> {
+    fn collect_mem<S: SmtNodeStoreTrait>(store: &S, hash: H256, out: &mut HashMap<H256, SyncWaveNode>) -> SyncWaveResult<()> {
         if hash == EMPTY {
             return Ok(());
         }
@@ -556,13 +612,7 @@ mod tests {
 
         // Deliberately store the valid document hash under another DID's key.
         let wrong_key = did_key_hash("did:sahyadri:document-a");
-        let root = update(
-            &mut smt,
-            EMPTY,
-            &wrong_key,
-            Some(state_hash.as_bytes()),
-        )
-        .unwrap();
+        let root = update(&mut smt, EMPTY, &wrong_key, Some(state_hash.as_bytes())).unwrap();
 
         let mut nodes = HashMap::new();
         collect_mem(&smt, root, &mut nodes).unwrap();
@@ -578,6 +628,7 @@ mod tests {
                 total_did_states: 1,
                 chunk_size: 2048,
                 total_chunks: 1,
+                chain_proof_wire: None,
             },
             smt_nodes,
             account_states: vec![],
@@ -591,5 +642,98 @@ mod tests {
             ),
             "verifier must reject a DID state stored under another DID's SMT key"
         );
+    }
+
+    #[test]
+    fn test_sync_wave_o1_chain_proof_wire_pinned_verification() {
+        use crate::pipeline::virtual_processor::chain_proof::produce_o1_chain_proof_wire_with_preimages;
+        use sahyadri_plonky3::chain_recursion::block_hash_from_header_preimage;
+
+        // Canonical-layout preimage: block hash is derived from it, never invented.
+        fn preimage(seed: u8, parents: &[[u8; 32]]) -> Vec<u8> {
+            let s = [seed; 32];
+            let mut b = Vec::new();
+            b.extend_from_slice(&1u16.to_le_bytes());
+            b.extend_from_slice(&(u64::from(!parents.is_empty())).to_le_bytes());
+            if !parents.is_empty() {
+                b.extend_from_slice(&(parents.len() as u64).to_le_bytes());
+                for p in parents {
+                    b.extend_from_slice(p);
+                }
+            }
+            for _ in 0..3 {
+                b.extend_from_slice(&s);
+            }
+            b.extend_from_slice(&7u64.to_le_bytes());
+            b.extend_from_slice(&0x1d00ffffu32.to_le_bytes());
+            b.extend_from_slice(&9u64.to_le_bytes());
+            b.extend_from_slice(&11u64.to_le_bytes());
+            b.extend_from_slice(&13u64.to_le_bytes());
+            b.extend_from_slice(&0u64.to_le_bytes());
+            b.extend_from_slice(&s);
+            b
+        }
+        let p1 = preimage(0x11, &[]);
+        let h1 = block_hash_from_header_preimage(&p1);
+        let p2 = preimage(0x22, &[h1]);
+        let h2 = block_hash_from_header_preimage(&p2);
+        let b1 = Hash::from_bytes(h1);
+        let b2 = Hash::from_bytes(h2);
+        let (wire_bytes, pin, end_link, end_depth) =
+            produce_o1_chain_proof_wire_with_preimages(&[(1u8, b1, Vec::new(), p1), (1u8, b2, Vec::new(), p2)])
+                .expect("produce_o1_chain_proof_wire_with_preimages");
+        assert_eq!(end_depth, 2);
+        let archive_wire =
+            sahyadri_plonky3::chain_recursion::ChainProofWire::from_bytes(&wire_bytes).expect("decode chain wire for local archive");
+        let archive = sahyadri_plonky3::chain_recursion::ChainProofArchive {
+            format_version: 1,
+            wire: archive_wire,
+            verifier_artifact: pin.clone(),
+        };
+        let archive_bytes = archive.to_bytes().expect("serialize local archive");
+        assert_eq!(
+            crate::pipeline::virtual_processor::chain_proof::chain_proof_wire_for_sync_wave(&archive_bytes)
+                .expect("convert local archive to peer wire"),
+            Some(wire_bytes.clone()),
+        );
+        assert_eq!(
+            crate::pipeline::virtual_processor::chain_proof::chain_proof_wire_for_sync_wave(b"legacy blob")
+                .expect("legacy blob is not an O1 archive"),
+            None,
+        );
+
+        let meta = SyncWaveMetadata {
+            block_hash: b2,
+            block_height: 2,
+            account_root: Hash::default(),
+            total_smt_nodes: 0,
+            total_accounts: 0,
+            total_did_states: 0,
+            chunk_size: 2048,
+            total_chunks: 0,
+            chain_proof_wire: Some(wire_bytes.clone()),
+        };
+
+        // 1. Valid pin succeeds and matches statement
+        let stmt = SyncWaveExporter::verify_chain_proof(&meta, &pin).expect("valid pin should pass");
+        assert_eq!(stmt.step_count, 2);
+        assert_eq!(stmt.depth_end, 2);
+        assert_eq!(stmt.link_end, end_link);
+        assert_eq!(stmt.block_hash_end, b2.as_bytes());
+
+        // 2. Wrong pin must fail
+        let mut wrong_pin = pin.clone();
+        wrong_pin[0] ^= 0xff;
+        assert!(SyncWaveExporter::verify_chain_proof(&meta, &wrong_pin).is_err());
+
+        // 3. Tampered proof bytes must fail
+        let mut tampered_wire = wire_bytes;
+        let last = tampered_wire.len() - 1;
+        tampered_wire[last] ^= 0x55;
+        let bad_meta = SyncWaveMetadata { chain_proof_wire: Some(tampered_wire), ..meta.clone() };
+        assert!(SyncWaveExporter::verify_chain_proof(&bad_meta, &pin).is_err());
+
+        let wrong_tip_meta = SyncWaveMetadata { block_hash: b1, ..meta };
+        assert!(SyncWaveExporter::verify_chain_proof(&wrong_tip_meta, &pin).is_err());
     }
 }

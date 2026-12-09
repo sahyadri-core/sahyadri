@@ -10,12 +10,8 @@ use p3_uni_stark::Proof;
 
 use sahyadri_plonky3::aggregate::aggregate_pair;
 use sahyadri_plonky3::config::SahyadriStarkConfig;
-use sahyadri_plonky3::sahyadrix_pow::blake3_block::{
-    Blake3BlockAir, blake3_compress_native,
-};
-use sahyadri_plonky3::sahyadrix_pow::blake3_prover::{
-    prove_blake3_block, pack_public_inputs,
-};
+use sahyadri_plonky3::sahyadrix_pow::blake3_block::{blake3_compress_native, Blake3BlockAir};
+use sahyadri_plonky3::sahyadrix_pow::blake3_prover::{pack_public_inputs, prove_blake3_block};
 use sahyadri_plonky3::smt_stark::chain_blob::ChainProofBlob;
 
 #[test]
@@ -40,11 +36,7 @@ fn can_serialize_chain_proof_blob() {
     println!("RecursionOutput built (internal prover type)");
 
     // Extract wire format (BatchStarkProof only — no Arc<CircuitProverData>)
-    let blob = ChainProofBlob {
-        proof: root.0,
-        chain_depth: 1,
-        chain_commitment: [0xABu8; 32],
-    };
+    let blob = ChainProofBlob { proof: root.0, chain_depth: 1, chain_commitment: [0xABu8; 32] };
 
     // Serialize wire format
     let bytes = blob.to_bytes();
@@ -57,8 +49,7 @@ fn can_serialize_chain_proof_blob() {
     // Verify metadata preserved
     assert_eq!(blob.chain_depth, blob2.chain_depth, "chain_depth mismatch");
     assert_eq!(blob.chain_commitment, blob2.chain_commitment, "commitment mismatch");
-    println!("Metadata preserved: depth={}, commitment={:?}",
-        blob2.chain_depth, &blob2.chain_commitment[..4]);
+    println!("Metadata preserved: depth={}, commitment={:?}", blob2.chain_depth, &blob2.chain_commitment[..4]);
 
     // Verify deserialized proof
     match blob2.verify() {

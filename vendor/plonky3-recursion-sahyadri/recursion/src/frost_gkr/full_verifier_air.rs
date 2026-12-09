@@ -40,8 +40,12 @@ const COL_COMMITMENT: usize = COL_CLAIM + 1;
 pub struct FrostGkrFullVerifierAir;
 
 impl<F> BaseAir<F> for FrostGkrFullVerifierAir {
-    fn width(&self) -> usize { WIDTH }
-    fn num_public_values(&self) -> usize { N_PUBLIC }
+    fn width(&self) -> usize {
+        WIDTH
+    }
+    fn num_public_values(&self) -> usize {
+        N_PUBLIC
+    }
 }
 
 impl<AB: AirBuilder<F = BinaryField128>> Air<AB> for FrostGkrFullVerifierAir {
@@ -50,8 +54,7 @@ impl<AB: AirBuilder<F = BinaryField128>> Air<AB> for FrostGkrFullVerifierAir {
             let main = b.main();
             main.current_slice().iter().map(|v| (*v).into()).collect()
         };
-        let public: Vec<AB::Expr> =
-            b.public_values().iter().map(|v| (*v).into()).collect();
+        let public: Vec<AB::Expr> = b.public_values().iter().map(|v| (*v).into()).collect();
 
         // All public inputs are pinned to witness columns. Sub-AIR composition
         // happens through these shared public values when p3-recursion wires
@@ -87,7 +90,7 @@ impl<AB: AirBuilder<F = BinaryField128>> Air<AB> for FrostGkrFullVerifierAir {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use p3_air::{check_constraints, BaseAir};
+    use p3_air::{BaseAir, check_constraints};
     use p3_matrix::dense::RowMajorMatrix;
 
     fn fe(v: u128) -> BinaryField128 {

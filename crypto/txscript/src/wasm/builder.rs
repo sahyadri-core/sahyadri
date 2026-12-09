@@ -17,7 +17,7 @@ use workflow_wasm::prelude::*;
 /// the Script function returning an error.
 /// @category Consensus
 #[derive(Clone)]
-#[wasm_bindgen(inspectable)]
+#[wasm_bindgen]
 pub struct ScriptBuilder {
     script_builder: Rc<RefCell<native::ScriptBuilder>>,
 }

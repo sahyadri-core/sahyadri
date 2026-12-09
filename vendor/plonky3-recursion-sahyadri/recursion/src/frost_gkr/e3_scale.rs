@@ -14,12 +14,14 @@ use alloc::vec::Vec;
 
 use crate::frost_gkr::core::channel::Poseidon2bChannel;
 use crate::frost_gkr::core::field::TowerField;
-use crate::frost_gkr::core::transcript::FiatShamir;
 use crate::frost_gkr::core::native::permutation::STATE_SIZE;
 use crate::frost_gkr::core::tower::Block128;
-use crate::frost_gkr::sequence::{evaluate_sequence, SequenceInput, N_PERMUTATIONS};
+use crate::frost_gkr::core::transcript::FiatShamir;
+use crate::frost_gkr::sequence::{N_PERMUTATIONS, SequenceInput, evaluate_sequence};
 use crate::frost_gkr::unified_mle::build_unified_mle;
-use crate::frost_gkr::unified_sumcheck::{prove_unified_sumcheck, verify_unified_sumcheck, UnifiedProof};
+use crate::frost_gkr::unified_sumcheck::{
+    UnifiedProof, prove_unified_sumcheck, verify_unified_sumcheck,
+};
 
 /// Chain of FROST-GKR batch proofs.
 ///
@@ -43,7 +45,9 @@ pub const fn permutations_for_batches(n_batches: usize) -> usize {
 
 /// Batches needed to cover `n_permutations` (rounded up).
 pub const fn batches_for_permutations(n_perms: usize) -> usize {
-    if n_perms == 0 { return 0; }
+    if n_perms == 0 {
+        return 0;
+    }
     (n_perms + N_PERMUTATIONS - 1) / N_PERMUTATIONS
 }
 
@@ -121,7 +125,6 @@ pub fn verify_batch_chain(chain: &ChainProof, _base_seed: u128) -> bool {
     true
 }
 
-
 // ============================================================
 // Benchmark utilities
 // ============================================================
@@ -130,7 +133,7 @@ pub fn verify_batch_chain(chain: &ChainProof, _base_seed: u128) -> bool {
 pub fn bench_single_batch(seed: u128) -> core::time::Duration {
     use crate::frost_gkr::core::channel::Poseidon2bChannel;
     use crate::frost_gkr::sequence::evaluate_sequence;
-    use crate::frost_gkr::unified_sumcheck::{prove_unified_sumcheck, prove_shift};
+    use crate::frost_gkr::unified_sumcheck::{prove_shift, prove_unified_sumcheck};
 
     let start = std::time::Instant::now();
     let input = SequenceInput {
@@ -157,7 +160,6 @@ pub fn bench_n_batches(seed: u128, n: usize) -> core::time::Duration {
     let _ = prove_batch_chain(seed, n);
     start.elapsed()
 }
-
 
 // ============================================================
 // Parallel batch proving (Week 3 deliverable)

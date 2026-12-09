@@ -9,9 +9,9 @@
 //! product-chain baseline with FROST-GKR without publishing any surrounding
 //! protocol.
 
-use alloc::vec::Vec;
-use crate::frost_gkr::core::tower::Block128;
 use crate::frost_gkr::core::native::permutation::{Poseidon2bPermutation, STATE_SIZE};
+use crate::frost_gkr::core::tower::Block128;
+use alloc::vec::Vec;
 
 /// Number of Poseidon2b permutations used by the paper benchmark.
 pub const N_PERMUTATIONS: usize = 59;
@@ -50,4 +50,3 @@ pub fn sequence_digest(input: &SequenceInput) -> [Block128; 2] {
     let final_state = evaluate_sequence(input).final_state;
     [final_state[0], final_state[1]]
 }
-

@@ -141,19 +141,33 @@ impl TransactionData {
 
     pub fn has_address(&self, address: &Address) -> bool {
         match self {
-            TransactionData::Reorg { registry_unit_entries, .. } => registry_unit_entries.iter().any(|registry_unit| registry_unit.address.as_ref() == Some(address)),
-            TransactionData::Stasis { registry_unit_entries, .. } => registry_unit_entries.iter().any(|registry_unit| registry_unit.address.as_ref() == Some(address)),
-            TransactionData::Incoming { registry_unit_entries, .. } => registry_unit_entries.iter().any(|registry_unit| registry_unit.address.as_ref() == Some(address)),
-            TransactionData::External { registry_unit_entries, .. } => registry_unit_entries.iter().any(|registry_unit| registry_unit.address.as_ref() == Some(address)),
-            TransactionData::Outgoing { registry_unit_entries, .. } => registry_unit_entries.iter().any(|registry_unit| registry_unit.address.as_ref() == Some(address)),
-            TransactionData::Batch { registry_unit_entries, .. } => registry_unit_entries.iter().any(|registry_unit| registry_unit.address.as_ref() == Some(address)),
+            TransactionData::Reorg { registry_unit_entries, .. } => {
+                registry_unit_entries.iter().any(|registry_unit| registry_unit.address.as_ref() == Some(address))
+            }
+            TransactionData::Stasis { registry_unit_entries, .. } => {
+                registry_unit_entries.iter().any(|registry_unit| registry_unit.address.as_ref() == Some(address))
+            }
+            TransactionData::Incoming { registry_unit_entries, .. } => {
+                registry_unit_entries.iter().any(|registry_unit| registry_unit.address.as_ref() == Some(address))
+            }
+            TransactionData::External { registry_unit_entries, .. } => {
+                registry_unit_entries.iter().any(|registry_unit| registry_unit.address.as_ref() == Some(address))
+            }
+            TransactionData::Outgoing { registry_unit_entries, .. } => {
+                registry_unit_entries.iter().any(|registry_unit| registry_unit.address.as_ref() == Some(address))
+            }
+            TransactionData::Batch { registry_unit_entries, .. } => {
+                registry_unit_entries.iter().any(|registry_unit| registry_unit.address.as_ref() == Some(address))
+            }
             TransactionData::TransferIncoming { registry_unit_entries, .. } => {
                 registry_unit_entries.iter().any(|registry_unit| registry_unit.address.as_ref() == Some(address))
             }
             TransactionData::TransferOutgoing { registry_unit_entries, .. } => {
                 registry_unit_entries.iter().any(|registry_unit| registry_unit.address.as_ref() == Some(address))
             }
-            TransactionData::Change { registry_unit_entries, .. } => registry_unit_entries.iter().any(|registry_unit| registry_unit.address.as_ref() == Some(address)),
+            TransactionData::Change { registry_unit_entries, .. } => {
+                registry_unit_entries.iter().any(|registry_unit| registry_unit.address.as_ref() == Some(address))
+            }
         }
     }
 }

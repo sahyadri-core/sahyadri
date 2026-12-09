@@ -15,8 +15,8 @@ pub mod pow7;
 pub mod simd_square_avx2;
 pub mod square;
 
-use crate::frost_gkr::core::tower::{Block128};
-use crate::frost_gkr::core::{TowerField};
+use crate::frost_gkr::core::TowerField;
+use crate::frost_gkr::core::tower::Block128;
 
 #[cfg(all(target_arch = "x86_64", target_feature = "avx512f"))]
 pub const PACKED_LANES: usize = 4;
@@ -176,4 +176,3 @@ pub fn unpack_slice_mut(packed: &mut [PackedBlock128]) -> &mut [Block128] {
     let len = packed.len() * PACKED_LANES;
     unsafe { core::slice::from_raw_parts_mut(ptr, len) }
 }
-

@@ -6,11 +6,11 @@
 
 //! Multilinear polynomial evaluation over the boolean hypercube.
 
-use alloc::vec::Vec;
 use super::fold::fold_highest_var_inplace;
+use crate::frost_gkr::core::TowerField;
 use crate::frost_gkr::core::packed::PACKED_LANES;
-use crate::frost_gkr::core::tower::{Block128};
-use crate::frost_gkr::core::{TowerField};
+use crate::frost_gkr::core::tower::Block128;
+use alloc::vec::Vec;
 
 /// Evaluate a multilinear polynomial at a point using in-place folding.
 pub fn evaluate_inplace_scalars<F: TowerField>(mut evals: Vec<F>, point: &[F]) -> F {
@@ -38,7 +38,7 @@ pub fn evaluate_slice<F: TowerField>(evals: &[F], point: &[F]) -> F {
 
 /// Evaluate an MLE using packed fold operations.
 pub fn evaluate_packed(poly: &[Block128], point: &[Block128]) -> Block128 {
-    use crate::frost_gkr::core::packed::{pack_slice, PackedBlock128};
+    use crate::frost_gkr::core::packed::{PackedBlock128, pack_slice};
 
     // Too small for packed path to be worthwhile — fall back to scalar.
     if poly.len() < PACKED_LANES * 2 || !poly.len().is_multiple_of(PACKED_LANES) {

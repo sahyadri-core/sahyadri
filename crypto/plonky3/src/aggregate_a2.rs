@@ -50,11 +50,8 @@ impl ChainProofBlobA2 {
 
     pub fn verify(&self) -> Result<(), String> {
         match self.tier {
-            SoundnessTier::PathB => verify_batch_stark_proof(&self.pathb_proof)
-                .map_err(|e| format!("PathB verify: {e:?}")),
-            SoundnessTier::A2 => {
-                Err("A2 verify pending Phase 2b-2 (import_native bridge)".into())
-            }
+            SoundnessTier::PathB => verify_batch_stark_proof(&self.pathb_proof).map_err(|e| format!("PathB verify: {e:?}")),
+            SoundnessTier::A2 => Err("A2 verify pending Phase 2b-2 (import_native bridge)".into()),
         }
     }
 }

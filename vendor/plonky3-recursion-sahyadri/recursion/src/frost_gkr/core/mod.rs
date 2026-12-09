@@ -3,9 +3,9 @@
 
 pub mod channel;
 pub mod field;
-pub mod native;
 pub mod hardware;
 pub mod mle;
+pub mod native;
 pub mod packed;
 pub mod sumcheck;
 pub mod tower;

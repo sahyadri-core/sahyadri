@@ -64,10 +64,7 @@ where
         builder.assert_bool(local[COL_DIRECTION].clone());
 
         // C2: exactly one of leaf/branch/padding
-        builder.assert_eq(
-            is_leaf.clone() + is_branch.clone() + is_padding.clone(),
-            AB::Expr::ONE,
-        );
+        builder.assert_eq(is_leaf.clone() + is_branch.clone() + is_padding.clone(), AB::Expr::ONE);
 
         // C3: absent only on leaf
         builder.assert_zero(is_absent.clone() * is_branch.clone());
@@ -94,33 +91,21 @@ where
 
         // C6: last row hash = public root
         for k in 0..HASH_LIMBS {
-            builder.when_last_row().assert_eq(
-                local[COL_HASH + k].clone(),
-                pv_exprs[k].clone(),
-            );
+            builder.when_last_row().assert_eq(local[COL_HASH + k].clone(), pv_exprs[k].clone());
         }
 
         // C7: first row key = public key
         for k in 0..HASH_LIMBS {
-            builder.when_first_row().assert_eq(
-                local[COL_KEY + k].clone(),
-                pv_exprs[HASH_LIMBS + k].clone(),
-            );
+            builder.when_first_row().assert_eq(local[COL_KEY + k].clone(), pv_exprs[HASH_LIMBS + k].clone());
         }
 
         // C8: first row value = public value
         for k in 0..HASH_LIMBS {
-            builder.when_first_row().assert_eq(
-                local[COL_VALUE + k].clone(),
-                pv_exprs[HASH_LIMBS * 2 + k].clone(),
-            );
+            builder.when_first_row().assert_eq(local[COL_VALUE + k].clone(), pv_exprs[HASH_LIMBS * 2 + k].clone());
         }
 
         // C9: first row absent flag = public flag
-        builder.when_first_row().assert_eq(
-            is_absent.clone(),
-            pv_exprs[HASH_LIMBS * 3].clone(),
-        );
+        builder.when_first_row().assert_eq(is_absent.clone(), pv_exprs[HASH_LIMBS * 3].clone());
 
         // C10: first row is leaf
         builder.when_first_row().assert_eq(is_leaf.clone(), AB::Expr::ONE);
@@ -134,10 +119,7 @@ where
 
         for k in 0..HASH_LIMBS {
             // C11a: first row
-            builder.when_first_row().assert_eq(
-                local[COL_FOLD + k].clone(),
-                local[COL_HASH + k].clone(),
-            );
+            builder.when_first_row().assert_eq(local[COL_FOLD + k].clone(), local[COL_HASH + k].clone());
 
             // C11b: transition — accumulate only when next row is not padding.
             let is_pad_next: AB::Expr = next[COL_IS_PADDING].clone().into();
@@ -146,15 +128,10 @@ where
             let fold_cur = local[COL_FOLD + k].clone();
             let hash_next = next[COL_HASH + k].clone();
             let step = fold_cur.clone() * alpha + hash_next;
-            builder
-                .when_transition()
-                .assert_eq(fold_next, is_pad_next * fold_cur + active * step);
+            builder.when_transition().assert_eq(fold_next, is_pad_next * fold_cur + active * step);
 
             // C11c: last row binds to public hash_fold
-            builder.when_last_row().assert_eq(
-                local[COL_FOLD + k].clone(),
-                pv_exprs[HASH_LIMBS * 3 + 1 + k].clone(),
-            );
+            builder.when_last_row().assert_eq(local[COL_FOLD + k].clone(), pv_exprs[HASH_LIMBS * 3 + 1 + k].clone());
         }
     }
 }

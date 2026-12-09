@@ -3,12 +3,13 @@ use crate::protowire::{
     sahyadrid_response::Payload,
 };
 use crate::protowire::{
-    FinalityConflictNotificationMessage, FinalityConflictResolvedNotificationMessage, NotifyPruningPointRegistryUnitSetOverrideRequestMessage,
-    NotifyPruningPointRegistryUnitSetOverrideResponseMessage, NotifyRegistryChangedRequestMessage, NotifyRegistryChangedResponseMessage,
-    PruningPointRegistryUnitSetOverrideNotificationMessage, SinkBlueScoreChangedNotificationMessage,
+    FinalityConflictNotificationMessage, FinalityConflictResolvedNotificationMessage,
+    NotifyPruningPointRegistryUnitSetOverrideRequestMessage, NotifyPruningPointRegistryUnitSetOverrideResponseMessage,
+    NotifyRegistryChangedRequestMessage, NotifyRegistryChangedResponseMessage, PruningPointRegistryUnitSetOverrideNotificationMessage,
+    RegistryChangedNotificationMessage, SinkBlueScoreChangedNotificationMessage,
     StopNotifyingPruningPointRegistryUnitSetOverrideRequestMessage, StopNotifyingPruningPointRegistryUnitSetOverrideResponseMessage,
-    StopNotifyingRegistryChangedRequestMessage, StopNotifyingRegistryChangedResponseMessage, RegistryChangedNotificationMessage,
-    VirtualChainChangedNotificationMessage, VirtualDaaScoreChangedNotificationMessage,
+    StopNotifyingRegistryChangedRequestMessage, StopNotifyingRegistryChangedResponseMessage, VirtualChainChangedNotificationMessage,
+    VirtualDaaScoreChangedNotificationMessage,
 };
 use crate::{from, try_from};
 use sahyadri_notify::subscription::Command;

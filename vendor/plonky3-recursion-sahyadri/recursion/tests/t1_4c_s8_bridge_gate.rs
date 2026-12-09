@@ -20,14 +20,14 @@ use p3_binary_pcs::{
     BinaryPcs, BinaryPcsConfig, BinaryPcsParams, BinaryPcsProverData, GroupedCodewordMmcs,
 };
 use p3_field::PrimeCharacteristicRing;
-use p3_matrix::dense::RowMajorMatrix;
 use p3_matrix::Matrix;
+use p3_matrix::dense::RowMajorMatrix;
+use p3_merkle_tree::MerkleTreeMmcs;
 use p3_multi_stark::config::MultiStarkConfig;
 use p3_multi_stark::{
-    prove, setup, verify, ProverInstance, ProverInstances, VerifierInstance, VerifierInstances,
+    ProverInstance, ProverInstances, VerifierInstance, VerifierInstances, prove, setup, verify,
 };
 use p3_sumcheck::layout::{Layout, SuffixProver, Table};
-use p3_merkle_tree::MerkleTreeMmcs;
 use p3_test_utils::binary_field_params::blake3;
 
 use sahyadri_fri_binius::poseidon2b_hasher::{Poseidon2bFieldCompress, Poseidon2bFieldHash};
@@ -153,7 +153,11 @@ fn bridge_gate_p2b_mmcs_proves_and_verifies() {
     let start = std::time::Instant::now();
     let proof = prove(&cfg, ProverInstances::new(vec![inst]), 0, &mut ch_p)
         .expect("prove with Poseidon2b MMCS");
-    println!("PROVE OK {:?}, ~{}B", start.elapsed(), std::mem::size_of_val(&proof));
+    println!(
+        "PROVE OK {:?}, ~{}B",
+        start.elapsed(),
+        std::mem::size_of_val(&proof)
+    );
 
     // Verify
     let log_h = trace.height().trailing_zeros() as usize;
@@ -167,7 +171,13 @@ fn bridge_gate_p2b_mmcs_proves_and_verifies() {
     let wrong = vec![value + F::ONE];
     let v2 = VerifierInstance::new(&air, &vk, log_h, &wrong);
     let mut ch_v2 = make_ch();
-    let result = verify(&cfg, VerifierInstances::new(vec![v2]), &proof, 0, &mut ch_v2);
+    let result = verify(
+        &cfg,
+        VerifierInstances::new(vec![v2]),
+        &proof,
+        0,
+        &mut ch_v2,
+    );
     assert!(result.is_err(), "tampered public must fail");
     println!("PASS: tampered public rejected");
 

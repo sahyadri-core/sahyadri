@@ -1,4 +1,4 @@
-use sahyadri_consensus_core::tx::{ScriptPublicKey, RegistryRef, RegistryUnit};
+use sahyadri_consensus_core::tx::{RegistryRef, RegistryUnit, ScriptPublicKey};
 use sahyadri_utils::mem_size::MemSizeEstimator;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
@@ -35,7 +35,11 @@ impl MemSizeEstimator for CompactRegistryUnit {}
 
 impl From<RegistryUnit> for CompactRegistryUnit {
     fn from(registry_unit_entry: RegistryUnit) -> Self {
-        Self { amount: registry_unit_entry.amount, block_daa_score: registry_unit_entry.block_daa_score, is_coinbase: registry_unit_entry.is_coinbase }
+        Self {
+            amount: registry_unit_entry.amount,
+            block_daa_score: registry_unit_entry.block_daa_score,
+            is_coinbase: registry_unit_entry.is_coinbase,
+        }
     }
 }
 

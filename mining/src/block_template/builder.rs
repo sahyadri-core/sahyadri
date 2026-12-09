@@ -1,7 +1,7 @@
-#![allow(unused_imports)]  // COINBASE_TRANSACTION_INDEX and unix_now are unused while the template-modification stub is active.
+#![allow(unused_imports)] // COINBASE_TRANSACTION_INDEX and unix_now are unused while the template-modification stub is active.
 
-use sahyadri_consensus_core::tx::{Transaction, TransactionId};
 use super::errors::BuilderResult;
+use sahyadri_consensus_core::tx::{Transaction, TransactionId};
 use sahyadri_consensus_core::{
     api::ConsensusApi,
     block::{BlockTemplate, TemplateBuildMode, TemplateTransactionSelector},
@@ -100,23 +100,11 @@ impl BlockTemplateBuilder {
         new_miner_data: &MinerData,
         block_template_to_modify: &BlockTemplate,
     ) -> BuilderResult<BlockTemplate> {
-        let original_txs: Vec<Transaction> = block_template_to_modify
-            .block
-            .transactions
-            .iter()
-            .skip(1)
-            .cloned()
-            .collect();
+        let original_txs: Vec<Transaction> = block_template_to_modify.block.transactions.iter().skip(1).cloned().collect();
 
         let selector = Box::new(PreselectedTxSelector::new(original_txs));
 
-        consensus
-            .build_block_template(
-                new_miner_data.clone(),
-                selector,
-                TemplateBuildMode::Standard,
-            )
-            .map_err(Into::into)
+        consensus.build_block_template(new_miner_data.clone(), selector, TemplateBuildMode::Standard).map_err(Into::into)
     }
 }
 

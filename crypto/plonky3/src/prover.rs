@@ -49,6 +49,30 @@ pub fn generate_stark_proof(batch: &mut DilithiumBatch) -> Result<BatchProof, ZK
     })
 }
 
+/// Node worker path: proves only the matrix-vector sub-statement per signature.
+/// Same output shape as `generate_stark_proof` (bincode of Vec<DilithiumSigProof>),
+/// with the other sub-proofs left empty.
+pub fn generate_mv_only_proof_bytes(batch: &DilithiumBatch) -> Result<Vec<u8>, ZKPError> {
+    if batch.is_empty() {
+        return Err(ZKPError::EmptyBatch);
+    }
+    let start = Instant::now();
+    let mut sig_proofs = Vec::with_capacity(batch.attestations.len());
+    for (i, att) in batch.attestations.iter().enumerate() {
+        let w = verify_with_witness(&att.signature, &att.public_key, &att.message)
+            .map_err(|e| ZKPError::ProofGenerationFailed(format!("witness {} failed: {}", i, e)))?;
+        if !w.valid {
+            return Err(ZKPError::VerificationFailed { index: i });
+        }
+        let sp = crate::dilithium_stark::composed_stark::prove_signature_mv_only(&w)
+            .map_err(|e| ZKPError::ProofGenerationFailed(format!("mv-only prove sig {} failed: {}", i, e)))?;
+        sig_proofs.push(sp);
+    }
+    let bytes = bincode::serialize(&sig_proofs).map_err(|e| ZKPError::ProofSerializationFailed(e.to_string()))?;
+    info!("[STARK-PROVER] mv-only: {} sigs -> {} bytes in {}ms", sig_proofs.len(), bytes.len(), start.elapsed().as_millis());
+    Ok(bytes)
+}
+
 pub fn prove_batch(messages: &[Vec<u8>], signatures: &[Vec<u8>], public_keys: &[Vec<u8>]) -> Result<BatchProof, ZKPError> {
     if messages.len() != signatures.len() || messages.len() != public_keys.len() {
         return Err(ZKPError::ProofGenerationFailed("messages/signatures/pubkeys length mismatch".into()));

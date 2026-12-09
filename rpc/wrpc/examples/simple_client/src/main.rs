@@ -58,7 +58,8 @@ async fn check_node_status() -> Result<()> {
     client.connect(Some(options)).await?;
 
     // Retrieve and show Sahyadri node information
-    let GetServerInfoResponse { is_synced, server_version, network_id, has_registry_unit_index, .. } = client.get_server_info().await?;
+    let GetServerInfoResponse { is_synced, server_version, network_id, has_registry_unit_index, .. } =
+        client.get_server_info().await?;
 
     println!("Node version: {server_version}");
     println!("Network: {network_id}");

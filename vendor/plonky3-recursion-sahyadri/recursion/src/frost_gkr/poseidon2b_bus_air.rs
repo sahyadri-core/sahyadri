@@ -125,7 +125,7 @@ mod tests {
     use p3_matrix::dense::RowMajorMatrix;
     use p3_poseidon2b::{
         poseidon2b_permutation,
-        trace::{generate_poseidon2b_trace, WIDTH},
+        trace::{WIDTH, generate_poseidon2b_trace},
     };
 
     fn blk(n: u128) -> BinaryField128 {
@@ -134,7 +134,10 @@ mod tests {
 
     /// Build a single-instance Poseidon2bBusAir trace for compression of
     /// (a, b) with the Merkle domain tag.
-    fn build_trace(a: BinaryField128, b: BinaryField128) -> (RowMajorMatrix<BinaryField128>, Vec<BinaryField128>) {
+    fn build_trace(
+        a: BinaryField128,
+        b: BinaryField128,
+    ) -> (RowMajorMatrix<BinaryField128>, Vec<BinaryField128>) {
         // Input state (4 words)
         let mut state_in = [blk(0); 4];
         state_in[0] = a;
@@ -154,8 +157,14 @@ mod tests {
         //   [0..4] = input state
         //   [4..8] = output state
         let public = vec![
-            state_in[0], state_in[1], state_in[2], state_in[3],
-            state_out[0], state_out[1], state_out[2], state_out[3],
+            state_in[0],
+            state_in[1],
+            state_in[2],
+            state_in[3],
+            state_out[0],
+            state_out[1],
+            state_out[2],
+            state_out[3],
         ];
 
         (trace, public)
@@ -168,7 +177,8 @@ mod tests {
         assert_eq!(bus_w, p2b_w);
         assert_eq!(bus_w, WIDTH);
 
-        let pub_count = <Poseidon2bBusAir as BaseAir<BinaryField128>>::num_public_values(&Poseidon2bBusAir);
+        let pub_count =
+            <Poseidon2bBusAir as BaseAir<BinaryField128>>::num_public_values(&Poseidon2bBusAir);
         assert_eq!(pub_count, 8);
     }
 

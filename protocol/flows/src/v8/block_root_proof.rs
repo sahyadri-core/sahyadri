@@ -1,11 +1,7 @@
 use crate::{flow_context::FlowContext, flow_trait::Flow};
 use async_trait::async_trait;
 use sahyadri_core::{info, warn};
-use sahyadri_p2p_lib::{
-    IncomingRoute, Router, BlockRootProof,
-    common::ProtocolError,
-    pb::sahyadrid_message::Payload,
-};
+use sahyadri_p2p_lib::{BlockRootProof, IncomingRoute, Router, common::ProtocolError, pb::sahyadrid_message::Payload};
 use std::sync::Arc;
 
 pub struct HandleBlockRootProofFlow {
@@ -43,12 +39,7 @@ impl Flow for HandleBlockRootProofFlow {
 
             let session = self.ctx.consensus().session().await;
             if let Err(e) = session
-                .async_verify_and_insert_block_proof(
-                    proof.block_hash,
-                    proof.blue_score,
-                    proof.aggregated_count,
-                    proof.proof_bytes,
-                )
+                .async_verify_and_insert_block_proof(proof.block_hash, proof.blue_score, proof.aggregated_count, proof.proof_bytes)
                 .await
             {
                 warn!("P2P: failed to store BlockRootProof: {e:?}");

@@ -28,13 +28,13 @@
 //! This gets the type-level trait impl working so `GroupedCodewordMmcs<Poseidon2bMmcs>`
 //! type-checks. Full compact multi-proof + integration with BinaryPcs is Session 2.
 
+use core::fmt::Debug;
 use p3_binary_field::BinaryField128 as F;
 use p3_commit::{BatchOpening, BatchOpeningRef, Mmcs};
+use p3_field::PrimeCharacteristicRing;
 use p3_matrix::Dimensions;
 use p3_matrix::Matrix;
 use p3_poseidon2b::poseidon2b_permutation;
-use p3_field::PrimeCharacteristicRing;
-use core::fmt::Debug;
 
 use crate::poseidon2b_compression::MERKLE_DOMAIN;
 
@@ -87,12 +87,7 @@ fn hash_pair(l: Digest, r: Digest) -> Digest {
 /// Uses Poseidon2b sponge absorption: process 4 F values per permutation.
 #[inline]
 fn hash_row(row: &[F]) -> Digest {
-    let mut state = [
-        F::ZERO,
-        F::ZERO,
-        F::ZERO,
-        F::from_le_bytes((MERKLE_DOMAIN as u128).to_le_bytes()),
-    ];
+    let mut state = [F::ZERO, F::ZERO, F::ZERO, F::from_le_bytes((MERKLE_DOMAIN as u128).to_le_bytes())];
     let mut i = 0;
     while i < row.len() {
         for j in 0..4 {
@@ -157,14 +152,14 @@ pub struct Poseidon2bMultiProof {
 pub struct Poseidon2bMmcs;
 
 impl Poseidon2bMmcs {
-    pub fn new() -> Self { Self }
+    pub fn new() -> Self {
+        Self
+    }
 
     /// Build tree for `leaves` (padded to power-of-two).
     fn build_tree_rows(&self, rows: Vec<Vec<F>>) -> (Digest, Vec<Digest>) {
         let n = rows.len().next_power_of_two();
-        let mut level: Vec<Digest> = (0..n)
-            .map(|i| hash_row(rows.get(i).map(|r| r.as_slice()).unwrap_or(&[])))
-            .collect();
+        let mut level: Vec<Digest> = (0..n).map(|i| hash_row(rows.get(i).map(|r| r.as_slice()).unwrap_or(&[]))).collect();
 
         let mut tree = level.clone();
         while level.len() > 1 {
@@ -200,11 +195,7 @@ impl Poseidon2bMmcs {
         let mut curr = hash_row(row);
         let mut idx = index;
         for sib in path {
-            curr = if idx & 1 == 0 {
-                hash_pair(curr, *sib)
-            } else {
-                hash_pair(*sib, curr)
-            };
+            curr = if idx & 1 == 0 { hash_pair(curr, *sib) } else { hash_pair(*sib, curr) };
             idx >>= 1;
         }
         &curr == root
@@ -227,9 +218,7 @@ impl Mmcs<F> for Poseidon2bMmcs {
         assert!(height.is_power_of_two(), "expected power-of-two height");
 
         // Extract each row as Vec<F> (may be width > 1 from GroupedCodeword wrapping)
-        let rows: Vec<Vec<F>> = (0..height)
-            .map(|r| (0..width).map(|c| matrix.get(r, c).unwrap_or(F::ZERO)).collect())
-            .collect();
+        let rows: Vec<Vec<F>> = (0..height).map(|r| (0..width).map(|c| matrix.get(r, c).unwrap_or(F::ZERO)).collect()).collect();
 
         let (root, tree) = self.build_tree_rows(rows);
 
@@ -247,11 +236,7 @@ impl Mmcs<F> for Poseidon2bMmcs {
         data.matrices.iter().collect()
     }
 
-    fn open_batch<M: Matrix<F>>(
-        &self,
-        index: usize,
-        data: &Self::ProverData<M>,
-    ) -> BatchOpening<F, Self> {
+    fn open_batch<M: Matrix<F>>(&self, index: usize, data: &Self::ProverData<M>) -> BatchOpening<F, Self> {
         let matrix = &data.matrices[0];
         let height = matrix.height();
         let width = matrix.width();
@@ -289,11 +274,7 @@ impl Mmcs<F> for Poseidon2bMmcs {
         }
     }
 
-    fn open_multi_batch<M: Matrix<F>>(
-        &self,
-        indices: &[usize],
-        data: &Self::ProverData<M>,
-    ) -> (Vec<Vec<Vec<F>>>, Self::MultiProof) {
+    fn open_multi_batch<M: Matrix<F>>(&self, indices: &[usize], data: &Self::ProverData<M>) -> (Vec<Vec<Vec<F>>>, Self::MultiProof) {
         let matrix = &data.matrices[0];
         let height = matrix.height();
         let width = matrix.width();
@@ -307,10 +288,7 @@ impl Mmcs<F> for Poseidon2bMmcs {
             })
             .collect();
 
-        let paths: Vec<(usize, Vec<Digest>)> = indices
-            .iter()
-            .map(|&i| (i, self.extract_path(&data.tree, height, i)))
-            .collect();
+        let paths: Vec<(usize, Vec<Digest>)> = indices.iter().map(|&i| (i, self.extract_path(&data.tree, height, i))).collect();
 
         (rows, Poseidon2bMultiProof { paths })
     }
@@ -356,7 +334,9 @@ mod tests {
     use super::*;
     use p3_matrix::dense::RowMajorMatrix;
 
-    fn blk(n: u128) -> F { F::from_le_bytes(n.to_le_bytes()) }
+    fn blk(n: u128) -> F {
+        F::from_le_bytes(n.to_le_bytes())
+    }
 
     fn make_matrix(values: Vec<F>) -> RowMajorMatrix<F> {
         RowMajorMatrix::new(values, 1)
@@ -374,12 +354,8 @@ mod tests {
         for i in 0..16 {
             let opening = mmcs.open_batch(i, &prover_data);
             let dims = vec![Dimensions { width: 1, height: 16 }];
-            let opening_ref = BatchOpeningRef {
-                opened_values: &opening.opened_values,
-                opening_proof: &opening.opening_proof,
-            };
-            mmcs.verify_batch(&root, &dims, i, opening_ref)
-                .unwrap_or_else(|_| panic!("index {} should verify", i));
+            let opening_ref = BatchOpeningRef { opened_values: &opening.opened_values, opening_proof: &opening.opening_proof };
+            mmcs.verify_batch(&root, &dims, i, opening_ref).unwrap_or_else(|_| panic!("index {} should verify", i));
         }
     }
 
@@ -397,10 +373,7 @@ mod tests {
         bad_opening.opened_values[0][0] = blk(999);
 
         let dims = vec![Dimensions { width: 1, height: 16 }];
-        let bad_ref = BatchOpeningRef {
-            opened_values: &bad_opening.opened_values,
-            opening_proof: &bad_opening.opening_proof,
-        };
+        let bad_ref = BatchOpeningRef { opened_values: &bad_opening.opened_values, opening_proof: &bad_opening.opening_proof };
         let result = mmcs.verify_batch(&root, &dims, 7, bad_ref);
         assert!(result.is_err(), "tampered value must be rejected");
     }
@@ -417,13 +390,9 @@ mod tests {
         let (rows, multi_proof) = mmcs.open_multi_batch(&indices, &prover_data);
 
         // Convert rows to refs format for verify
-        let row_refs: Vec<Vec<&[F]>> = rows
-            .iter()
-            .map(|r| r.iter().map(|v| v.as_slice()).collect())
-            .collect();
+        let row_refs: Vec<Vec<&[F]>> = rows.iter().map(|r| r.iter().map(|v| v.as_slice()).collect()).collect();
 
         let dims = vec![Dimensions { width: 1, height: 16 }];
-        mmcs.verify_multi_batch(&root, &dims, &indices, &row_refs, &multi_proof)
-            .expect("multi batch should verify");
+        mmcs.verify_multi_batch(&root, &dims, &indices, &row_refs, &multi_proof).expect("multi batch should verify");
     }
 }

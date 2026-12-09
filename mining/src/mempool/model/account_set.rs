@@ -15,7 +15,7 @@ use crate::mempool::{
     errors::{RuleError, RuleResult},
     model::tx::DoubleSpend,
 };
-use sahyadri_consensus_core::tx::{FlashTransaction, MutableTransaction, TransactionId, RegistryRef};
+use sahyadri_consensus_core::tx::{FlashTransaction, MutableTransaction, RegistryRef, StarkFlashTransaction, TransactionId};
 use sahyadri_hashes::Hash;
 
 pub(crate) struct MempoolAccountSet {
@@ -29,17 +29,19 @@ pub(crate) struct MempoolAccountSet {
 
 impl MempoolAccountSet {
     pub(crate) fn new() -> Self {
-        Self {
-            flash_owners: HashMap::new(),
-            pending_debits: HashMap::new(),
-            tx_debits: HashMap::new(),
-        }
+        Self { flash_owners: HashMap::new(), pending_debits: HashMap::new(), tx_debits: HashMap::new() }
     }
 
     fn extract_flash_debit(tx: &MutableTransaction) -> Option<(Vec<u8>, u64, Hash)> {
-        let flash = FlashTransaction::from_transaction(&tx.tx)?;
-        let debit = flash.amount.checked_add(flash.fee)?;
-        Some((flash.pubkey.clone(), debit, flash.flash_id()))
+        if let Some(flash) = FlashTransaction::from_transaction(&tx.tx) {
+            let debit = flash.amount.checked_add(flash.fee)?;
+            return Some((flash.pubkey.clone(), debit, flash.flash_id()));
+        }
+        if let Some(stark_flash) = StarkFlashTransaction::from_transaction(&tx.tx) {
+            let debit = stark_flash.amount.checked_add(stark_flash.fee)?;
+            return Some((stark_flash.sender_addr.to_vec(), debit, stark_flash.flash_id()));
+        }
+        None
     }
 
     /// Register a newly-added mempool tx.

@@ -22,10 +22,7 @@ impl MerkleTree {
         let mut layers = vec![leaves.clone()];
         while layers.last().unwrap().len() > 1 {
             let prev = layers.last().unwrap();
-            let next: Vec<Block128> = prev
-                .chunks(2)
-                .map(|pair| hash_pair(pair[0], pair[1]))
-                .collect();
+            let next: Vec<Block128> = prev.chunks(2).map(|pair| hash_pair(pair[0], pair[1])).collect();
             layers.push(next);
         }
         Self { leaves, layers }
@@ -50,19 +47,10 @@ impl MerkleTree {
     }
 
     /// Verify a Merkle path.
-    pub fn verify_path(
-        leaf: Block128,
-        mut index: usize,
-        path: &[Block128],
-        root: Block128,
-    ) -> bool {
+    pub fn verify_path(leaf: Block128, mut index: usize, path: &[Block128], root: Block128) -> bool {
         let mut cur = leaf;
         for &sibling in path {
-            cur = if index & 1 == 0 {
-                hash_pair(cur, sibling)
-            } else {
-                hash_pair(sibling, cur)
-            };
+            cur = if index & 1 == 0 { hash_pair(cur, sibling) } else { hash_pair(sibling, cur) };
             index >>= 1;
         }
         cur == root

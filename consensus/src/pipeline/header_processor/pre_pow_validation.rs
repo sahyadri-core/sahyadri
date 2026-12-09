@@ -1,7 +1,6 @@
 use super::*;
 use crate::errors::{BlockProcessResult, RuleError};
 use crate::model::services::reachability::ReachabilityService;
-use crate::processes::window::WindowManager;
 use sahyadri_consensus_core::header::Header;
 
 impl HeaderProcessor {
@@ -24,21 +23,35 @@ impl HeaderProcessor {
     }
 
     fn check_difficulty_and_daa_score(&self, ctx: &mut HeaderProcessingContext, header: &Header) -> BlockProcessResult<()> {
-        let sahyadri_consensus_data = ctx.sahyadri_consensus_data();
-        let daa_window = self.window_manager.block_daa_window(sahyadri_consensus_data)?;
+        // ASHWA_HEADER_DAA_AUTHORITY_V1
+        let candidate = self
+            .ashwa_daa_candidate(ctx, header)
+            .ok_or_else(|| RuleError::AshwaConsensusFailed(format!("missing staged Ashwa candidate metadata for {}", ctx.hash)))?;
 
-        if daa_window.daa_score != header.daa_score {
-            return Err(RuleError::UnexpectedHeaderDaaScore(daa_window.daa_score, header.daa_score));
+        let ashwa_window = self
+            .ashwa_daa_engine
+            .build_candidate_window(&candidate, self.ashwa_daa_params)
+            .map_err(|error| RuleError::AshwaConsensusFailed(format!("header Ashwa DAA window for {}: {error:?}", ctx.hash)))?;
+
+        if header.daa_score != ashwa_window.daa_score {
+            return Err(RuleError::UnexpectedHeaderDaaScore(ashwa_window.daa_score, header.daa_score));
         }
 
-        let expected_bits = self.window_manager.calculate_difficulty_bits(sahyadri_consensus_data, &daa_window);
-        ctx.mergeset_non_daa = Some(daa_window.mergeset_non_daa);
+        let expected_bits = self
+            .ashwa_daa_engine
+            .calculate_candidate_difficulty_bits(&candidate, &ashwa_window, self.ashwa_difficulty_params)
+            .map_err(|error| RuleError::AshwaConsensusFailed(format!("header Ashwa difficulty for {}: {error:?}", ctx.hash)))?;
 
         if header.bits != expected_bits {
             return Err(RuleError::UnexpectedDifficulty(header.hash, header.bits, expected_bits));
         }
 
-        ctx.block_window_for_difficulty = Some(daa_window.window);
+        // DAA exclusion is now derived from Ashwa's own canonical mergeset.
+        let ashwa_mergeset_non_daa: sahyadri_consensus_core::BlockHashSet = ashwa_window.mergeset_non_daa.iter().copied().collect();
+        ctx.mergeset_non_daa = Some(ashwa_mergeset_non_daa);
+
+        log::debug!("ASHWA_HEADER_DAA_AUTHORITY block={} daa_score={} bits={:#x}", ctx.hash, ashwa_window.daa_score, expected_bits);
+
         Ok(())
     }
 }

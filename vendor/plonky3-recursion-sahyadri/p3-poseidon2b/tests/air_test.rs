@@ -3,10 +3,8 @@
 use p3_air::{check_constraints, BaseAir};
 use p3_binary_field::BinaryField128;
 use p3_matrix::Matrix;
-use p3_poseidon2b::{
-    generate_poseidon2b_trace, poseidon2b_permutation, Poseidon2bAir,
-};
 use p3_poseidon2b::trace::{N_STATES, STATE_OFFSET};
+use p3_poseidon2b::{generate_poseidon2b_trace, poseidon2b_permutation, Poseidon2bAir};
 
 type F = BinaryField128;
 

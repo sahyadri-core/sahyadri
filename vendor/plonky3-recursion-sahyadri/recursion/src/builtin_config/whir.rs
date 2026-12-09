@@ -11,11 +11,11 @@ use p3_symmetric::{PaddingFreeSponge, TruncatedPermutation};
 use p3_uni_stark::{StarkConfig, StarkGenericConfig};
 
 use super::{BuiltinConfigError, SuiteIdV1, WhirConfigV1};
+use crate::builtin_config::fixed_goldilocks_poseidon2_16;
 use crate::pcs::whir::uni::{WhirUniPcs, WhirUniVerifierParams};
 use crate::verifier::VerifierLimits;
-use crate::builtin_config::fixed_goldilocks_poseidon2_16;
-use p3_goldilocks::Poseidon2Goldilocks;
 use p3_goldilocks::Goldilocks;
+use p3_goldilocks::Poseidon2Goldilocks;
 
 mod recursion;
 

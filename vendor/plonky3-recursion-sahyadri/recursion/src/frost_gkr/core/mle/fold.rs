@@ -6,9 +6,9 @@
 
 //! Variable folding for multilinear polynomials.
 
+use crate::frost_gkr::core::TowerField;
+use crate::frost_gkr::core::tower::Block128;
 use alloc::vec::Vec;
-use crate::frost_gkr::core::tower::{Block128};
-use crate::frost_gkr::core::{TowerField};
 
 /// Fold the highest-index variable in a multilinear evaluation vector.
 ///
@@ -73,7 +73,7 @@ pub fn fold_variable_inplace<F: TowerField>(evals: &mut Vec<F>, r: F, var_index:
 
 /// Fold MLE at the highest variable using packed operations.
 pub fn fold_highest_packed(poly: &[Block128], r: Block128) -> Vec<Block128> {
-    use crate::frost_gkr::core::packed::{pack_slice, unpack_slice, PackedBlock128};
+    use crate::frost_gkr::core::packed::{PackedBlock128, pack_slice, unpack_slice};
 
     let packed = pack_slice(poly);
     let half = packed.len() / 2;
@@ -94,7 +94,7 @@ pub fn fold_highest_packed(poly: &[Block128], r: Block128) -> Vec<Block128> {
 
 /// Fold MLE at the lowest variable using packed operations.
 pub fn fold_lowest_packed(poly: &[Block128], r: Block128) -> Vec<Block128> {
-    use crate::frost_gkr::core::packed::{pack_slice_mut, PackedBlock128};
+    use crate::frost_gkr::core::packed::{PackedBlock128, pack_slice_mut};
 
     let mut data = poly.to_vec();
     let n = data.len();
@@ -129,4 +129,3 @@ pub fn fold_lowest_packed(poly: &[Block128], r: Block128) -> Vec<Block128> {
     }
     result
 }
-

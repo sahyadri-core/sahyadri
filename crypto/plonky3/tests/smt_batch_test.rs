@@ -11,12 +11,7 @@ fn make_input(seed: u8) -> SmtTraceInput {
     key[0] = seed;
     let mut value = [0u8; 32];
     value[0] = seed.wrapping_mul(7);
-    SmtTraceInput {
-        siblings: vec![],
-        key,
-        value,
-        is_absent: false,
-    }
+    SmtTraceInput { siblings: vec![], key, value, is_absent: false }
 }
 
 fn run_batch(n: usize) {

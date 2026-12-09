@@ -402,6 +402,47 @@ impl WalletApi for super::Wallet {
         Ok(AccountsSendResponse { generator_summary, transaction_ids })
     }
 
+    async fn accounts_send_flash_stark_call(
+        self: Arc<Self>,
+        request: AccountsSendFlashStarkRequest,
+    ) -> Result<AccountsSendFlashStarkResponse> {
+        let AccountsSendFlashStarkRequest { account_id, wallet_secret, payment_secret, recipient, amount, fee, expiry_daa_score } =
+            request;
+
+        let guard = self.guard();
+        let guard = guard.lock().await;
+
+        let account = self.get_account_by_id(&account_id, &guard).await?.ok_or(Error::AccountNotFound(account_id))?;
+
+        // Do not hold the wallet API lock during STARK proof generation
+        // or RPC network submission.
+        drop(guard);
+
+        let transaction_id = self
+            .send_flash_stark(&wallet_secret, payment_secret.as_ref(), account.as_ref(), &recipient, amount, fee, expiry_daa_score)
+            .await?;
+
+        Ok(AccountsSendFlashStarkResponse { transaction_id })
+    }
+
+    async fn accounts_get_signatureless_stark_balance_call(
+        self: Arc<Self>,
+        request: AccountsGetSignaturelessStarkBalanceRequest,
+    ) -> Result<AccountsGetSignaturelessStarkBalanceResponse> {
+        let AccountsGetSignaturelessStarkBalanceRequest { account_id } = request;
+
+        let guard = self.guard();
+        let guard = guard.lock().await;
+
+        let account = self.get_account_by_id(&account_id, &guard).await?.ok_or(Error::AccountNotFound(account_id))?;
+
+        drop(guard);
+
+        let balance = self.signatureless_stark_balance(account.as_ref()).await?;
+
+        Ok(AccountsGetSignaturelessStarkBalanceResponse { balance })
+    }
+
     async fn accounts_pskb_sign_call(self: Arc<Self>, request: AccountsPskbSignRequest) -> Result<AccountsPskbSignResponse> {
         let AccountsPskbSignRequest { account_id, pskb, wallet_secret, payment_secret, sign_for_address } = request;
         let pskb = Bundle::deserialize(&pskb)?;
@@ -428,13 +469,18 @@ impl WalletApi for super::Wallet {
         Ok(AccountsPskbBroadcastResponse { transaction_ids })
     }
 
-    async fn accounts_get_registry_units_call(self: Arc<Self>, request: AccountsGetRegistryUnitsRequest) -> Result<AccountsGetRegistryUnitsResponse> {
+    async fn accounts_get_registry_units_call(
+        self: Arc<Self>,
+        request: AccountsGetRegistryUnitsRequest,
+    ) -> Result<AccountsGetRegistryUnitsResponse> {
         let AccountsGetRegistryUnitsRequest { account_id, addresses, min_amount_kana } = request;
         let guard = self.guard();
         let guard = guard.lock().await;
         let account = self.get_account_by_id(&account_id, &guard).await?.ok_or(Error::AccountNotFound(account_id))?;
         let registry_units = account.get_registry_units(addresses, min_amount_kana).await?;
-        Ok(AccountsGetRegistryUnitsResponse { registry_units: registry_units.into_iter().map(|entry| entry.into()).collect::<Vec<RegistryUnitWrapper>>() })
+        Ok(AccountsGetRegistryUnitsResponse {
+            registry_units: registry_units.into_iter().map(|entry| entry.into()).collect::<Vec<RegistryUnitWrapper>>(),
+        })
     }
 
     async fn accounts_pskb_send_call(self: Arc<Self>, request: AccountsPskbSendRequest) -> Result<AccountsPskbSendResponse> {

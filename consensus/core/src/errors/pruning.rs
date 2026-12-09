@@ -30,6 +30,9 @@ pub enum PruningImportError {
     #[error("the pruning proof selected tip {0} at level {1} is not a parent of the pruning point on the same level")]
     PruningProofSelectedTipNotParentOfPruningPoint(Hash, BlockLevel),
 
+    #[error("the pruning proof selected tip {0} at level {1} has Ashwa DAG score {2} below the required threshold")]
+    PruningProofSelectedTipNotEnoughDagScore(Hash, BlockLevel, u64),
+
     #[error("the pruning proof selected tip {0} at level {1} blue score {2} < 2M and root is not genesis")]
     PruningProofSelectedTipNotEnoughBlueScore(Hash, BlockLevel, u64),
 
@@ -66,6 +69,12 @@ pub enum PruningImportError {
     #[error("block {0} at level {1} has invalid proof of work for level")]
     ProofOfWorkFailed(Hash, BlockLevel),
 
+    #[error("past pruning points at indices {0} and {1} have non-increasing Ashwa DAG scores {2} and {3}")]
+    InconsistentPastPruningPointDagScore(usize, usize, u64, u64),
+
+    #[error("past pruning points at indices {0} and {1} are not on the same Ashwa chain")]
+    PastPruningPointsNotOnAshwaChain(usize, usize),
+
     #[error("past pruning points at indices {0}, {1} have non monotonic blue score {2}, {3}")]
     InconsistentPastPruningPoints(usize, usize, u64, u64),
 
@@ -84,12 +93,18 @@ pub enum PruningImportError {
     #[error("a past pruning point has not been pointed at")]
     UnpointedPruningPoint,
 
+    #[error("trusted Ashwa consensus metadata for block {0} does not match locally derived DAGKnight ordering")]
+    AshwaConsensusMismatch(Hash),
+
     #[error("got trusted block {0} in the future of the pruning point {1}")]
     TrustedBlockInPruningPointFuture(Hash, Hash),
 }
 
 #[derive(Error, Debug, Clone)]
 pub enum ProofWeakness {
+    #[error("the challenger does not have sufficient Ashwa cumulative work to replace the current DAG")]
+    InsufficientAshwaWork,
+
     #[error("no sufficient blue work in order to replace the current DAG")]
     InsufficientBlueWork,
 

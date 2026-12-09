@@ -276,18 +276,13 @@ async fn daemon_registry_units_propagation_test() {
     // Spend some coins - sending funds from miner address to user address
     // The transaction here is later used to verify registry_unit return address RPC
 
-
-
     // Check REGISTRY_UNITs changed notifications
 
     // Check the balance of both miner and user addresses
 
-
     // REGISTRY_UNIT Return Address Test
     // Mine another block to accept the transactions from the previous block
     // The tx above is sending from miner address to user address
-
-
 
     // Terminate multi-listener clients
 }

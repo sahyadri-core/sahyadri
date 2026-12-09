@@ -1,5 +1,5 @@
 use super::HasherExtensions;
-use crate::tx::{Transaction, TransactionId, TransactionInput, RegistryRef, TransactionOutput};
+use crate::tx::{RegistryRef, Transaction, TransactionId, TransactionInput, TransactionOutput};
 use sahyadri_hashes::{Hash, Hasher};
 
 bitflags::bitflags! {

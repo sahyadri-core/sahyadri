@@ -45,4 +45,3 @@ pub fn pow7_packed(x: PackedBlock128) -> PackedBlock128 {
     let out = arr.map(pow7_block128);
     PackedBlock128::from_array(out)
 }
-

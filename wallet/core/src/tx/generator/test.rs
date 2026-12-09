@@ -1,9 +1,9 @@
 #![allow(clippy::inconsistent_digit_grouping)]
 
 use crate::error::Error;
+use crate::registry_unit::RegistryUnitRef;
 use crate::result::Result;
 use crate::tx::{Fees, MassCalculator, PaymentDestination};
-use crate::registry_unit::RegistryUnitRef;
 use crate::{tx::PaymentOutputs, utils::sahyadri_to_kana};
 use rand::prelude::*;
 use sahyadri_addresses::Address;
@@ -421,11 +421,13 @@ where
     let mut values = head.to_vec();
     values.extend(tail);
 
-    let registry_unit_entries: Vec<RegistryUnitRef> = values.into_iter().map(sahyadri_to_kana).map(RegistryUnitRef::simulated).collect();
+    let registry_unit_entries: Vec<RegistryUnitRef> =
+        values.into_iter().map(sahyadri_to_kana).map(RegistryUnitRef::simulated).collect();
     let multiplexer = None;
     let sig_op_count = 1;
     let minimum_signatures = 1;
-    let registry_unit_iterator: Box<dyn Iterator<Item = RegistryUnitRef> + Send + Sync + 'static> = Box::new(registry_unit_entries.into_iter());
+    let registry_unit_iterator: Box<dyn Iterator<Item = RegistryUnitRef> + Send + Sync + 'static> =
+        Box::new(registry_unit_entries.into_iter());
     let priority_registry_unit_entries = None;
     let source_registry_unit_context = None;
     let destination_registry_unit_context = None;

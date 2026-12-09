@@ -788,7 +788,9 @@ impl SahyadriCli {
                 SyncState::RegistryUnitSync { total, .. } => {
                     Some([style("SYNC REGISTRY_UNIT").red().to_string(), style(total.separated_string()).dim().to_string()].join(" "))
                 }
-                SyncState::RegistryUnitResync => Some([style("SYNC").red().to_string(), style("REGISTRY_UNIT").black().to_string()].join(" ")),
+                SyncState::RegistryUnitResync => {
+                    Some([style("SYNC").red().to_string(), style("REGISTRY_UNIT").black().to_string()].join(" "))
+                }
                 SyncState::NotSynced => Some([style("SYNC").red().to_string(), style("...").black().to_string()].join(" ")),
                 SyncState::Synced => None,
             }

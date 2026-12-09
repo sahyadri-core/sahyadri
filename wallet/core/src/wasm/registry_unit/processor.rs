@@ -1,9 +1,11 @@
 use crate::error::Error;
 use crate::events::{EventKind, Events};
 use crate::imports::*;
-use crate::result::Result;
 use crate::registry_unit as native;
-use crate::wasm::notify::{RegistryUnitProcessorEventTarget, RegistryUnitProcessorNotificationCallback, RegistryUnitProcessorNotificationTypeOrCallback};
+use crate::result::Result;
+use crate::wasm::notify::{
+    RegistryUnitProcessorEventTarget, RegistryUnitProcessorNotificationCallback, RegistryUnitProcessorNotificationTypeOrCallback,
+};
 use sahyadri_consensus_core::network::NetworkIdT;
 use sahyadri_wallet_macros::declare_typescript_wasm_interface as declare;
 use sahyadri_wasm_core::events::{Sink, get_event_targets};

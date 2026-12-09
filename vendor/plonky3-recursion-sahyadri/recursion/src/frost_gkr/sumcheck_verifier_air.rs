@@ -37,8 +37,8 @@
 //! NOT: interaction with PCS openings (T1.4c)
 
 use p3_air::{Air, AirBuilder, BaseAir, WindowAccess};
-use p3_bus::{BusActivation, BusDirection, BusInteractionBuilder, BusName};
 use p3_binary_field::BinaryField128;
+use p3_bus::{BusActivation, BusDirection, BusInteractionBuilder, BusName};
 use p3_field::PrimeCharacteristicRing;
 
 pub const COL_H0: usize = 0;
@@ -60,8 +60,12 @@ pub const SC_ROUND: BusName<'static> = BusName::new("sahyadri_sumcheck_round");
 pub struct SumcheckVerifierAir;
 
 impl<F> BaseAir<F> for SumcheckVerifierAir {
-    fn width(&self) -> usize { WIDTH }
-    fn num_public_values(&self) -> usize { NUM_PUBLIC }
+    fn width(&self) -> usize {
+        WIDTH
+    }
+    fn num_public_values(&self) -> usize {
+        NUM_PUBLIC
+    }
 }
 
 impl<AB: AirBuilder<F = BinaryField128>> Air<AB> for SumcheckVerifierAir {
@@ -124,7 +128,6 @@ impl<AB: AirBuilder<F = BinaryField128>> Air<AB> for SumcheckVerifierAir {
     }
 }
 
-
 /// Bus wrapper: `SumcheckVerifierAir` + Push of `(row_idx, h0, h_inf, alpha)`.
 ///
 /// Downstream `TranscriptAIR` (T1.4b.2b) will Pull these tuples and verify
@@ -136,8 +139,12 @@ impl<AB: AirBuilder<F = BinaryField128>> Air<AB> for SumcheckVerifierAir {
 pub struct SumcheckVerifierBusAir;
 
 impl<F> BaseAir<F> for SumcheckVerifierBusAir {
-    fn width(&self) -> usize { WIDTH }
-    fn num_public_values(&self) -> usize { NUM_PUBLIC }
+    fn width(&self) -> usize {
+        WIDTH
+    }
+    fn num_public_values(&self) -> usize {
+        NUM_PUBLIC
+    }
 }
 
 impl<AB: AirBuilder<F = BinaryField128> + BusInteractionBuilder> Air<AB>
@@ -178,7 +185,9 @@ mod tests {
 
     type F = BinaryField128;
 
-    fn blk(n: u128) -> F { F::from_le_bytes(n.to_le_bytes()) }
+    fn blk(n: u128) -> F {
+        F::from_le_bytes(n.to_le_bytes())
+    }
 
     /// Fold computed with actual binary-field arithmetic (tower-based, not polynomial).
     fn fold(h0: F, h_inf: F, alpha: F, claimed: F) -> F {

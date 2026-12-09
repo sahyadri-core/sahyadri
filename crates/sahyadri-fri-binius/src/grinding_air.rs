@@ -34,8 +34,7 @@ impl<AB: AirBuilder<F = BinaryField128>> Air<AB> for GrindingAir {
 
         // Read all eight digest words. Their decomposition into the
         // appropriate zero-prefix constraint is driven by pow_bits below.
-        let words: [AB::Expr; NUM_WORDS] =
-            core::array::from_fn(|i| cur[i].into());
+        let words: [AB::Expr; NUM_WORDS] = core::array::from_fn(|i| cur[i].into());
 
         // Public input: pow_bits (small integer, guaranteed well-formed).
         let public = b.public_values();
@@ -109,9 +108,6 @@ mod tests {
     #[test]
     fn width_and_public_count() {
         assert_eq!(<GrindingAir as BaseAir<BinaryField128>>::width(&GrindingAir), WIDTH);
-        assert_eq!(
-            <GrindingAir as BaseAir<BinaryField128>>::num_public_values(&GrindingAir),
-            1
-        );
+        assert_eq!(<GrindingAir as BaseAir<BinaryField128>>::num_public_values(&GrindingAir), 1);
     }
 }

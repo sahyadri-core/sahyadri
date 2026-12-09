@@ -57,9 +57,7 @@ impl From<AccountProof> for RpcAccountProof {
             proof: RpcAccountProofPayload {
                 siblings: p.proof.siblings.iter().map(|s| hex(s)).collect(),
                 terminal: match p.proof.terminal {
-                    sahyadri_consensus_core::model::proof::AccountProofTerminal::Empty => {
-                        RpcAccountProofTerminal::Empty
-                    }
+                    sahyadri_consensus_core::model::proof::AccountProofTerminal::Empty => RpcAccountProofTerminal::Empty,
                     sahyadri_consensus_core::model::proof::AccountProofTerminal::Leaf { key, value } => {
                         RpcAccountProofTerminal::Leaf { key: hex(&key), value: hex(&value) }
                     }
@@ -70,10 +68,7 @@ impl From<AccountProof> for RpcAccountProof {
                 recent_flashes: s
                     .recent_flashes
                     .into_iter()
-                    .map(|f| RpcAccountProofFlashEntry {
-                        flash_id: f.flash_id.to_string(),
-                        expiry_daa_score: f.expiry_daa_score,
-                    })
+                    .map(|f| RpcAccountProofFlashEntry { flash_id: f.flash_id.to_string(), expiry_daa_score: f.expiry_daa_score })
                     .collect(),
             }),
             state_hash: hex(&p.state_hash),

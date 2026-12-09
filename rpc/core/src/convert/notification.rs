@@ -2,8 +2,9 @@
 
 use crate::{
     BlockAddedNotification, FinalityConflictNotification, FinalityConflictResolvedNotification, NewBlockTemplateNotification,
-    Notification, PruningPointRegistryUnitSetOverrideNotification, RpcAcceptedTransactionIds, SinkBlueScoreChangedNotification,
-    RegistryChangedNotification, VirtualChainChangedNotification, VirtualDaaScoreChangedNotification, convert::registry_unit::registry_set_into_rpc,
+    Notification, PruningPointRegistryUnitSetOverrideNotification, RegistryChangedNotification, RpcAcceptedTransactionIds,
+    SinkBlueScoreChangedNotification, VirtualChainChangedNotification, VirtualDaaScoreChangedNotification,
+    convert::registry_unit::registry_set_into_rpc,
 };
 use sahyadri_consensus_notify::notification as consensus_notify;
 use sahyadri_index_core::notification as index_notify;
@@ -28,7 +29,9 @@ impl From<&consensus_notify::Notification> for Notification {
             consensus_notify::Notification::FinalityConflictResolved(msg) => Notification::FinalityConflictResolved(msg.into()),
             consensus_notify::Notification::SinkBlueScoreChanged(msg) => Notification::SinkBlueScoreChanged(msg.into()),
             consensus_notify::Notification::VirtualDaaScoreChanged(msg) => Notification::VirtualDaaScoreChanged(msg.into()),
-            consensus_notify::Notification::PruningPointRegistryUnitSetOverride(msg) => Notification::PruningPointRegistryUnitSetOverride(msg.into()),
+            consensus_notify::Notification::PruningPointRegistryUnitSetOverride(msg) => {
+                Notification::PruningPointRegistryUnitSetOverride(msg.into())
+            }
             consensus_notify::Notification::NewBlockTemplate(msg) => Notification::NewBlockTemplate(msg.into()),
         }
     }
@@ -118,7 +121,9 @@ impl From<&index_notify::Notification> for Notification {
     fn from(item: &index_notify::Notification) -> Self {
         match item {
             index_notify::Notification::RegistryChanged(msg) => Notification::RegistryChanged(msg.into()),
-            index_notify::Notification::PruningPointRegistryUnitSetOverride(msg) => Notification::PruningPointRegistryUnitSetOverride(msg.into()),
+            index_notify::Notification::PruningPointRegistryUnitSetOverride(msg) => {
+                Notification::PruningPointRegistryUnitSetOverride(msg.into())
+            }
         }
     }
 }
@@ -133,6 +138,9 @@ impl From<&index_notify::RegistryChangedNotification> for RegistryChangedNotific
     // This is not intended to be ever called because no address prefix is available.
     // Use sahyadri_rpc_service::converter::index::IndexConverter instead.
     fn from(item: &index_notify::RegistryChangedNotification) -> Self {
-        Self { added: Arc::new(registry_set_into_rpc(&item.added, None)), removed: Arc::new(registry_set_into_rpc(&item.removed, None)) }
+        Self {
+            added: Arc::new(registry_set_into_rpc(&item.added, None)),
+            removed: Arc::new(registry_set_into_rpc(&item.removed, None)),
+        }
     }
 }

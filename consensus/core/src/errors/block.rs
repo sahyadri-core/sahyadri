@@ -3,7 +3,7 @@ use std::{collections::HashMap, fmt::Display};
 use crate::{
     BlueWorkType, constants,
     errors::{coinbase::CoinbaseError, tx::TxRuleError},
-    tx::{TransactionId, RegistryRef},
+    tx::{RegistryRef, TransactionId},
 };
 use itertools::Itertools;
 use sahyadri_hashes::Hash;
@@ -62,6 +62,9 @@ pub enum RuleError {
 
     #[error("expected header blue work {0} but got {1}")]
     UnexpectedHeaderBlueWork(BlueWorkType, BlueWorkType),
+
+    #[error("Ashwa consensus derivation failed: {0}")]
+    AshwaConsensusFailed(String),
 
     #[error("block {0} difficulty of {1} is not the expected value of {2}")]
     UnexpectedDifficulty(Hash, u32, u32),
@@ -140,7 +143,6 @@ pub enum RuleError {
 
     #[error("expected indirect parents {0} but got {1}")]
     UnexpectedIndirectParents(TwoDimVecDisplay<Hash>, TwoDimVecDisplay<Hash>),
-
 
     #[error("block {0} accepted ID merkle root is invalid - block header indicates {1}, but calculated value is {2}")]
     BadAcceptedIDMerkleRoot(Hash, Hash, Hash),

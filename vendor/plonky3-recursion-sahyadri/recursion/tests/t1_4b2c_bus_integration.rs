@@ -26,12 +26,11 @@ use p3_binary_field::BinaryField128;
 use p3_binary_pcs::{BinaryPcs, BinaryPcsConfig, BinaryPcsParams, GroupedCodewordMmcs};
 use p3_bus::{BusActivation, BusDirection, BusInteractionBuilder};
 use p3_field::PrimeCharacteristicRing;
-use p3_matrix::dense::RowMajorMatrix;
 use p3_matrix::Matrix;
+use p3_matrix::dense::RowMajorMatrix;
 use p3_multi_stark::config::MultiStarkConfig;
 use p3_multi_stark::{
-    prove, setup, verify, ProverInstance, ProverInstances,
-    VerifierInstance, VerifierInstances,
+    ProverInstance, ProverInstances, VerifierInstance, VerifierInstances, prove, setup, verify,
 };
 use p3_sumcheck::layout::{Layout, SuffixProver, Table};
 use p3_test_utils::binary_field_params::blake3;
@@ -39,15 +38,13 @@ use std::time::Instant;
 
 use p3_blake3_air::{Blake3CompressionInput, generate_binary_trace_rows};
 use p3_recursion::frost_gkr::blake3_transcript_air::{
-    Blake3TranscriptAir, COL_H0 as B3_COL_H0,
-    COL_H_INF as B3_COL_H_INF, COL_ALPHA as B3_COL_ALPHA, COL_IS_LAST as B3_COL_IS_LAST,
-    WIDTH as B3_WIDTH,
+    Blake3TranscriptAir, COL_ALPHA as B3_COL_ALPHA, COL_H_INF as B3_COL_H_INF, COL_H0 as B3_COL_H0,
+    COL_IS_LAST as B3_COL_IS_LAST, WIDTH as B3_WIDTH,
 };
 use p3_recursion::frost_gkr::sumcheck_verifier_air::{
-    SumcheckVerifierAir, SC_ROUND, COL_H0 as SC_COL_H0, COL_H_INF as SC_COL_H_INF,
-    COL_ALPHA as SC_COL_ALPHA, COL_CLAIMED as SC_COL_CLAIMED,
-    COL_NEXT_CLAIMED as SC_COL_NEXT, COL_IS_FIRST as SC_COL_IS_FIRST,
-    COL_IS_LAST as SC_COL_IS_LAST,
+    COL_ALPHA as SC_COL_ALPHA, COL_CLAIMED as SC_COL_CLAIMED, COL_H_INF as SC_COL_H_INF,
+    COL_H0 as SC_COL_H0, COL_IS_FIRST as SC_COL_IS_FIRST, COL_IS_LAST as SC_COL_IS_LAST,
+    COL_NEXT_CLAIMED as SC_COL_NEXT, SC_ROUND, SumcheckVerifierAir,
 };
 
 type F = BinaryField128;
@@ -58,16 +55,17 @@ type M = GroupedCodewordMmcs<Tree>;
 type ME = GroupedCodewordMmcs<RoundTree>;
 type Ch = blake3::LevelChallenger<F>;
 
-const COMBINED_WIDTH: usize = B3_WIDTH;  // 11540
+const COMBINED_WIDTH: usize = B3_WIDTH; // 11540
 const ROWS: usize = 2;
 
 const IV_U32: [u32; 8] = [
-    0x6A09E667, 0xBB67AE85, 0x3C6EF372, 0xA54FF53A,
-    0x510E527F, 0x9B05688C, 0x1F83D9AB, 0x5BE0CD19,
+    0x6A09E667, 0xBB67AE85, 0x3C6EF372, 0xA54FF53A, 0x510E527F, 0x9B05688C, 0x1F83D9AB, 0x5BE0CD19,
 ];
 const ROUND_POLY_CONST: &[u8; 10] = b"round_poly";
 
-fn blk(n: u128) -> F { F::from_le_bytes(n.to_le_bytes()) }
+fn blk(n: u128) -> F {
+    F::from_le_bytes(n.to_le_bytes())
+}
 
 #[derive(Clone, Copy)]
 pub enum CombinedAir {
@@ -76,11 +74,13 @@ pub enum CombinedAir {
 }
 
 impl<F> BaseAir<F> for CombinedAir {
-    fn width(&self) -> usize { COMBINED_WIDTH }
+    fn width(&self) -> usize {
+        COMBINED_WIDTH
+    }
     fn num_public_values(&self) -> usize {
         match self {
             Self::SumcheckVerifier => 2,
-            Self::Blake3Transcript => 0,   // B3 doesn't use public values
+            Self::Blake3Transcript => 0, // B3 doesn't use public values
         }
     }
 }
@@ -133,39 +133,60 @@ where
     }
 }
 
-struct Cfg { pcs: BinaryPcs<F, E, M, ME> }
+struct Cfg {
+    pcs: BinaryPcs<F, E, M, ME>,
+}
 
 impl MultiStarkConfig for Cfg {
     type Val = F;
     type Challenge = E;
     type Challenger = Ch;
     type Pcs = BinaryPcs<F, E, M, ME>;
-    fn pcs(&self) -> &Self::Pcs { &self.pcs }
-    fn min_num_variables(&self) -> usize { 1 }
+    fn pcs(&self) -> &Self::Pcs {
+        &self.pcs
+    }
+    fn min_num_variables(&self) -> usize {
+        1
+    }
     fn build_witness(&self, tables: Vec<Table<F>>) -> p3_sumcheck::layout::Witness<F> {
         SuffixProver::<F, E>::new_witness(tables, 0)
     }
-    fn committed_table<'a>(&self, data: &'a p3_binary_pcs::BinaryPcsProverData<F, E, M>, index: usize) -> &'a Table<F> {
+    fn committed_table<'a>(
+        &self,
+        data: &'a p3_binary_pcs::BinaryPcsProverData<F, E, M>,
+        index: usize,
+    ) -> &'a Table<F> {
         data.table(index)
     }
 }
 
-fn make_ch() -> Ch { Ch::from_hasher(vec![], blake3::byte_hash()) }
+fn make_ch() -> Ch {
+    Ch::from_hasher(vec![], blake3::byte_hash())
+}
 
 fn build_config(arity: usize) -> Cfg {
     let cfg = BinaryPcsConfig::try_new::<F, E>(
         arity,
-        BinaryPcsParams { log_inv_rate: 2, pow_bits: 0, security_level: 40 },
-    ).unwrap();
+        BinaryPcsParams {
+            log_inv_rate: 2,
+            pow_bits: 0,
+            security_level: 40,
+        },
+    )
+    .unwrap();
     let mmcs = Tree::new(
         blake3::FieldHash::new(blake3::byte_hash()),
-        blake3::Compress::new(blake3::byte_hash()), 0,
+        blake3::Compress::new(blake3::byte_hash()),
+        0,
     );
     let round = RoundTree::new(
         blake3::FieldHash::new(blake3::byte_hash()),
-        blake3::Compress::new(blake3::byte_hash()), 0,
+        blake3::Compress::new(blake3::byte_hash()),
+        0,
     );
-    Cfg { pcs: BinaryPcs::new(cfg, M::new(mmcs, 8), ME::for_folding(round, &cfg)).unwrap() }
+    Cfg {
+        pcs: BinaryPcs::new(cfg, M::new(mmcs, 8), ME::for_folding(round, &cfg)).unwrap(),
+    }
 }
 
 fn fold(h0: F, h_inf: F, alpha: F, claimed: F) -> F {
@@ -239,7 +260,7 @@ fn build_b3_trace(matches: [(F, F, F); 2]) -> RowMajorMatrix<F> {
 }
 
 fn arity_for() -> usize {
-    let total = 2 * ROWS * COMBINED_WIDTH;  // 2 tables (SC + B3)
+    let total = 2 * ROWS * COMBINED_WIDTH; // 2 tables (SC + B3)
     total.next_power_of_two().trailing_zeros() as usize
 }
 
@@ -266,22 +287,36 @@ fn prove_and_verify(
     let mut ch_prove = make_ch();
     let start = Instant::now();
     let prove_result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        prove(&config, ProverInstances::new(vec![sc_inst, b3_inst]), 0, &mut ch_prove)
+        prove(
+            &config,
+            ProverInstances::new(vec![sc_inst, b3_inst]),
+            0,
+            &mut ch_prove,
+        )
     }));
 
     let log_h = ROWS.trailing_zeros() as usize;
 
     match prove_result {
         Ok(Ok(proof)) => {
-            println!("PROVE OK, {:?}, size ~{} B",
-                start.elapsed(), core::mem::size_of_val(&proof));
+            println!(
+                "PROVE OK, {:?}, size ~{} B",
+                start.elapsed(),
+                core::mem::size_of_val(&proof)
+            );
             let mut ch_verify = make_ch();
             let verif = vec![
                 VerifierInstance::new(&sc_air, &vk, log_h, &sc_public),
                 VerifierInstance::new(&b3_air, &vk, log_h, &b3_public),
             ];
             let start = Instant::now();
-            let r = verify(&config, VerifierInstances::new(verif), &proof, 0, &mut ch_verify);
+            let r = verify(
+                &config,
+                VerifierInstances::new(verif),
+                &proof,
+                0,
+                &mut ch_verify,
+            );
             match r {
                 Ok(()) => {
                     println!("VERIFY OK, {:?} — bus balanced", start.elapsed());

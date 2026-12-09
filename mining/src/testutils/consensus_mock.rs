@@ -15,7 +15,7 @@ use sahyadri_consensus_core::{
     header::{CompressedParents, Header},
     mass::{ContextualMasses, NonContextualMasses, transaction_estimated_serialized_size},
     merkle::calc_hash_merkle_root,
-    tx::{MutableTransaction, Transaction, TransactionId, RegistryRef, RegistryUnit},
+    tx::{MutableTransaction, RegistryRef, RegistryUnit, Transaction, TransactionId},
 };
 use sahyadri_core::time::unix_now;
 use sahyadri_hashes::{Hash, ZERO_HASH};
@@ -86,10 +86,7 @@ impl ConsensusApi for ConsensusMock {
     fn get_chain_proof(
         &self,
         _block_hash: sahyadri_consensus_core::Hash,
-    ) -> Result<
-        Option<sahyadri_consensus_core::api::ChainProofDto>,
-        sahyadri_consensus_core::errors::consensus::ConsensusError,
-    > {
+    ) -> Result<Option<sahyadri_consensus_core::api::ChainProofDto>, sahyadri_consensus_core::errors::consensus::ConsensusError> {
         Ok(None)
     }
 
@@ -103,8 +100,12 @@ impl ConsensusApi for ConsensusMock {
         Ok(())
     }
 
-    fn get_did_document(&self, _did: &str) -> Option<sahyadri_consensus_core::api::DidDocumentDto> { None }
-    fn get_did_by_address(&self, _address: &str) -> Option<sahyadri_consensus_core::api::DidDocumentDto> { None }
+    fn get_did_document(&self, _did: &str) -> Option<sahyadri_consensus_core::api::DidDocumentDto> {
+        None
+    }
+    fn get_did_by_address(&self, _address: &str) -> Option<sahyadri_consensus_core::api::DidDocumentDto> {
+        None
+    }
     fn build_block_template(
         &self,
         miner_data: MinerData,

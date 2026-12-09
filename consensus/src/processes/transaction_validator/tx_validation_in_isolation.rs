@@ -6,8 +6,8 @@ use super::{
     TransactionValidator,
     errors::{TxResult, TxRuleError},
 };
-use sahyadri_dilithium::{DilithiumKeyPair, DilithiumSignature, PUBKEY_SIZE, SAHYADRI_MODE, SIG_SIZE};
 use rayon::prelude::*;
+use sahyadri_dilithium::{DilithiumKeyPair, DilithiumSignature, PUBKEY_SIZE, SAHYADRI_MODE, SIG_SIZE};
 use std::sync::LazyLock;
 
 static VERIFY_POOL: LazyLock<rayon::ThreadPool> = LazyLock::new(|| {
@@ -23,7 +23,7 @@ impl TransactionValidator {
     /// context -- header or registry_unit. **Note** that any check performed here should be moved to
     /// header contextual validation if it becomes HF activation dependent. This is bcs we rely
     /// on checks here to be truly independent and avoid calling it multiple times wherever possible
-    /// (e.g., BBT relies on mempool in isolation checks even though virtual daa score might have changed) 
+    /// (e.g., BBT relies on mempool in isolation checks even though virtual daa score might have changed)
     pub fn validate_tx_in_isolation(&self, tx: &Transaction) -> TxResult<()> {
         // ──── DID SUBNETWORK EXEMPTION ────
         // DID operations (DCRT/DUPD/DDEC) use 0-value outputs (free identity,
@@ -45,21 +45,21 @@ impl TransactionValidator {
         }
 
         if tx.payload.len() >= 4 {
-            let p = &tx.payload[..4];
-            if p == b"DCRT" || p == b"DUPD" || p == b"DDEC" {
-                // DID operations: enforce output value-range checks but allow
-                // zero-value outputs (DID ops carry no CSM transfer).
-                check_did_output_value_ranges(tx)?;
-
-                // DCRT (DID Create): verify the embedded ML-DSA-65 signature
-                // at mempool admission. The public key is self-contained in
-                // the payload, so no store lookup is needed.
-                // DUPD/DDEC signatures are verified in the virtual processor
-                // (requires DID store lookup for the registered public key).
-                if p == b"DCRT" {
-                    verify_did_create_signature(tx)?;
+            let p4 = &tx.payload[..4];
+            if p4 == b"DCRT" || p4 == b"DUPD" || p4 == b"DDEC" {
+                if tx.payload.len() >= 10 {
+                    let p10 = &tx.payload[..10];
+                    if p10 == b"DCRT_STARK" || p10 == b"DUPD_STARK" || p10 == b"DDEC_STARK" {
+                        check_did_output_value_ranges(tx)?;
+                        if p10 == b"DCRT_STARK" {
+                            verify_did_create_signature(tx)?;
+                        }
+                        return Ok(());
+                    }
                 }
-                return Ok(());
+                return Err(TxRuleError::Message(
+                    "Legacy Dilithium DID is deactivated; use signatureless DCRT_STARK/DUPD_STARK/DDEC_STARK".into(),
+                ));
             }
         }
         // ─────────────────────────────────
@@ -243,34 +243,33 @@ fn check_did_output_value_ranges(tx: &Transaction) -> TxResult<()> {
 /// consensus store lookup is needed. This prevents invalid-signature DID
 /// ops from being relayed and mined, saving CPU on double verification.
 fn verify_did_create_signature(tx: &Transaction) -> TxResult<()> {
-    use sahyadri_dilithium::{DilithiumKeyPair, DilithiumSignature, SAHYADRI_MODE};
-    use crate::pipeline::virtual_processor::did_changes::parse_did_op;
+    use crate::pipeline::virtual_processor::did_changes::{DidOp, did_stark_challenge_hash, parse_did_op, verify_did_stark_proof};
+    use sahyadri_addresses::{Address, Version};
 
-    // ML-DSA-65 signature size is 3309 bytes.
-    const SIG_SIZE: usize = 3309;
-
-    let payload = &tx.payload;
-    if payload.len() < 4 + SIG_SIZE {
-        return Err(TxRuleError::Message("DCRT payload too short for signature".to_string()));
-    }
-
-    // Parse the DID op to extract the embedded public key and signature.
-    let op = match parse_did_op(payload, SIG_SIZE) {
-        Some(o) => o,
-        None => return Err(TxRuleError::Message("DCRT payload parse failed".to_string())),
-    };
+    let op = parse_did_op(&tx.payload, 0).ok_or_else(|| TxRuleError::Message("DCRT_STARK payload parse failed".to_string()))?;
 
     match op {
-        crate::pipeline::virtual_processor::did_changes::DidOp::Create { pubkey, sig, .. } => {
-            // The signed message is the payload body (everything except the signature).
-            let body = &payload[..payload.len() - SIG_SIZE];
-            let dilithium_sig = DilithiumSignature::from_slice(&sig);
-            if !DilithiumKeyPair::verify(&pubkey, &dilithium_sig, body, b"sahyadri-did", SAHYADRI_MODE) {
-                return Err(TxRuleError::Message("DCRT signature verification failed".to_string()));
+        DidOp::Create { did, csm_address, document, timestamp, auth_proof } => {
+            if did != format!("did:sahyadri:{}", csm_address) {
+                return Err(TxRuleError::Message("DCRT_STARK did/csm_address mismatch".to_string()));
+            }
+            let addr = Address::try_from(csm_address.as_str())
+                .map_err(|_| TxRuleError::Message("DCRT_STARK invalid csm_address".to_string()))?;
+            if addr.version != Version::SignaturelessStark {
+                return Err(TxRuleError::Message("DCRT_STARK requires Version::SignaturelessStark address".to_string()));
+            }
+            let sender_addr: [u8; 32] = addr
+                .payload
+                .as_slice()
+                .try_into()
+                .map_err(|_| TxRuleError::Message("DCRT_STARK address payload must be 32 bytes".to_string()))?;
+            let challenge = did_stark_challenge_hash("did:create", &did, &csm_address, &document, 1, timestamp);
+            if !verify_did_stark_proof(&sender_addr, &challenge, &auth_proof) {
+                return Err(TxRuleError::Message("DCRT_STARK STARK proof verification failed".to_string()));
             }
             Ok(())
         }
-        _ => Ok(()), // Not a Create op — should not reach here.
+        _ => Ok(()),
     }
 }
 
@@ -316,6 +315,9 @@ fn verify_account_tx_signature(tx: &Transaction) -> TxResult<()> {
     // inside the virtual processor. Skip the classical account-tx signature
     // check here so they can flow through the mempool.
     if tx.payload.len() >= 8 && &tx.payload[..8] == b"FLASH_V1" {
+        return Err(TxRuleError::Message("Legacy Dilithium FLASH_V1 is deactivated; use signatureless FLASH_STARK".into()));
+    }
+    if tx.payload.len() >= 11 && &tx.payload[..11] == b"FLASH_STARK" {
         // Flash txs: isolation has no account-store access, so signature,
         // expiry, replay, and balance checks are deferred to
         // validate_flash_batch (mempool + block-verify paths). audit
@@ -343,9 +345,9 @@ fn verify_account_tx_signature(tx: &Transaction) -> TxResult<()> {
         )));
     }
     let signable_payload = &tx.payload[..sig_start];
-    
+
     let sighash = tx.compute_account_tx_sighash(signable_payload, b"sahyadri");
-    
+
     let sig = DilithiumSignature::from_slice(sig_bytes);
     let valid = DilithiumKeyPair::verify(sender_pubkey, &sig, &sighash, b"", SAHYADRI_MODE);
     if !valid {
@@ -356,27 +358,19 @@ fn verify_account_tx_signature(tx: &Transaction) -> TxResult<()> {
 
 // ═══════════════════════════════════════════════════════════════
 /// BATCH PARALLEL VERIFICATION for Multiple Transactions
-/// 
+///
 /// Call this when processing a block with many transactions
 /// instead of verifying one-by-one sequentially.
-/// 
+///
 /// Performance: ~8x faster on 8-core CPU with AVX2
-/// 
+///
 /// Usage:
 /// ```ignore
 /// let results = verify_account_tx_signatures_batch(&block_transactions)?;
 /// ```
 // ═══════════════════════════════════════════════════════════════
-pub fn verify_account_tx_signatures_batch(
-    transactions: &[&Transaction],
-) -> Vec<TxResult<()>> {
-    
+pub fn verify_account_tx_signatures_batch(transactions: &[&Transaction]) -> Vec<TxResult<()>> {
     // Use Rayon's par_iter for automatic work distribution across cores
     // Each core uses AVX2 internally via dilithium-rs compilation
-    VERIFY_POOL.install(|| {
-        transactions
-            .par_iter()
-            .map(|tx| verify_account_tx_signature(tx))
-            .collect()
-    })
+    VERIFY_POOL.install(|| transactions.par_iter().map(|tx| verify_account_tx_signature(tx)).collect())
 }

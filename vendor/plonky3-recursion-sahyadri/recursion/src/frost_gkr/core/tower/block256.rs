@@ -8,10 +8,12 @@
 //! committed Poseidon2b rows remain in GF(2^128), while challenges, sumcheck
 //! messages, and terminal claims live in GF(2^256).
 
-use crate::frost_gkr::core::tower::{Bit, Block128, Block16, Block32, Block64, Block8};
-use crate::frost_gkr::core::{CanonicalDeserialize, CanonicalSerialize, SerializationError, TowerField};
-use serde::{Deserialize, Serialize};
+use crate::frost_gkr::core::tower::{Bit, Block8, Block16, Block32, Block64, Block128};
+use crate::frost_gkr::core::{
+    CanonicalDeserialize, CanonicalSerialize, SerializationError, TowerField,
+};
 use core::ops::{Add, AddAssign, Mul, MulAssign, Sub, SubAssign};
+use serde::{Deserialize, Serialize};
 
 #[derive(Copy, Clone, Default, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[repr(C, align(16))]
@@ -240,4 +242,3 @@ impl From<Block128> for Block256 {
         Self::from_base(value)
     }
 }
-

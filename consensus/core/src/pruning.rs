@@ -1,5 +1,4 @@
 use crate::{
-    BlueWorkType,
     header::Header,
     trusted::{TrustedHeader, TrustedSahyadriConsensusData},
 };
@@ -23,12 +22,12 @@ pub struct PruningPointTrustedData {
 
 #[derive(Clone, Copy)]
 pub struct PruningProofMetadata {
-    /// The claimed work of the initial relay block (from the prover)
-    pub relay_block_blue_work: BlueWorkType,
+    /// Identifies the relay block whose Ashwa work is checked locally.
+    pub relay_block_hash: sahyadri_hashes::Hash,
 }
 
 impl PruningProofMetadata {
-    pub fn new(relay_block_blue_work: BlueWorkType) -> Self {
-        Self { relay_block_blue_work }
+    pub fn new(relay_block_hash: sahyadri_hashes::Hash) -> Self {
+        Self { relay_block_hash }
     }
 }

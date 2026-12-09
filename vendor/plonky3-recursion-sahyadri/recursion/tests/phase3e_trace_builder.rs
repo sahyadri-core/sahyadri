@@ -19,14 +19,16 @@
 
 use p3_binary_field::BinaryField128 as Block128;
 use p3_matrix::dense::RowMajorMatrix;
-use sahyadri_fri_binius::{FriParams, FriProof, FriProver};
 use sahyadri_fri_binius::bytes::Block128Bytes;
+use sahyadri_fri_binius::{FriParams, FriProof, FriProver};
 
 use p3_recursion::frost_gkr::fri_verifier_air_v2::*;
 
 type F = Block128;
 
-fn blk(n: u128) -> F { F::from_le_bytes(n.to_le_bytes()) }
+fn blk(n: u128) -> F {
+    F::from_le_bytes(n.to_le_bytes())
+}
 
 /// Re-derive per-round challenges exactly as the FRI verifier does.
 ///
@@ -68,8 +70,11 @@ fn one_hot(idx: usize) -> [F; FINAL_POLY_LEN] {
 /// Rows are ordered query-major: q0r0, q0r1, ..., q0rR, q1r0, ...
 /// Public inputs = proof.final_poly[0..4].
 pub fn build_trace_from_proof(proof: &FriProof, seed: &[u8]) -> (RowMajorMatrix<F>, Vec<F>) {
-    assert!(proof.final_poly.len() >= FINAL_POLY_LEN,
-        "need at least {} final_poly cells", FINAL_POLY_LEN);
+    assert!(
+        proof.final_poly.len() >= FINAL_POLY_LEN,
+        "need at least {} final_poly cells",
+        FINAL_POLY_LEN
+    );
 
     let challenges = derive_challenges(proof, seed);
     let num_rounds = proof.rounds.len();
@@ -118,11 +123,15 @@ pub fn build_trace_from_proof(proof: &FriProof, seed: &[u8]) -> (RowMajorMatrix<
 
 #[cfg(test)]
 mod tests {
-    use p3_matrix::Matrix;
     use super::*;
+    use p3_matrix::Matrix;
 
     fn params() -> FriParams {
-        FriParams { log_inv_rate: 2, num_queries: 8, pow_bits: 0 }
+        FriParams {
+            log_inv_rate: 2,
+            num_queries: 8,
+            pow_bits: 0,
+        }
     }
 
     fn sample_evals() -> Vec<Block128> {

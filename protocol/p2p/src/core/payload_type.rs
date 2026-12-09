@@ -70,7 +70,9 @@ impl From<&SahyadridMessagePayload> for SahyadridMessagePayloadType {
             SahyadridMessagePayload::Version(_) => SahyadridMessagePayloadType::Version,
             SahyadridMessagePayload::TransactionNotFound(_) => SahyadridMessagePayloadType::TransactionNotFound,
             SahyadridMessagePayload::Reject(_) => SahyadridMessagePayloadType::Reject,
-            SahyadridMessagePayload::PruningPointRegistryUnitSetChunk(_) => SahyadridMessagePayloadType::PruningPointRegistryUnitSetChunk,
+            SahyadridMessagePayload::PruningPointRegistryUnitSetChunk(_) => {
+                SahyadridMessagePayloadType::PruningPointRegistryUnitSetChunk
+            }
             SahyadridMessagePayload::RequestIbdBlocks(_) => SahyadridMessagePayloadType::RequestIbdBlocks,
             SahyadridMessagePayload::UnexpectedPruningPoint(_) => SahyadridMessagePayloadType::UnexpectedPruningPoint,
             SahyadridMessagePayload::IbdBlockLocator(_) => SahyadridMessagePayloadType::IbdBlockLocator,
@@ -78,7 +80,9 @@ impl From<&SahyadridMessagePayload> for SahyadridMessagePayloadType {
             SahyadridMessagePayload::RequestNextPruningPointRegistryUnitSetChunk(_) => {
                 SahyadridMessagePayloadType::RequestNextPruningPointRegistryUnitSetChunk
             }
-            SahyadridMessagePayload::DonePruningPointRegistryUnitSetChunks(_) => SahyadridMessagePayloadType::DonePruningPointRegistryUnitSetChunks,
+            SahyadridMessagePayload::DonePruningPointRegistryUnitSetChunks(_) => {
+                SahyadridMessagePayloadType::DonePruningPointRegistryUnitSetChunks
+            }
             SahyadridMessagePayload::IbdBlockLocatorHighestHashNotFound(_) => {
                 SahyadridMessagePayloadType::IbdBlockLocatorHighestHashNotFound
             }
@@ -90,7 +94,9 @@ impl From<&SahyadridMessagePayload> for SahyadridMessagePayloadType {
             SahyadridMessagePayload::BlockHeaders(_) => SahyadridMessagePayloadType::BlockHeaders,
             SahyadridMessagePayload::RequestNextHeaders(_) => SahyadridMessagePayloadType::RequestNextHeaders,
             SahyadridMessagePayload::DoneHeaders(_) => SahyadridMessagePayloadType::DoneHeaders,
-            SahyadridMessagePayload::RequestPruningPointRegistryUnitSet(_) => SahyadridMessagePayloadType::RequestPruningPointRegistryUnitSet,
+            SahyadridMessagePayload::RequestPruningPointRegistryUnitSet(_) => {
+                SahyadridMessagePayloadType::RequestPruningPointRegistryUnitSet
+            }
             SahyadridMessagePayload::RequestHeaders(_) => SahyadridMessagePayloadType::RequestHeaders,
             SahyadridMessagePayload::RequestBlockLocator(_) => SahyadridMessagePayloadType::RequestBlockLocator,
             SahyadridMessagePayload::PruningPoints(_) => SahyadridMessagePayloadType::PruningPoints,

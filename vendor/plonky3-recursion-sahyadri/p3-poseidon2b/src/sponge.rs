@@ -3,8 +3,8 @@
 //! Absorbs arbitrary bytes (padded to rate boundary), squeezes 32 bytes (2 field elements).
 //! Domain separation via a capacity tag.
 
-use p3_binary_field::{BinaryField128, TowerLevel};
 use crate::permutation::poseidon2b_permutation;
+use p3_binary_field::{BinaryField128, TowerLevel};
 
 const RATE: usize = 2;
 const CAPACITY: usize = 2;
@@ -20,7 +20,8 @@ pub fn poseidon2b_hash(input: &[u8]) -> [u8; 32] {
     let mut chunks = input.chunks_exact(32);
     for chunk in &mut chunks {
         for i in 0..RATE {
-            state[i] += BinaryField128::from_le_bytes(chunk[i*16..(i+1)*16].try_into().unwrap());
+            state[i] +=
+                BinaryField128::from_le_bytes(chunk[i * 16..(i + 1) * 16].try_into().unwrap());
         }
         poseidon2b_permutation(&mut state);
     }
@@ -31,7 +32,7 @@ pub fn poseidon2b_hash(input: &[u8]) -> [u8; 32] {
             if start < rem.len() {
                 let end = (start + 16).min(rem.len());
                 let mut buf = [0u8; 16];
-                buf[..end-start].copy_from_slice(&rem[start..end]);
+                buf[..end - start].copy_from_slice(&rem[start..end]);
                 state[i] += BinaryField128::from_le_bytes(buf);
             }
         }
@@ -41,7 +42,7 @@ pub fn poseidon2b_hash(input: &[u8]) -> [u8; 32] {
     // Squeeze 2 field elements = 32 bytes
     let mut out = [0u8; 32];
     for i in 0..RATE {
-        out[i*16..(i+1)*16].copy_from_slice(&state[i].to_repr().to_le_bytes());
+        out[i * 16..(i + 1) * 16].copy_from_slice(&state[i].to_repr().to_le_bytes());
     }
     out
 }

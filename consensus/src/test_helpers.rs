@@ -3,7 +3,7 @@ use sahyadri_consensus_core::{
     block::Block,
     header::Header,
     subnets::SubnetworkId,
-    tx::{ScriptPublicKey, ScriptVec, Transaction, TransactionInput, RegistryRef, TransactionOutput, RegistryUnit},
+    tx::{RegistryRef, RegistryUnit, ScriptPublicKey, ScriptVec, Transaction, TransactionInput, TransactionOutput},
 };
 use sahyadri_hashes::{HASH_SIZE, Hash};
 
@@ -24,7 +24,10 @@ pub fn generate_random_outpoint(rng: &mut SmallRng) -> RegistryRef {
     RegistryRef::new(generate_random_hash(rng), rng.r#gen::<u32>())
 }
 
-pub fn generate_random_registry_unit_from_script_public_key_pool(rng: &mut SmallRng, script_public_key_pool: &[ScriptPublicKey]) -> RegistryUnit {
+pub fn generate_random_registry_unit_from_script_public_key_pool(
+    rng: &mut SmallRng,
+    script_public_key_pool: &[ScriptPublicKey],
+) -> RegistryUnit {
     RegistryUnit::new(
         rng.gen_range(1..100_000), //we choose small amounts as to not overflow with large registry_unitsets.
         script_public_key_pool.choose(rng).expect("expected_script_public key").clone(),

@@ -1,17 +1,14 @@
 use crate::{
-    consensus::{
-        services::{ConsensusServices, DbWindowManager},
-        storage::ConsensusStorage,
-    },
+    consensus::{services::ConsensusServices, storage::ConsensusStorage},
     errors::{BlockProcessResult, RuleError},
     model::{
         services::reachability::MTReachabilityService,
         stores::{
             DB,
+            ashwa_metrics::DbAshwaMetricsStore,
             block_transactions::DbBlockTransactionsStore,
             headers::DbHeadersStore,
             reachability::DbReachabilityStore,
-            sahyadri_consensus::DbSahyadriConsensusStore,
             statuses::{DbStatusesStore, StatusesStore, StatusesStoreBatchExtensions, StatusesStoreReader},
             tips::{DbTipsStore, TipsStore},
         },
@@ -27,7 +24,6 @@ use parking_lot::RwLock;
 use rayon::ThreadPool;
 use rocksdb::WriteBatch;
 use sahyadri_consensus_core::{
-    KType,
     block::Block,
     blockstatus::BlockStatus::{self, StatusHeaderOnly, StatusInvalid},
     config::{genesis::GenesisBlock, params::Params},
@@ -43,6 +39,8 @@ use sahyadri_hashes::Hash;
 use sahyadri_notify::notifier::Notify;
 use std::sync::{Arc, atomic::Ordering};
 
+use crate::processes::ashwa::daa::{AshwaDaaEngine, AshwaDaaParams};
+
 pub struct BlockBodyProcessor {
     // Channels
     receiver: Receiver<BlockProcessingMessage>,
@@ -57,12 +55,11 @@ pub struct BlockBodyProcessor {
     // Config
     pub(super) max_block_mass: u64,
     pub(super) genesis: GenesisBlock,
-    pub(super) _sahyadri_consensus_k: KType,
 
     // Stores
     pub(super) statuses_store: Arc<RwLock<DbStatusesStore>>,
-    pub(super) _sahyadri_consensus_store: Arc<DbSahyadriConsensusStore>,
     pub(super) _headers_store: Arc<DbHeadersStore>,
+    pub(super) ashwa_metrics_store: Arc<DbAshwaMetricsStore>,
     pub(super) block_transactions_store: Arc<DbBlockTransactionsStore>,
     pub(super) body_tips_store: Arc<RwLock<DbTipsStore>>,
 
@@ -71,7 +68,9 @@ pub struct BlockBodyProcessor {
     pub(super) coinbase_manager: CoinbaseManager,
     pub(crate) mass_calculator: MassCalculator,
     pub(super) transaction_validator: TransactionValidator,
-    pub(super) window_manager: DbWindowManager,
+    // ASHWA_BODY_PMT_SHADOW_V1: diagnostic-only persisted-block PMT comparison.
+    pub(super) ashwa_daa_engine: AshwaDaaEngine,
+    pub(super) ashwa_pmt_params: AshwaDaaParams,
 
     // Pruning lock
     pruning_lock: SessionLock,
@@ -109,11 +108,10 @@ impl BlockBodyProcessor {
 
             max_block_mass: params.max_block_mass,
             genesis: params.genesis.clone(),
-            _sahyadri_consensus_k: params.sahyadri_consensus_k(),
 
             statuses_store: storage.statuses_store.clone(),
-            _sahyadri_consensus_store: storage.sahyadri_consensus_store.clone(),
             _headers_store: storage.headers_store.clone(),
+            ashwa_metrics_store: storage.ashwa_metrics_store.clone(),
             block_transactions_store: storage.block_transactions_store.clone(),
             body_tips_store: storage.body_tips_store.clone(),
 
@@ -121,7 +119,12 @@ impl BlockBodyProcessor {
             coinbase_manager: services.coinbase_manager.clone(),
             mass_calculator: services.mass_calculator.clone(),
             transaction_validator: services.transaction_validator.clone(),
-            window_manager: services.window_manager.clone(),
+            ashwa_daa_engine: services.ashwa_daa_engine.clone(),
+            ashwa_pmt_params: AshwaDaaParams {
+                genesis_hash: params.genesis.hash,
+                window_size: params.past_median_time_window_size,
+                sample_rate: params.past_median_time_sample_rate,
+            },
 
             pruning_lock,
             task_manager: BlockTaskDependencyManager::new(),

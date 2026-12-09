@@ -5,8 +5,8 @@
 //!
 
 use crate::imports::*;
-use crate::tx::PendingTransaction;
 use crate::registry_unit::{RegistryUnitContext, RegistryUnitId, RegistryUnitRef};
+use crate::tx::PendingTransaction;
 
 struct Inner {
     pub id: TransactionId,

@@ -1,7 +1,7 @@
-use std::time::Instant;
 use sahyadri_plonky3::config::build_stark_config;
 use sahyadri_plonky3::smt_stark::batch::{prove_smt_batch, verify_smt_batch};
 use sahyadri_plonky3::smt_stark::SmtTraceInput;
+use std::time::Instant;
 
 fn make_input(seed: u32) -> SmtTraceInput {
     let mut key = [0u8; 32];

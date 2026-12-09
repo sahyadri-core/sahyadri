@@ -1,5 +1,4 @@
 pub(crate) mod block_root_proof;
-use block_root_proof::HandleBlockRootProofFlow;
 use crate::v7::{
     address::{ReceiveAddressesFlow, SendAddressesFlow},
     blockrelay::{flow::HandleRelayInvsFlow, handle_requests::HandleRelayBlockRequests},
@@ -14,6 +13,7 @@ use crate::v7::{
     request_pruning_point_registry_unit_set::RequestPruningPointRegistryUnitSetFlow,
     txrelay::flow::{RelayTransactionsFlow, RequestTransactionsFlow},
 };
+use block_root_proof::HandleBlockRootProofFlow;
 pub(crate) mod request_block_bodies;
 use crate::{flow_context::FlowContext, flow_trait::Flow};
 
@@ -182,29 +182,17 @@ pub fn register(ctx: FlowContext, router: Arc<Router>, protocol_version: u32) ->
         tokio::spawn(async move {
             loop {
                 // Block on channel receive — wakes up only when signaled
-                match sahyadri_consensus::PROOF_BROADCAST.1.recv_timeout(
-                    std::time::Duration::from_secs(30),
-                ) {
+                match sahyadri_consensus::PROOF_BROADCAST.1.recv_timeout(std::time::Duration::from_secs(30)) {
                     Ok(block_hash) => {
                         let session = ctx_clone.consensus().session().await;
                         match session.async_get_block_proof(block_hash).await {
                             Ok(Some(proof)) => {
-                                let msg =
-                                    sahyadri_p2p_lib::convert::messages::block_root_proof_to_message(
-                                        &proof,
-                                    );
+                                let msg = sahyadri_p2p_lib::convert::messages::block_root_proof_to_message(&proof);
                                 ctx_clone.hub().broadcast(msg, None).await;
-                                log::info!(
-                                    "P2P: broadcast BlockRootProof for {} (N={})",
-                                    block_hash,
-                                    proof.aggregated_count
-                                );
+                                log::info!("P2P: broadcast BlockRootProof for {} (N={})", block_hash, proof.aggregated_count);
                             }
                             Ok(None) => {
-                                log::warn!(
-                                    "P2P: no proof in store for {} on broadcast",
-                                    block_hash
-                                );
+                                log::warn!("P2P: no proof in store for {} on broadcast", block_hash);
                             }
                             Err(e) => {
                                 log::warn!("P2P: fetch proof {} failed: {e:?}", block_hash);

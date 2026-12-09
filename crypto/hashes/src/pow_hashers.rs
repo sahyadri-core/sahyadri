@@ -2,9 +2,9 @@ use crate::Hash;
 use std::cell::RefCell;
 
 // Poseidon2 for SahyadriX finalization
-use p3_symmetric::Permutation;
 use p3_field::PrimeField64;
-use p3_goldilocks::{default_goldilocks_poseidon2_12, Goldilocks};
+use p3_goldilocks::{Goldilocks, default_goldilocks_poseidon2_12};
+use p3_symmetric::Permutation;
 
 // ═══════════════════════════════════════════════════════════════
 // SahyadriX — Memory-hard Proof-of-Work
@@ -133,4 +133,3 @@ impl SahyadriX {
         })
     }
 }
-

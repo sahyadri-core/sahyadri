@@ -19,18 +19,10 @@ fn bounded_queue_try_send_is_fast() {
     }
     let elapsed = t0.elapsed();
 
-    println!(
-        "100 try_send calls: {:?} ({:.2} µs/call)",
-        elapsed,
-        elapsed.as_micros() as f64 / 100.0
-    );
+    println!("100 try_send calls: {:?} ({:.2} µs/call)", elapsed, elapsed.as_micros() as f64 / 100.0);
 
     // try_send should be sub-microsecond per call
-    assert!(
-        elapsed < Duration::from_millis(10),
-        "100 enqueues took {:?}, expected < 10ms",
-        elapsed
-    );
+    assert!(elapsed < Duration::from_millis(10), "100 enqueues took {:?}, expected < 10ms", elapsed);
 
     // Drain the queue
     let mut count = 0;

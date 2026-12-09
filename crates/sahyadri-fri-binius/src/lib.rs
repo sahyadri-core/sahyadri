@@ -23,35 +23,35 @@
 //! Phase 3: recursive verifier circuit.
 //! Phase 4: Binius-style ring-switching.
 
-pub mod pcs;
-pub mod fri;
-pub mod merkle;
 pub mod bytes;
 pub mod error;
 pub mod fold_air;
+pub mod fri;
+pub mod fri_verifier_air;
+pub mod fri_verifier_air_v2;
+pub mod grinding_air;
+pub mod merkle;
 pub mod merkle_path_air;
 pub mod merkle_path_bus_air;
 pub mod merkle_path_bus_air_2f;
-pub mod grinding_air;
-pub mod fri_verifier_air;
-pub mod fri_verifier_air_v2;
+pub mod pcs;
 pub mod poseidon2b_compression;
 pub mod poseidon2b_hasher;
 pub mod poseidon2b_mmcs;
 pub mod poseidon2b_mmcs_trait;
 pub mod serialize;
 
-pub use pcs::{FriBiniusPcs, FriBiniusParams, FriBiniusCommitment, FriBiniusOpening};
-pub use fri::{FriParams, FriProof, FriProver, FriVerifier};
+pub use bytes::{block_from_bytes, Block128Bytes};
 pub use error::FriBiniusError;
 pub use fold_air::FoldAir;
-pub use merkle_path_air::MerklePathAir;
-pub use grinding_air::GrindingAir;
+pub use fri::{FriParams, FriProof, FriProver, FriVerifier};
 pub use fri_verifier_air::FriVerifierAir;
 pub use fri_verifier_air_v2::FriVerifierAirV2;
-pub use serialize::{proof_to_bytes, proof_from_bytes};
-pub use bytes::{Block128Bytes, block_from_bytes};
+pub use grinding_air::GrindingAir;
+pub use merkle_path_air::MerklePathAir;
 pub use merkle_path_bus_air::MerklePathBusAir;
+pub use pcs::{FriBiniusCommitment, FriBiniusOpening, FriBiniusParams, FriBiniusPcs};
+pub use serialize::{proof_from_bytes, proof_to_bytes};
 
 /// Base field type for the commitment scheme.
 pub type BaseField = p3_binary_field::BinaryField128;

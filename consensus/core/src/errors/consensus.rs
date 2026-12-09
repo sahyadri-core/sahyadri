@@ -1,7 +1,7 @@
 use sahyadri_hashes::Hash;
 use thiserror::Error;
 
-use crate::{tx::TransactionIndexType};
+use crate::tx::TransactionIndexType;
 
 use super::{difficulty::DifficultyError, sync::SyncManagerError, traversal::TraversalError};
 

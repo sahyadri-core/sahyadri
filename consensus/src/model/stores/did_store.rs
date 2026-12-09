@@ -1,5 +1,5 @@
-use sahyadri_database::prelude::DbKey;
 use rocksdb::WriteBatch;
+use sahyadri_database::prelude::DbKey;
 use sahyadri_database::prelude::{BatchDbWriter, CachedDbAccess, StoreError, StoreResult};
 use sahyadri_utils::mem_size::MemSizeEstimator;
 use serde::{Deserialize, Serialize};
@@ -227,13 +227,13 @@ impl MemSizeEstimator for DidIndexEntry {
 pub trait DidStoreReader {
     /// Get full DID document by DID identifier
     fn get_by_did(&self, did: &str) -> StoreResult<Option<DidDocument>>;
-    
+
     /// Get DID document by associated CSM address
     fn get_by_address(&self, address: &str) -> StoreResult<Option<DidDocument>>;
-    
+
     /// Check if a DID exists and is active
     fn is_active(&self, did: &str) -> StoreResult<bool>;
-    
+
     /// Get current version number for a DID
     fn get_version(&self, did: &str) -> StoreResult<u64>;
 }
@@ -255,13 +255,13 @@ pub trait DidStoreReader {
 pub trait DidStore: DidStoreReader {
     /// Create/insert a new DID document (batch operation)
     fn set_batch(&self, batch: &mut WriteBatch, doc: &DidDocument) -> StoreResult<()>;
-    
+
     /// Update an existing DID document (batch operation, increments version)
     fn update_batch(&self, batch: &mut WriteBatch, doc: &DidDocument) -> StoreResult<()>;
-    
+
     /// Deactivate a DID (batch operation, marks as inactive)
     fn deactivate_batch(&self, batch: &mut WriteBatch, did: &str) -> StoreResult<()>;
-    
+
     /// Delete a DID completely (for reorg handling - batch operation)
     fn delete_batch(&self, batch: &mut WriteBatch, did: &str) -> StoreResult<()>;
 }
@@ -307,7 +307,7 @@ const DID_ADDRESS_INDEX_PREFIX: &[u8] = b"dids-addr-index";
 /// // Create DID
 /// let doc = DidDocument { did: "did:sahyadri:abc", csm_address: "sahyadri:qxyz", ... };
 /// store.set_batch(&mut batch, &doc)?;
-/// // Result: 
+/// // Result:
 /// //   did_access["did:sahyadri:abc"] = doc
 /// //   address_index["addr:sahyadri:qxyz"] = DidIndexEntry("did:sahyadri:abc")
 ///
@@ -319,7 +319,7 @@ const DID_ADDRESS_INDEX_PREFIX: &[u8] = b"dids-addr-index";
 pub struct DbDidStore {
     /// Primary storage: DID identifier → Full document
     did_access: CachedDbAccess<DidKey, DidDocument>,
-    
+
     /// Secondary index: CSM address → DID identifier (for reverse lookup)
     address_index: CachedDbAccess<DidKey, DidIndexEntry>,
 }
@@ -378,21 +378,17 @@ impl DidStoreReader for DbDidStore {
 impl DidStore for DbDidStore {
     fn set_batch(&self, batch: &mut WriteBatch, doc: &DidDocument) -> StoreResult<()> {
         // Write main DID entry
-        self.did_access.write(
-            BatchDbWriter::new(batch),
-            DidKey::new(&doc.did),
-            doc.clone(),
-        )?;
-    
+        self.did_access.write(BatchDbWriter::new(batch), DidKey::new(&doc.did), doc.clone())?;
+
         // Write address index
         if !doc.csm_address.is_empty() {
             self.address_index.write(
                 BatchDbWriter::new(batch),
                 DidKey::from_address(&doc.csm_address),
-                DidIndexEntry(doc.did.clone()),  // Wrapped in DidIndexEntry
+                DidIndexEntry(doc.did.clone()), // Wrapped in DidIndexEntry
             )?;
         }
-    
+
         Ok(())
     }
 
@@ -402,24 +398,24 @@ impl DidStore for DbDidStore {
             Some(existing_doc) => existing_doc,
             None => return Err(StoreError::KeyNotFound(DbKey::prefix_only(DID_STORE_PREFIX))),
         };
-        
+
         // Update fields (version auto-incremented by caller usually)
         existing.document = doc.document.clone();
         existing.purposes = doc.purposes.clone();
         existing.services = doc.services.clone();
         existing.updated_at = doc.updated_at;
         existing.version = doc.version;
-        
+
         // Write updated document
         self.set_batch(batch, &existing)
     }
 
     fn deactivate_batch(&self, batch: &mut WriteBatch, did: &str) -> StoreResult<()> {
-         let mut doc = match self.get_by_did(did)? {
+        let mut doc = match self.get_by_did(did)? {
             Some(existing_doc) => existing_doc,
             None => return Err(StoreError::KeyNotFound(DbKey::prefix_only(DID_STORE_PREFIX))),
         };
-        
+
         doc.active = false;
         self.set_batch(batch, &doc)
     }
@@ -428,13 +424,10 @@ impl DidStore for DbDidStore {
         // Get document to clean up address index
         if let Some(doc) = self.get_by_did(did)? {
             if !doc.csm_address.is_empty() {
-                self.address_index.delete(
-                    BatchDbWriter::new(batch),
-                    DidKey::from_address(&doc.csm_address),
-                )?;
+                self.address_index.delete(BatchDbWriter::new(batch), DidKey::from_address(&doc.csm_address))?;
             }
         }
-    
+
         // Remove main DID entry
         self.did_access.delete(BatchDbWriter::new(batch), DidKey::new(did))
     }

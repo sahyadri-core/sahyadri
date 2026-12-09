@@ -171,7 +171,11 @@ impl IbdFlow {
                         // Next, sync a registry_unitset corresponding to the new pruning point from the syncer.
                         // Note that the new pruning point's anticone need not be downloaded separately as in other IBD types
                         // as it was just downloaded as part of the headers proof.
-                        self.sync_new_registry_unit_set(&session, negotiation_output.syncer_pruning_point).await?;
+                        if !session.async_has_trusted_sync_wave_checkpoint().await {
+                            self.sync_new_registry_unit_set(&session, negotiation_output.syncer_pruning_point).await?;
+                        } else {
+                            info!("IBD: trusted SyncWave checkpoint active; skipping legacy registry snapshot transfer");
+                        }
                     }
                     Err(e) => {
                         warn!("IBD with headers proof from {} was unsuccessful ({})", self.router, e);
@@ -186,7 +190,11 @@ impl IbdFlow {
                     Ok(()) => {
                         info!("header stage of pruning catchup from peer {} completed", self.router);
                         self.sync_missing_trusted_bodies(&session).await?;
-                        self.sync_new_registry_unit_set(&session, negotiation_output.syncer_pruning_point).await?;
+                        if !session.async_has_trusted_sync_wave_checkpoint().await {
+                            self.sync_new_registry_unit_set(&session, negotiation_output.syncer_pruning_point).await?;
+                        } else {
+                            info!("IBD: trusted SyncWave checkpoint active; skipping legacy registry snapshot transfer");
+                        }
                         // Note that pruning of old data will only occur once virtual has caught up sufficiently far
                     }
 
@@ -258,8 +266,17 @@ impl IbdFlow {
                     ));
                 };
 
-                let is_registry_unit_stable = consensus.async_is_pruning_registry_stable().await;
+                let sync_wave_checkpoint_active = consensus.async_has_trusted_sync_wave_checkpoint().await;
+
+                // SyncWave replaces the legacy account-state snapshot.
+                // It does NOT replace pruning-point anticone body synchronization.
+                let is_registry_unit_stable = sync_wave_checkpoint_active || consensus.async_is_pruning_registry_stable().await;
+
                 let is_pp_anticone_synced = consensus.async_is_pruning_point_anticone_fully_synced().await;
+
+                if sync_wave_checkpoint_active {
+                    info!("IBD: trusted SyncWave checkpoint active; legacy REGISTRY_UNIT snapshot transfer can be skipped");
+                }
 
                 return match (syncer_skew, is_registry_unit_stable && is_pp_anticone_synced) {
                     (SyncerSkew::Aligned, _) => {
@@ -378,7 +395,7 @@ impl IbdFlow {
             proof.iter().flatten().unique_by(|h| h.hash).count()
         );
 
-        let proof_metadata = PruningProofMetadata::new(relay_block.header.blue_work);
+        let proof_metadata = PruningProofMetadata::new(relay_block.header.hash);
 
         // Get a new session for current consensus (non staging)
         let consensus = self.ctx.consensus().session().await;
@@ -672,7 +689,11 @@ staging selected tip ({}) is too small or negative. Aborting IBD...",
         }
     }
 
-    async fn sync_pruning_point_registry_unitset(&mut self, consensus: &ConsensusProxy, pruning_point: Hash) -> Result<(), ProtocolError> {
+    async fn sync_pruning_point_registry_unitset(
+        &mut self,
+        consensus: &ConsensusProxy,
+        pruning_point: Hash,
+    ) -> Result<(), ProtocolError> {
         info!("downloading the pruning point registry_unitset, this can take a little while.");
         self.router
             .enqueue(make_message!(

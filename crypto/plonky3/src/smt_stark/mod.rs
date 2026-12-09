@@ -19,23 +19,17 @@
 //!   [12]    is_absent  (1 if the key is absent, else 0)
 
 pub mod air;
+pub mod batch;
 pub mod chain_blob;
-pub mod prove;
 pub mod poseidon2_batch;
 pub mod poseidon2_bound;
+pub mod prove;
 pub mod sponge_bound;
 pub mod trace;
-pub mod batch;
 
 pub use air::{
-    SmtAir, COL_CURRENT_HASH, COL_DIRECTION, COL_HASH, COL_IS_ABSENT,
-    COL_IS_BRANCH, COL_IS_LEAF, COL_IS_PADDING, COL_KEY, COL_SIBLING_HASH,
-    COL_VALUE, HASH_LIMBS, NUM_PUBLIC_VALUES, NUM_ROWS, NUM_TRACE_COLS,
-    SMT_DEPTH,
+    SmtAir, COL_CURRENT_HASH, COL_DIRECTION, COL_HASH, COL_IS_ABSENT, COL_IS_BRANCH, COL_IS_LEAF, COL_IS_PADDING, COL_KEY,
+    COL_SIBLING_HASH, COL_VALUE, HASH_LIMBS, NUM_PUBLIC_VALUES, NUM_ROWS, NUM_TRACE_COLS, SMT_DEPTH,
 };
-pub use prove::{
-    prove_smt_state, verify_smt_state, SmtPublicInputs, SmtStateProof,
-};
-pub use trace::{
-    generate_smt_trace, h256_to_limbs, limbs_to_h256, SmtTraceInput,
-};
+pub use prove::{prove_smt_state, verify_smt_state, verify_smt_state_against_root, SmtPublicInputs, SmtStateProof};
+pub use trace::{generate_smt_trace, h256_to_limbs, limbs_to_h256, SmtTraceInput};

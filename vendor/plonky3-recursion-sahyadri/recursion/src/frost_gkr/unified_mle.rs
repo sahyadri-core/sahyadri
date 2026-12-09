@@ -61,13 +61,13 @@
 //! trivially. C2 is masked at the sumcheck level by the public mask
 //! `μ(dec(y)) = 1[slot(dec(y)) < N_PERMUTATIONS ∧ round(dec(y)) < N_ROUNDS]`.
 
-use alloc::vec;
-use alloc::vec::Vec;
-use crate::frost_gkr::core::tower::Block128;
 use crate::frost_gkr::core::TowerField;
 use crate::frost_gkr::core::native::permutation::{F_ROUNDS, N_ROUNDS, P_ROUNDS, STATE_SIZE};
+use crate::frost_gkr::core::tower::Block128;
+use alloc::vec;
+use alloc::vec::Vec;
 
-use crate::frost_gkr::layers::{evaluate_permutation, PermLayerWitness, RoundKind};
+use crate::frost_gkr::layers::{PermLayerWitness, RoundKind, evaluate_permutation};
 use crate::frost_gkr::sequence::N_PERMUTATIONS;
 
 /// `log2(64) = 6` slot variables.
@@ -164,8 +164,10 @@ impl UnifiedMle {
     /// FROST-GKR identities (`C1`, `C1'`, `C2`). Used by debug paths
     /// and differential tests.
     pub fn debug_check_identity(&self) {
-        use crate::frost_gkr::shift::{build_mu_table, build_rc_table, dec_round_index, mds_coeff, round_of};
         use crate::frost_gkr::core::packed::pow7::pow7_block128;
+        use crate::frost_gkr::shift::{
+            build_mu_table, build_rc_table, dec_round_index, mds_coeff, round_of,
+        };
 
         let rc = build_rc_table();
         let mu = build_mu_table();
@@ -256,4 +258,3 @@ pub fn sigma_at(round: usize, elem: usize) -> Block128 {
         Block128::ZERO
     }
 }
-

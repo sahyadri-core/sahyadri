@@ -268,12 +268,7 @@ pub struct GetBlockProofResponse {
 }
 
 impl GetBlockProofResponse {
-    pub fn new(
-        block_hash: RpcHash,
-        blue_score: Option<u64>,
-        aggregated_count: Option<u32>,
-        proof_bytes: Option<Vec<u8>>,
-    ) -> Self {
+    pub fn new(block_hash: RpcHash, blue_score: Option<u64>, aggregated_count: Option<u32>, proof_bytes: Option<Vec<u8>>) -> Self {
         Self { block_hash, blue_score, aggregated_count, proof_bytes }
     }
 }
@@ -1412,7 +1407,6 @@ impl Deserializer for GetBalanceByAddressResponse {
     }
 }
 
-
 #[derive(Clone, Debug, Serialize, Deserialize, BorshSerialize, BorshDeserialize)]
 pub struct GetDaaScoreRequest {}
 
@@ -1571,7 +1565,6 @@ pub struct GetRegistryByAddressesRequest {
     pub addresses: Vec<RpcAddress>,
 }
 
-
 /// Request for an account-state proof against a specific block's header.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -1579,7 +1572,6 @@ pub struct GetAccountProofRequest {
     pub address: RpcAddress,
     pub block_hash: Option<RpcHash>,
 }
-
 
 /// Response wrapper for `get_account_proof`.
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -1645,8 +1637,7 @@ impl Serializer for GetRegistryByAddressesRequest {
     }
 }
 
-impl Deserializer for 
-GetRegistryByAddressesRequest {
+impl Deserializer for GetRegistryByAddressesRequest {
     fn deserialize<R: std::io::Read>(reader: &mut R) -> std::io::Result<Self> {
         let _version = load!(u16, reader)?;
         let addresses = load!(Vec<RpcAddress>, reader)?;
@@ -1675,12 +1666,9 @@ impl Deserializer for GetChainProofRequest {
     }
 }
 
-
 impl GetChainProofRequest {
     pub fn new(block_hash: sahyadri_hashes::Hash) -> Self {
-        Self {
-            block_hash: RpcHash::from(block_hash),
-        }
+        Self { block_hash: RpcHash::from(block_hash) }
     }
 }
 
@@ -1716,7 +1704,6 @@ impl Deserializer for GetChainProofResponse {
         Ok(Self { block_hash, proof_bytes, chain_depth, chain_commitment, proof_pending })
     }
 }
-
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -2671,7 +2658,15 @@ impl Deserializer for GetServerInfoResponse {
         let is_synced = load!(bool, reader)?;
         let virtual_daa_score = load!(u64, reader)?;
 
-        Ok(Self { rpc_api_version, rpc_api_revision, server_version, network_id, has_registry_unit_index, is_synced, virtual_daa_score })
+        Ok(Self {
+            rpc_api_version,
+            rpc_api_revision,
+            server_version,
+            network_id,
+            has_registry_unit_index,
+            is_synced,
+            virtual_daa_score,
+        })
     }
 }
 
@@ -3446,7 +3441,11 @@ impl RegistryChangedNotification {
             if added.is_empty() && removed.is_empty() {
                 None
             } else {
-                debug!("CRPC, Creating RegistryChanged notifications with {} added and {} removed registry_units", added.len(), removed.len());
+                debug!(
+                    "CRPC, Creating RegistryChanged notifications with {} added and {} removed registry_units",
+                    added.len(),
+                    removed.len()
+                );
                 Some(Self { added: Arc::new(added), removed: Arc::new(removed) })
             }
         }
@@ -3458,7 +3457,11 @@ impl RegistryChangedNotification {
         context: &SubscriptionContext,
     ) -> Vec<RpcRegistryByAddressesEntry> {
         let subscription_data = subscription.data();
-        registry_unit_set.iter().filter(|x| subscription_data.contains(&x.registry_unit_entry.script_public_key, context)).cloned().collect()
+        registry_unit_set
+            .iter()
+            .filter(|x| subscription_data.contains(&x.registry_unit_entry.script_public_key, context))
+            .cloned()
+            .collect()
     }
 }
 
@@ -3847,7 +3850,7 @@ pub struct SubmitAccountTransactionResponse {
 
 #[derive(Clone, Debug, Serialize, Deserialize, BorshSerialize, BorshDeserialize)]
 pub struct SubmitFlashTransactionRequest {
-    /// Hex-encoded serialized FlashTransaction (starts with "FLASH_V1")
+    /// Hex-encoded FLASH_STARK transaction payload. Bytes are the Transaction.payload and start with "FLASH_STARK".
     pub flash_hex: String,
 }
 
@@ -4049,7 +4052,18 @@ impl Deserializer for SubmitDidUpdateRequest {
         let remove_services = load!(String, reader)?;
         let purposes = load!(String, reader)?;
         let timestamp = load!(u64, reader)?;
-        Ok(Self { sender, did, current_public_key_hex, new_public_key_hex, signature, nonce, add_services, remove_services, purposes, timestamp })
+        Ok(Self {
+            sender,
+            did,
+            current_public_key_hex,
+            new_public_key_hex,
+            signature,
+            nonce,
+            add_services,
+            remove_services,
+            purposes,
+            timestamp,
+        })
     }
 }
 
@@ -4255,7 +4269,6 @@ impl Deserializer for ResolveDidByAddressResponse {
     }
 }
 
-
 // ============================================================
 // DWN Relay — encrypted envelope forwarding (RAM-only)
 // ============================================================
@@ -4270,11 +4283,11 @@ impl Deserializer for ResolveDidByAddressResponse {
 pub struct RelaySubscribeRequest {
     /// Caller's DID (did:sahyadri:...)
     pub did: String,
-    /// ML-DSA-65 signature over did_bytes || timestamp_le_bytes.
+    /// Canonical SAQAS Signatureless STARK proof over the relay DID/timestamp challenge.
     /// Required to prove DID ownership.
     #[serde(default)]
     pub proof: Vec<u8>,
-    /// Unix timestamp (seconds) included in the signed message.
+    /// Unix timestamp (seconds) bound into the STARK challenge.
     /// Must be within 300 seconds of server time.
     #[serde(default)]
     pub timestamp: u64,
@@ -4320,7 +4333,7 @@ pub struct RelayPollRequest {
     pub did: String,
     /// Max envelopes to return in this call (server may cap further)
     pub limit: u32,
-    /// ML-DSA-65 signature proving DID ownership.
+    /// Canonical SAQAS Signatureless STARK proof proving DID ownership.
     #[serde(default)]
     pub proof: Vec<u8>,
     /// Unix timestamp included in the signed message.

@@ -24,18 +24,8 @@ fn cross_aggregate_smt_and_poseidon2() {
     let config = build_stark_config();
 
     // Two SMT proofs.
-    let smt_input_1 = SmtTraceInput {
-        siblings: vec![],
-        key: [0x11u8; 32],
-        value: [0xAAu8; 32],
-        is_absent: false,
-    };
-    let smt_input_2 = SmtTraceInput {
-        siblings: vec![],
-        key: [0x22u8; 32],
-        value: [0xBBu8; 32],
-        is_absent: false,
-    };
+    let smt_input_1 = SmtTraceInput { siblings: vec![], key: [0x11u8; 32], value: [0xAAu8; 32], is_absent: false };
+    let smt_input_2 = SmtTraceInput { siblings: vec![], key: [0x22u8; 32], value: [0xBBu8; 32], is_absent: false };
     let smt_proof_1 = prove_smt_state(&config, &smt_input_1);
     let smt_proof_2 = prove_smt_state(&config, &smt_input_2);
 

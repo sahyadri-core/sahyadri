@@ -144,7 +144,7 @@ mod tests {
         header::Header,
         merkle::calc_hash_merkle_root,
         subnets::{SUBNETWORK_ID_COINBASE, SUBNETWORK_ID_NATIVE},
-        tx::{ScriptPublicKey, Transaction, TransactionId, TransactionInput, RegistryRef, TransactionOutput, scriptvec},
+        tx::{RegistryRef, ScriptPublicKey, Transaction, TransactionId, TransactionInput, TransactionOutput, scriptvec},
     };
     use sahyadri_core::assert_match;
     use sahyadri_hashes::Hash;

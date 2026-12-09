@@ -9,18 +9,16 @@
 
 use p3_air::{Air, AirBuilder, BaseAir};
 use p3_binary_field::BinaryField128;
+use p3_circuit::CircuitConstructionLimits;
 use p3_circuit::ops::ByteHash;
-use p3_circuit::{CircuitConstructionLimits};
 use p3_circuit_prover::direct::DirectCircuitLimits;
 use p3_matrix::dense::RowMajorMatrix;
 use p3_multi_stark::MultiStarkProof;
 use p3_recursion::artifact::{
-    ArtifactLimits, BinaryNativeVerifierSpec, BinaryNativeWhirAuthority,
-    BinaryNativeWhirConfig, BinaryNativeWhirPcsParameters,
+    ArtifactLimits, BinaryNativeVerifierSpec, BinaryNativeWhirAuthority, BinaryNativeWhirConfig,
+    BinaryNativeWhirPcsParameters,
 };
-use p3_recursion::prepared::{
-    NativeBinaryRecursionOptions, PreparedNativeBinaryWhirLayer,
-};
+use p3_recursion::prepared::{NativeBinaryRecursionOptions, PreparedNativeBinaryWhirLayer};
 use p3_recursion::verifier::VerifierLimits;
 use p3_whir::{FoldingFactor, ProtocolParameters, SecurityAssumption};
 
@@ -30,7 +28,9 @@ use p3_recursion::frost_gkr::verifier_air::FrostGkrVerifierAir;
 
 type F = BinaryField128;
 
-fn fe(v: u128) -> F { F::from_le_bytes(v.to_le_bytes()) }
+fn fe(v: u128) -> F {
+    F::from_le_bytes(v.to_le_bytes())
+}
 
 fn protocol() -> ProtocolParameters {
     ProtocolParameters {
@@ -70,11 +70,17 @@ fn options(depth: usize) -> NativeBinaryRecursionOptions {
 
 #[derive(Clone, Copy)]
 enum VerifierAir {
-    Extraction, PcsOpen, Sumcheck,
+    Extraction,
+    PcsOpen,
+    Sumcheck,
 }
 impl<F2> BaseAir<F2> for VerifierAir {
-    fn width(&self) -> usize { 512 }
-    fn num_public_values(&self) -> usize { 17 }
+    fn width(&self) -> usize {
+        512
+    }
+    fn num_public_values(&self) -> usize {
+        17
+    }
 }
 impl<AB: AirBuilder<F = BinaryField128>> Air<AB> for VerifierAir {
     fn eval(&self, b: &mut AB) {
@@ -108,19 +114,24 @@ fn batch_spec() -> BinaryNativeVerifierSpec<BinaryNativeWhirPcsParameters<F>> {
 fn prove_batch(_seed: u128) -> (MultiStarkProof<BinaryNativeWhirConfig<F>>, Vec<Vec<F>>) {
     let spec = batch_spec();
     let (prover, authority) = BinaryNativeWhirAuthority::<F, _>::setup(
-        vec![VerifierAir::Extraction, VerifierAir::PcsOpen, VerifierAir::Sumcheck],
-        vec![9, 9, 9], spec, &limits(),
-    ).expect("batch setup");
+        vec![
+            VerifierAir::Extraction,
+            VerifierAir::PcsOpen,
+            VerifierAir::Sumcheck,
+        ],
+        vec![9, 9, 9],
+        spec,
+        &limits(),
+    )
+    .expect("batch setup");
 
     // Public inputs must match the zero trace (same pattern as Day 5a).
-    let expected: Vec<Vec<F>> = vec![
-        vec![fe(0); 17],
-        vec![fe(0); 17],
-        vec![fe(0); 17],
-    ];
+    let expected: Vec<Vec<F>> = vec![vec![fe(0); 17], vec![fe(0); 17], vec![fe(0); 17]];
     let traces = vec![trace(512, 512), trace(512, 512), trace(512, 512)];
     let proof = prover.prove(&expected, traces).expect("batch prove");
-    let _ = authority.verify_native(&proof, &expected).expect("batch verify");
+    let _ = authority
+        .verify_native(&proof, &expected)
+        .expect("batch verify");
     (proof, expected)
 }
 
@@ -133,16 +144,25 @@ fn smoke_chain_one_layer() {
     // 2. Verify proof0 -> checked token
     let spec = batch_spec();
     let (_, authority) = BinaryNativeWhirAuthority::<F, _>::setup(
-        vec![VerifierAir::Extraction, VerifierAir::PcsOpen, VerifierAir::Sumcheck],
-        vec![9, 9, 9], spec, &limits(),
-    ).expect("authority setup");
-    let checked = authority.verify_native(&proof0, &public0).expect("verify batch0");
+        vec![
+            VerifierAir::Extraction,
+            VerifierAir::PcsOpen,
+            VerifierAir::Sumcheck,
+        ],
+        vec![9, 9, 9],
+        spec,
+        &limits(),
+    )
+    .expect("authority setup");
+    let checked = authority
+        .verify_native(&proof0, &public0)
+        .expect("verify batch0");
 
     // 3. Prepare layer, prove one recursion step
     let circuit_limits = DirectCircuitLimits {
-        max_witnesses: 1 << 24,     // 16M (layer 1 needs ~2.5M)
+        max_witnesses: 1 << 24, // 16M (layer 1 needs ~2.5M)
         max_operations: 1 << 24,
-        max_trace_cells: 1 << 29,   // 512M
+        max_trace_cells: 1 << 29, // 512M
     };
     let construction_limits = CircuitConstructionLimits {
         max_expression_nodes: 1 << 24,
@@ -151,8 +171,12 @@ fn smoke_chain_one_layer() {
         max_non_primitive_slots: 1 << 27,
     };
     let layer = PreparedNativeBinaryWhirLayer::from_native_authority_with_construction_limits(
-        &authority, options(1), &circuit_limits, &construction_limits,
-    ).expect("layer setup");
+        &authority,
+        options(1),
+        &circuit_limits,
+        &construction_limits,
+    )
+    .expect("layer setup");
 
     let recursive = layer.prove_verified(&checked).expect("prove layer");
     let _ = layer.verify(&recursive, &public0).expect("verify layer");

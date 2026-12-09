@@ -7,9 +7,9 @@ use p3_binary_field::BinaryField128;
 use p3_recursion::verifier::BinaryAirConstraintPlan;
 
 use p3_recursion::frost_gkr::extraction_air::ExtractionAir;
+use p3_recursion::frost_gkr::full_verifier_air::FrostGkrFullVerifierAir;
 use p3_recursion::frost_gkr::pcs_open_air::PcsOpenAir;
 use p3_recursion::frost_gkr::verifier_air::FrostGkrVerifierAir;
-use p3_recursion::frost_gkr::full_verifier_air::FrostGkrFullVerifierAir;
 
 #[test]
 fn probe_extraction_air_accepted() {
@@ -26,11 +26,19 @@ fn probe_pcs_open_air_accepted() {
 #[test]
 fn probe_verifier_air_accepted() {
     let plan = BinaryAirConstraintPlan::<BinaryField128>::from_air(&FrostGkrVerifierAir, 0);
-    assert!(plan.is_ok(), "FrostGkrVerifierAir rejected: {:?}", plan.err());
+    assert!(
+        plan.is_ok(),
+        "FrostGkrVerifierAir rejected: {:?}",
+        plan.err()
+    );
 }
 
 #[test]
 fn probe_full_verifier_air_accepted() {
     let plan = BinaryAirConstraintPlan::<BinaryField128>::from_air(&FrostGkrFullVerifierAir, 0);
-    assert!(plan.is_ok(), "FrostGkrFullVerifierAir rejected: {:?}", plan.err());
+    assert!(
+        plan.is_ok(),
+        "FrostGkrFullVerifierAir rejected: {:?}",
+        plan.err()
+    );
 }

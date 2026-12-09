@@ -19,13 +19,13 @@ pub use variants::*;
 use crate::derivation::AddressDerivationManagerTrait;
 use crate::derivation::build_derivate_paths;
 use crate::imports::*;
+use crate::registry_unit::RegistryUnitContextBinding;
+use crate::registry_unit::balance::{AtomicBalance, BalanceStrings};
 use crate::storage::AccountMetadata;
 use crate::storage::account::AccountSettings;
 use crate::storage::{PrvKeyData, PrvKeyDataId};
 use crate::tx::PaymentOutput;
 use crate::tx::{Fees, Generator, GeneratorSettings, GeneratorSummary, PaymentDestination, PendingTransaction, Signer};
-use crate::registry_unit::RegistryUnitContextBinding;
-use crate::registry_unit::balance::{AtomicBalance, BalanceStrings};
 use sahyadri_bip32::{ChildNumber, DilithiumSeed, ExtendedPrivateKey, PrivateKey};
 use sahyadri_consensus_client::RegistryUnit;
 use sahyadri_consensus_client::RegistryUnitRef;
@@ -66,7 +66,8 @@ pub struct Inner {
 
 impl Inner {
     pub fn new(wallet: &Arc<Wallet>, id: AccountId, storage_key: AccountStorageKey, settings: AccountSettings) -> Self {
-        let registry_unit_context = RegistryUnitContext::new(wallet.registry_unit_processor(), RegistryUnitContextBinding::AccountId(id));
+        let registry_unit_context =
+            RegistryUnitContext::new(wallet.registry_unit_processor(), RegistryUnitContextBinding::AccountId(id));
 
         let context = Context { settings };
         Inner {
@@ -183,7 +184,11 @@ pub trait Account: AnySync + Send + Sync + 'static {
                 format!("{} REGISTRY_UNITs pending", pending_registry_unit_size.separated_string())
             }
             _ => {
-                format!("{} REGISTRY_UNITs, {} REGISTRY_UNITs pending", mature_registry_unit_size.separated_string(), pending_registry_unit_size.separated_string())
+                format!(
+                    "{} REGISTRY_UNITs, {} REGISTRY_UNITs pending",
+                    mature_registry_unit_size.separated_string(),
+                    pending_registry_unit_size.separated_string()
+                )
             }
         };
         Ok(format!("{name}: {balance}   {}", style(info).dim()))
@@ -214,6 +219,13 @@ pub trait Account: AnySync + Send + Sync + 'static {
     /// NATIVE AUTO-PILOT: Automatically consolidates REGISTRY_UNITs into Master Notes.
     /// Global Fix for all Sahyadri Miners.
     async fn perform_auto_compounding(self: Arc<Self>, wallet_secret: Secret, payment_secret: Option<Secret>) -> Result<()> {
+        // Legacy auto-compounding constructs REGISTRY_UNIT/PSKT transactions.
+        // Signatureless STARK accounts authorize FLASH_STARK with SAQAS proofs
+        // and must never enter this conventional-signature compounding path.
+        if self.sig_op_count() == 0 {
+            return Ok(());
+        }
+
         let mature_registry_units = self.registry_unit_context().mature_registry_unit_size();
 
         if mature_registry_units < 500 {
@@ -555,8 +567,12 @@ pub trait Account: AnySync + Send + Sync + 'static {
             match result {
                 Ok(pskt) => {
                     let change = self.change_address()?;
-                    let transaction =
-                        pskt_to_pending_transaction(pskt, self.wallet().network_id()?, change, self.registry_unit_context().clone().into())?;
+                    let transaction = pskt_to_pending_transaction(
+                        pskt,
+                        self.wallet().network_id()?,
+                        change,
+                        self.registry_unit_context().clone().into(),
+                    )?;
                     log_info!("Submitting to rpc");
                     ids.push(transaction.try_submit(&self.wallet().rpc_api()).await?);
                     log_info!("Submitted to rpc");
@@ -569,7 +585,11 @@ pub trait Account: AnySync + Send + Sync + 'static {
         Ok(ids)
     }
 
-    async fn get_registry_units(self: Arc<Self>, addresses: Option<Vec<Address>>, min_amount_kana: Option<u64>) -> Result<Vec<RegistryUnit>> {
+    async fn get_registry_units(
+        self: Arc<Self>,
+        addresses: Option<Vec<Address>>,
+        min_amount_kana: Option<u64>,
+    ) -> Result<Vec<RegistryUnit>> {
         let registry_units = self.registry_unit_context().get_registry_units(addresses, min_amount_kana).await?;
         Ok(registry_units)
     }

@@ -25,11 +25,9 @@ fn bench_sign(c: &mut Criterion) {
     let ctx = b"";
     let mut group = c.benchmark_group("sign");
 
-    for (name, mode) in [
-        ("ML-DSA-44", DilithiumMode::Dilithium2),
-        ("ML-DSA-65", DilithiumMode::Dilithium3),
-        ("ML-DSA-87", DilithiumMode::Dilithium5),
-    ] {
+    for (name, mode) in
+        [("ML-DSA-44", DilithiumMode::Dilithium2), ("ML-DSA-65", DilithiumMode::Dilithium3), ("ML-DSA-87", DilithiumMode::Dilithium5)]
+    {
         let (_, sk) = sign::keypair(mode, &seed);
         let mut sig = vec![0u8; mode.signature_bytes()];
         group.bench_function(name, |b| {
@@ -55,24 +53,16 @@ fn bench_verify(c: &mut Criterion) {
     let ctx = b"";
     let mut group = c.benchmark_group("verify");
 
-    for (name, mode) in [
-        ("ML-DSA-44", DilithiumMode::Dilithium2),
-        ("ML-DSA-65", DilithiumMode::Dilithium3),
-        ("ML-DSA-87", DilithiumMode::Dilithium5),
-    ] {
+    for (name, mode) in
+        [("ML-DSA-44", DilithiumMode::Dilithium2), ("ML-DSA-65", DilithiumMode::Dilithium3), ("ML-DSA-87", DilithiumMode::Dilithium5)]
+    {
         let (pk, sk) = sign::keypair(mode, &seed);
         let mut sig = vec![0u8; mode.signature_bytes()];
         sign::sign_signature(mode, &mut sig, &msg, ctx, &rnd, &sk);
 
         group.bench_function(name, |b| {
             b.iter(|| {
-                black_box(sign::verify(
-                    black_box(mode),
-                    black_box(&sig),
-                    black_box(&msg),
-                    black_box(ctx),
-                    black_box(&pk),
-                ));
+                black_box(sign::verify(black_box(mode), black_box(&sig), black_box(&msg), black_box(ctx), black_box(&pk)));
             });
         });
     }

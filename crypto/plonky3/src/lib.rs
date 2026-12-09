@@ -21,22 +21,28 @@
 //! Compression: 33 MB → 30 KB = ~1,100x
 //! Security: ~116 bits (FRI 50 queries + 16-bit PoW, BabyBear + Keccak)
 
+pub mod o1_closure;
 pub mod aggregate;
 pub mod aggregate_a2;
-pub mod hybrid_bridge;
+pub mod aggregate_cross;
 pub mod air;
 pub mod batch;
+pub mod chain_recursion;
 pub mod config;
-pub mod aggregate_cross;
-pub mod smt_stark;
 pub mod dilithium_stark;
+pub mod hybrid_bridge;
 pub mod node;
 pub mod prover;
-pub mod verifier;
 pub mod sahyadrix_pow;
+pub mod signatureless_auth;
+pub mod smt_stark;
+pub mod smt_update_circuit;
+pub mod account_state_circuit;
+pub mod did_state_circuit;
+pub mod verifier;
 
-pub use aggregate::{verify_root_proof, verify_batch_stark_proof, aggregate_pair, aggregate_batch, RecursionConfig, AggregateError};
-pub use aggregate_a2::{ChainProofBlobA2, SoundnessTier, aggregate_batch_a2};
+pub use aggregate::{aggregate_batch, aggregate_pair, verify_batch_stark_proof, verify_root_proof, AggregateError, RecursionConfig};
+pub use aggregate_a2::{aggregate_batch_a2, ChainProofBlobA2, SoundnessTier};
 pub use air::*;
 pub use batch::*;
 pub use config::*;
@@ -50,3 +56,5 @@ pub const PROOF_FORMAT_VERSION: u8 = 1;
 /// Max signatures per batch.
 pub const MAX_BATCH_SIZE: usize = 10_000;
 pub mod binary_in_goldilocks_air;
+
+pub use prover::generate_mv_only_proof_bytes;

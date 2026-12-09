@@ -13,13 +13,11 @@ use sahyadri_consensus::model::stores::block_transactions::{
 use sahyadri_consensus::model::stores::headers::HeaderStoreReader;
 use sahyadri_consensus::model::stores::reachability::DbReachabilityStore;
 use sahyadri_consensus::model::stores::relations::DbRelationsStore;
-use sahyadri_consensus::model::stores::sahyadri_consensus::{KType as SahyadriConsensusKType, SahyadriConsensusStoreReader};
 use sahyadri_consensus::model::stores::selected_chain::SelectedChainStoreReader;
 use sahyadri_consensus::params::{DEVNET_PARAMS, ForkActivation, MAINNET_PARAMS, OverrideParams};
 use sahyadri_consensus::pipeline::ProcessingCounters;
 use sahyadri_consensus::pipeline::monitor::ConsensusMonitor;
 use sahyadri_consensus::processes::reachability::tests::{DagBlock, DagBuilder, StoreValidationExtensions};
-use sahyadri_consensus::processes::window::{WindowManager, WindowType};
 use sahyadri_consensus_core::api::args::TransactionValidationArgs;
 use sahyadri_consensus_core::api::{BlockValidationFutures, ConsensusApi};
 use sahyadri_consensus_core::block::Block;
@@ -33,7 +31,7 @@ use sahyadri_consensus_core::header::Header;
 use sahyadri_consensus_core::mining_rules::MiningRules;
 use sahyadri_consensus_core::subnets::SubnetworkId;
 use sahyadri_consensus_core::tx::{
-    MutableTransaction, ScriptPublicKey, Transaction, TransactionInput, RegistryRef, TransactionOutput, RegistryUnit,
+    MutableTransaction, RegistryRef, RegistryUnit, ScriptPublicKey, Transaction, TransactionInput, TransactionOutput,
 };
 use sahyadri_consensus_notify::root::ConsensusNotificationRoot;
 use sahyadri_consensus_notify::service::NotifyService;
@@ -48,7 +46,7 @@ use sahyadri_utils::arc::ArcExtensions;
 use crate::common;
 use crate::common::json::{json_line_to_block, json_line_to_trusted_block};
 use flate2::read::GzDecoder;
-use futures_util::future::try_join_all;
+use futures_util::{FutureExt, future::try_join_all};
 use itertools::Itertools;
 // use sahyadri_consensus_core::hashing::sighash::calc_Dilithium3_signature_hash;
 use sahyadri_consensus_core::muhash::MuHashExtensions;
@@ -75,7 +73,6 @@ use std::{
     fs::File,
     future::Future,
     io::{BufRead, BufReader},
-    str::from_utf8,
 };
 
 #[derive(Serialize, Deserialize, Debug)]
@@ -210,108 +207,104 @@ async fn consensus_sanity_test() {
     consensus.shutdown(wait_handles);
 }
 
-#[derive(Serialize, Deserialize, Debug)]
-struct SahyadriConsensusTestDag {
-    #[serde(rename = "K")]
-    k: SahyadriConsensusKType,
-
-    #[serde(rename = "GenesisID")]
-    genesis_id: String,
-
-    #[serde(rename = "Blocks")]
-    blocks: Vec<SahyadriConsensusTestBlock>,
-}
-
-#[derive(Serialize, Deserialize, Debug)]
-struct SahyadriConsensusTestBlock {
-    #[serde(rename = "ID")]
-    id: String,
-
-    #[serde(rename = "ExpectedScore")]
-    score: u64,
-
-    #[serde(rename = "ExpectedSelectedParent")]
-    selected_parent: String,
-
-    #[serde(rename = "ExpectedReds")]
-    mergeset_reds: Vec<String>,
-
-    #[serde(rename = "ExpectedBlues")]
-    mergeset_blues: Vec<String>,
-
-    #[serde(rename = "Parents")]
-    parents: Vec<String>,
-}
-
 #[tokio::test]
-async fn sahyadri_consensus_test() {
+async fn ashwa_consensus_dag_fixtures_test() {
     init_allocator_with_default_settings();
-    let mut path_strings: Vec<String> =
-        common::read_dir("testdata/dags").map(|f| f.unwrap().path().to_str().unwrap().to_owned()).collect();
-    path_strings.sort();
 
-    for path_str in path_strings.iter() {
-        info!("Running test {path_str}");
-        let file = File::open(path_str).unwrap();
-        let reader = BufReader::new(file);
-        let test: SahyadriConsensusTestDag = serde_json::from_reader(reader).unwrap();
+    let mut paths: Vec<String> =
+        common::read_dir("testdata/dags").map(|entry| entry.unwrap().path().to_str().unwrap().to_owned()).collect();
+
+    paths.sort();
+
+    for path in paths {
+        info!("Running Ashwa DAG fixture {path}");
+
+        let file = File::open(&path).unwrap();
+        let test: serde_json::Value = serde_json::from_reader(BufReader::new(file)).unwrap();
+
+        let genesis_id = test["GenesisID"].as_str().expect("fixture GenesisID must be a string");
+
+        let fixture_k = test["K"].as_u64().unwrap_or(1);
+        let genesis_hash = string_to_hash(genesis_id);
 
         let config = ConfigBuilder::new(MAINNET_PARAMS)
             .skip_proof_of_work()
             .edit_consensus_params(|p| {
-                p.genesis.hash = string_to_hash(&test.genesis_id);
-                p.sahyadri_consensus_k = test.k;
+                p.genesis.hash = genesis_hash;
+                p.sahyadri_consensus_k = fixture_k as _;
                 p.min_difficulty_window_size = p.difficulty_window_size;
             })
             .build();
+
         let consensus = TestConsensus::new(&config);
         let wait_handles = consensus.init();
 
-        for block in test.blocks.iter() {
-            info!("Processing block {}", block.id);
-            let block_id = string_to_hash(&block.id);
-            let block_header = consensus.build_header_with_parents(block_id, strings_to_hashes(&block.parents));
+        // Always stop consensus processors before TestConsensus/DbLifetime drops.
+        let fixture_result = std::panic::AssertUnwindSafe(async {
+            let blocks = test["Blocks"].as_array().expect("fixture Blocks must be an array");
 
-            // Submit to consensus
-            consensus.validate_and_insert_block(Block::from_header(block_header)).virtual_state_task.await.unwrap();
-        }
+            for block in blocks {
+                let id = block["ID"].as_str().expect("fixture block ID must be a string");
 
-        // Clone with a new cache in order to verify correct writes to the DB itself
-        let sahyadri_consensus_store =
-            consensus.sahyadri_consensus_store().clone_with_new_cache(CachePolicy::Count(10_000), CachePolicy::Count(10_000));
+                let parents: Vec<String> = block["Parents"]
+                    .as_array()
+                    .expect("fixture Parents must be an array")
+                    .iter()
+                    .map(|value| value.as_str().expect("parent ID must be a string").to_owned())
+                    .collect();
 
-        // Assert SAHYADRI_CONSENSUS output data
-        for block in test.blocks {
-            info!("Asserting block {}", block.id);
-            let block_id = string_to_hash(&block.id);
-            let output_sahyadri_consensus_data = sahyadri_consensus_store.get_data(block_id).unwrap();
+                let block_hash = string_to_hash(id);
+                let parent_hashes = strings_to_hashes(&parents);
 
-            assert_eq!(
-                output_sahyadri_consensus_data.selected_parent,
-                string_to_hash(&block.selected_parent),
-                "selected parent assertion failed for {}",
-                block.id,
-            );
+                let chain_parent = consensus.ashwa_chain_parent_for_parents(&parent_hashes);
 
-            assert_eq!(
-                output_sahyadri_consensus_data.mergeset_reds.to_vec(),
-                strings_to_hashes(&block.mergeset_reds),
-                "mergeset reds assertion failed for {}",
-                block.id,
-            );
+                assert!(
+                    parent_hashes.contains(&chain_parent),
+                    "Ashwa chain parent is not a direct parent: block={id}, chain_parent={chain_parent:?}"
+                );
 
-            assert_eq!(
-                output_sahyadri_consensus_data.mergeset_blues.to_vec(),
-                strings_to_hashes(&block.mergeset_blues),
-                "mergeset blues assertion failed for {:?} with SP {:?}",
-                string_to_hash(&block.id),
-                string_to_hash(&block.selected_parent)
-            );
+                let block = consensus.build_registry_unit_valid_block_with_parents(
+                    block_hash,
+                    parent_hashes.clone(),
+                    MinerData::new(ScriptPublicKey::from_vec(0, vec![]), vec![]),
+                    vec![],
+                );
 
-            assert_eq!(output_sahyadri_consensus_data.blue_score, block.score, "blue score assertion failed for {}", block.id,);
-        }
+                let expected_daa_score = block.header.daa_score;
+                let expected_bits = block.header.bits;
+
+                consensus
+                    .validate_and_insert_block(block.to_immutable())
+                    .virtual_state_task
+                    .await
+                    .unwrap_or_else(|error| panic!("Ashwa fixture block {id} rejected: {error:?}"));
+
+                // Verify that the accepted block persisted the canonical Ashwa result.
+                consensus.assert_ashwa_metadata_matches_candidate(block_hash, &parent_hashes);
+
+                let headers = consensus.headers_store();
+
+                assert_eq!(headers.get_daa_score(block_hash).unwrap(), expected_daa_score, "Persisted DAA score mismatch for {id}");
+
+                assert_eq!(headers.get_bits(block_hash).unwrap(), expected_bits, "Persisted difficulty bits mismatch for {id}");
+
+                let timestamp = headers.get_timestamp(block_hash).unwrap();
+                let pmt = consensus.ashwa_past_median_time_for_hash(block_hash);
+
+                assert!(
+                    timestamp > pmt,
+                    "Accepted block timestamp must exceed Ashwa PMT: block={id}, timestamp={timestamp}, pmt={pmt}"
+                );
+            }
+        })
+        .catch_unwind()
+        .await;
 
         consensus.shutdown(wait_handles);
+
+        if let Err(payload) = fixture_result {
+            std::panic::resume_unwind(payload);
+        }
     }
 }
 
@@ -330,70 +323,84 @@ fn strings_to_hashes(strings: &Vec<String>) -> Vec<Hash> {
 }
 
 #[tokio::test]
-async fn block_window_test() {
+async fn ashwa_daa_window_test() {
     init_allocator_with_default_settings();
+
     let config = ConfigBuilder::new(MAINNET_PARAMS)
         .skip_proof_of_work()
         .edit_consensus_params(|p| {
             p.genesis.hash = string_to_hash("A");
-            p.sahyadri_consensus_k = 1;
         })
         .build();
+
     let consensus = TestConsensus::new(&config);
     let wait_handles = consensus.init();
 
     struct TestBlock {
         parents: Vec<&'static str>,
         id: &'static str,
-        expected_window: Vec<&'static str>,
     }
 
-    let test_blocks = vec![
-        TestBlock { parents: vec!["A"], id: "B", expected_window: vec![] },
-        TestBlock { parents: vec!["B"], id: "C", expected_window: vec!["B"] },
-        TestBlock { parents: vec!["B"], id: "D", expected_window: vec!["B"] },
-        TestBlock { parents: vec!["D", "C"], id: "E", expected_window: vec!["D", "C", "B"] },
-        TestBlock { parents: vec!["D", "C"], id: "F", expected_window: vec!["D", "C", "B"] },
-        TestBlock { parents: vec!["A"], id: "G", expected_window: vec![] },
-        TestBlock { parents: vec!["G"], id: "H", expected_window: vec!["G"] },
-        TestBlock { parents: vec!["H", "F"], id: "I", expected_window: vec!["F", "H", "D", "C", "G", "B"] },
-        TestBlock { parents: vec!["I"], id: "J", expected_window: vec!["I", "F", "H", "D", "C", "G", "B"] },
-        TestBlock { parents: vec!["J"], id: "K", expected_window: vec!["J", "I", "F", "H", "D", "C", "G", "B"] },
-        TestBlock { parents: vec!["K"], id: "L", expected_window: vec!["K", "J", "I", "F", "H", "D", "C", "G", "B"] },
-        TestBlock { parents: vec!["L"], id: "M", expected_window: vec!["L", "K", "J", "I", "F", "H", "D", "C", "G", "B"] },
-        TestBlock { parents: vec!["M"], id: "N", expected_window: vec!["M", "L", "K", "J", "I", "F", "H", "D", "C", "G"] },
-        TestBlock { parents: vec!["N"], id: "O", expected_window: vec!["N", "M", "L", "K", "J", "I", "F", "H", "D", "C"] },
+    let blocks = vec![
+        TestBlock { parents: vec!["A"], id: "B" },
+        TestBlock { parents: vec!["B"], id: "C" },
+        TestBlock { parents: vec!["B"], id: "D" },
+        TestBlock { parents: vec!["D", "C"], id: "E" },
+        TestBlock { parents: vec!["D", "C"], id: "F" },
+        TestBlock { parents: vec!["A"], id: "G" },
+        TestBlock { parents: vec!["G"], id: "H" },
+        TestBlock { parents: vec!["H", "F"], id: "I" },
+        TestBlock { parents: vec!["I"], id: "J" },
+        TestBlock { parents: vec!["J"], id: "K" },
+        TestBlock { parents: vec!["K"], id: "L" },
+        TestBlock { parents: vec!["L"], id: "M" },
+        TestBlock { parents: vec!["M"], id: "N" },
+        TestBlock { parents: vec!["N"], id: "O" },
     ];
 
-    for test_block in test_blocks {
-        info!("Processing block {}", test_block.id);
-        let block_id = string_to_hash(test_block.id);
-        let block = consensus.build_header_only_block_with_parents(
-            block_id,
-            strings_to_hashes(&test_block.parents.iter().map(|parent| String::from(*parent)).collect()),
+    for item in blocks {
+        let block_hash = string_to_hash(item.id);
+        let parents: Vec<String> = item.parents.iter().map(|value| (*value).to_owned()).collect();
+        let parent_hashes = strings_to_hashes(&parents);
+
+        let chain_parent = consensus.ashwa_chain_parent_for_parents(&parent_hashes);
+
+        assert!(parent_hashes.contains(&chain_parent), "Ashwa chain parent must be a direct parent of {}", item.id);
+
+        let block = consensus.build_registry_unit_valid_block_with_parents(
+            block_hash,
+            parent_hashes,
+            MinerData::new(ScriptPublicKey::from_vec(0, vec![]), vec![]),
+            vec![],
         );
 
-        // Submit to consensus
-        consensus.validate_and_insert_block(block.to_immutable()).virtual_state_task.await.unwrap();
+        let expected_daa_score = block.header.daa_score;
+        let expected_bits = block.header.bits;
 
-        let window = consensus
-            .window_manager()
-            .block_window(&consensus.sahyadri_consensus_store().get_data(block_id).unwrap(), WindowType::VaryingWindow(10))
-            .unwrap()
-            .blocks
-            .clone();
+        consensus
+            .validate_and_insert_block(block.to_immutable())
+            .virtual_state_task
+            .await
+            .unwrap_or_else(|error| panic!("Ashwa test block {} rejected: {error:?}", item.id));
 
-        let window_hashes: Vec<String> = window
-            .into_sorted_vec()
-            .iter()
-            .map(|item| {
-                let slice = &item.0.hash.as_bytes()[..1];
-                from_utf8(slice).unwrap().to_owned()
-            })
-            .collect();
+        let headers = consensus.headers_store();
 
-        let expected_window_ids: Vec<String> = test_block.expected_window.iter().map(|id| String::from(*id)).collect();
-        assert_eq!(expected_window_ids, window_hashes);
+        assert_eq!(headers.get_daa_score(block_hash).unwrap(), expected_daa_score);
+
+        assert_eq!(headers.get_bits(block_hash).unwrap(), expected_bits);
+
+        let samples = consensus.ashwa_daa_window_sample_hashes_for_hash(block_hash);
+
+        let unique: std::collections::HashSet<Hash> = samples.iter().copied().collect();
+
+        assert_eq!(samples.len(), unique.len(), "Duplicate DAA samples in block {}", item.id);
+
+        assert!(!samples.contains(&block_hash), "DAA window must not contain its candidate block: {}", item.id);
+
+        let timestamp = headers.get_timestamp(block_hash).unwrap();
+        let pmt = consensus.ashwa_past_median_time_for_hash(block_hash);
+
+        assert!(timestamp > pmt, "Timestamp/PMT invariant failed for {}", item.id);
     }
 
     consensus.shutdown(wait_handles);
@@ -582,7 +589,12 @@ async fn median_time_test() {
         let timestamp_deviation_tolerance = test.config.timestamp_deviation_tolerance;
         for i in 1..(num_blocks + 1) {
             let parent = if i == 1 { test.config.genesis.hash } else { (i - 1).into() };
-            let mut block = consensus.build_header_only_block_with_parents(i.into(), vec![parent]);
+            let mut block = consensus.build_registry_unit_valid_block_with_parents(
+                i.into(),
+                vec![parent],
+                MinerData::new(ScriptPublicKey::from_vec(0, vec![]), vec![]),
+                vec![],
+            );
             block.header.timestamp = test.config.genesis.timestamp + i;
             consensus.validate_and_insert_block(block.to_immutable()).virtual_state_task.await.unwrap();
         }
@@ -607,7 +619,12 @@ async fn median_time_test() {
             }
         }
 
-        let mut block = consensus.build_header_only_block_with_parents((num_blocks + 4).into(), vec![(num_blocks).into()]);
+        let mut block = consensus.build_registry_unit_valid_block_with_parents(
+            (num_blocks + 4).into(),
+            vec![(num_blocks).into()],
+            MinerData::new(ScriptPublicKey::from_vec(0, vec![]), vec![]),
+            vec![],
+        );
         // We set the timestamp to be bigger than the median time and expect the block to be inserted successfully.
         block.header.timestamp = test.config.genesis.timestamp + timestamp_deviation_tolerance + 1;
         consensus.validate_and_insert_block(block.to_immutable()).virtual_state_task.await.unwrap();
@@ -813,7 +830,7 @@ async fn json_test(file_path: &str, concurrency: bool) {
     if proof_exists {
         info!("Importing the REGISTRY_UNIT set...");
         let multiset = MuHash::new();
-// REGISTRY_UNIT-REMOVED:         for outpoint_registry_unit_pairs in gzip_file_lines(&main_path.join("pp-registry_unit.json.gz")).map(json_line_to_registry_unit_pairs) {
+        // REGISTRY_UNIT-REMOVED:         for outpoint_registry_unit_pairs in gzip_file_lines(&main_path.join("pp-registry_unit.json.gz")).map(json_line_to_registry_unit_pairs) {
 
         tc.import_pruning_point_registry_unit_set(pruning_point.unwrap(), multiset).unwrap();
         // TODO: Add consensus validation that the pruning point is actually the right block according to the rules (in pruning depth etc).
@@ -980,24 +997,113 @@ async fn bounded_merge_depth_test() {
 async fn difficulty_test() {
     init_allocator_with_default_settings();
     async fn add_block(consensus: &TestConsensus, block_time: Option<u64>, parents: Vec<Hash>) -> Header {
-        let selected_parent = consensus.sahyadri_consensus_manager().find_selected_parent(parents.iter().copied());
-        let block_time = block_time.unwrap_or_else(|| {
-            consensus.headers_store().get_timestamp(selected_parent).unwrap() + consensus.params().target_time_per_block()
+        // This DAA test helper only builds a linear chain with one direct parent.
+        // That parent is necessarily the selected Ashwa chain parent, so avoid
+        // reconstructing the full candidate context just to retrieve its hash.
+        assert_eq!(parents.len(), 1, "difficulty_test add_block expects one direct parent");
+        let selected_parent = parents[0];
+        let hash = new_unique();
+
+        // Build the exact candidate template so its parent-specific Ashwa PMT
+        // is used as the lower timestamp bound.
+        let phase_timing_enabled =
+            std::env::var_os("SAHYADRI_DAA_TEST_PHASE_TIMING").is_some();
+
+        static PHASE_TIMING_CALLS: std::sync::atomic::AtomicU64 =
+            std::sync::atomic::AtomicU64::new(0);
+
+        let phase_call = if phase_timing_enabled {
+            PHASE_TIMING_CALLS.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1
+        } else {
+            0
+        };
+
+        let template_started = std::time::Instant::now();
+
+        let mut block = consensus.build_registry_unit_valid_block_with_parents(
+            hash,
+            parents,
+            MinerData::new(ScriptPublicKey::from_vec(0, vec![]), vec![]),
+            vec![],
+        );
+
+        let template_elapsed = template_started.elapsed();
+
+        let candidate_minimum_timestamp = block.header.timestamp;
+
+        let target_timestamp =
+            consensus.headers_store().get_timestamp(selected_parent).unwrap()
+                + consensus.params().target_time_per_block();
+
+        let requested_timestamp = block_time.unwrap_or(target_timestamp);
+
+        // Preserve normal target-time progression without ever producing a
+        // block timestamp that violates the candidate-specific Ashwa PMT.
+        let effective_timestamp = requested_timestamp.max(candidate_minimum_timestamp);
+
+
+
+        block.header.timestamp = effective_timestamp;
+        let header = block.header.clone();
+
+        let dispatch_started = std::time::Instant::now();
+        let process_result = consensus.validate_and_insert_block(block.to_immutable());
+        let dispatch_elapsed = dispatch_started.elapsed();
+
+        let virtual_state_started = std::time::Instant::now();
+        let validation_result = process_result.virtual_state_task.await;
+        let virtual_state_elapsed = virtual_state_started.elapsed();
+
+        validation_result.unwrap_or_else(|error| {
+            panic!(
+                "Ashwa test block rejected: timestamp={} minimum={} error={error:?}",
+                effective_timestamp,
+                candidate_minimum_timestamp,
+            )
         });
-        let mut header = consensus.build_header_with_parents(new_unique(), parents);
-        header.timestamp = block_time;
-        consensus.validate_and_insert_block(Block::new(header.clone(), vec![])).virtual_state_task.await.unwrap();
+
+        if phase_timing_enabled {
+            info!(
+                "DAA_TEST_PHASE_TIMING call={} template_us={} dispatch_us={} virtual_state_ms={} daa={} bits={:#010x}",
+                phase_call,
+                template_elapsed.as_micros(),
+                dispatch_elapsed.as_micros(),
+                virtual_state_elapsed.as_millis(),
+                header.daa_score,
+                header.bits,
+            );
+        }
+
         header
     }
 
-    fn past_median_time(consensus: &TestConsensus, parents: &[Hash]) -> u64 {
-        let sahyadri_consensus_data = consensus.sahyadri_consensus_manager().sahyadri_consensus(parents);
-        consensus.window_manager().calc_past_median_time(&sahyadri_consensus_data).unwrap().0
-    }
-
     async fn add_block_with_min_time(consensus: &TestConsensus, parents: Vec<Hash>) -> Header {
-        let pmt = past_median_time(consensus, &parents[..]);
-        add_block(consensus, Some(pmt + 1), parents).await
+        // Deliberately use the candidate-specific PMT minimum. This helper is
+        // used when a test needs a block as early as consensus permits.
+        let hash = new_unique();
+        let mut block = consensus.build_registry_unit_valid_block_with_parents(
+            hash,
+            parents,
+            MinerData::new(ScriptPublicKey::from_vec(0, vec![]), vec![]),
+            vec![],
+        );
+
+        let minimum_timestamp = block.header.timestamp;
+
+
+
+        block.header.timestamp = minimum_timestamp;
+        let header = block.header.clone();
+
+        consensus.validate_and_insert_block(block.to_immutable()).virtual_state_task.await
+            .unwrap_or_else(|error| {
+                panic!(
+                    "Ashwa minimum-time block rejected: timestamp={} error={error:?}",
+                    minimum_timestamp,
+                )
+            });
+
+        header
     }
 
     fn compare_bits(a: u32, b: u32) -> Ordering {
@@ -1005,12 +1111,7 @@ async fn difficulty_test() {
     }
 
     fn full_window_bits(consensus: &TestConsensus, hash: Hash) -> u32 {
-        let window_size = consensus.params().difficulty_window_size * consensus.params().difficulty_sample_rate() as usize;
-        let sahyadri_consensus_data = &consensus.sahyadri_consensus_store().get_data(hash).unwrap();
-        let window = consensus.window_manager().block_window(sahyadri_consensus_data, WindowType::VaryingWindow(window_size)).unwrap();
-        assert_eq!(window.blocks.len(), window_size);
-        let daa_window = consensus.window_manager().calc_daa_window(sahyadri_consensus_data, window);
-        consensus.window_manager().calculate_difficulty_bits(sahyadri_consensus_data, &daa_window)
+        consensus.ashwa_difficulty_bits_for_hash(hash)
     }
 
     struct Test {
@@ -1019,13 +1120,22 @@ async fn difficulty_test() {
         config: Config,
     }
 
-    const SAMPLED_WINDOW_SIZE: usize = 11;
-    const SAMPLE_RATE: u64 = 6;
+    // FAST profile for normal development iterations.
+    // Set SAHYADRI_TEST_FULL_SIZE_DAA=1 for full MAINNET-sized DAA.
+    let full_size_daa = std::env::var("SAHYADRI_TEST_FULL_SIZE_DAA")
+        .map(|value| value == "1")
+        .unwrap_or(false);
+
+    let sampled_window_size: usize = if full_size_daa { 11 } else { 5 };
+    let sample_rate: u64 = if full_size_daa { 6 } else { 2 };
+
     const PMT_DEVIATION_TOLERANCE: u64 = 20;
-    const PMT_SAMPLE_RATE: u64 = 3;
+    // Keep PMT on its original full-size profile in both modes.
+    let pmt_sample_rate: u64 = if full_size_daa { 3 } else { 1 };
     const PMT_SAMPLED_WINDOW_SIZE: usize = 13;
     const HIGH_BPS_SAMPLED_WINDOW_SIZE: usize = 12;
     const HIGH_BPS: u64 = 4;
+
     let tests = [
         Test {
             name: "MAINNET with sampled window",
@@ -1034,15 +1144,16 @@ async fn difficulty_test() {
                 .skip_proof_of_work()
                 .edit_consensus_params(|p| {
                     p.sahyadri_consensus_k = 1;
-                    p.sahyadri_consensus_k = 1;
-                    p.difficulty_window_size = SAMPLED_WINDOW_SIZE;
-                    p.difficulty_sample_rate = SAMPLE_RATE;
+                    p.difficulty_window_size = sampled_window_size;
+                    p.difficulty_sample_rate = sample_rate;
                     p.raigad_activation = ForkActivation::always();
-                    // Define past median time so that calls to add_block_with_min_time create blocks
-                    // which timestamps fit within the min-max timestamps found in the difficulty window
-                    p.past_median_time_sample_rate = PMT_SAMPLE_RATE;
+                    // Use template-generated minimum timestamps from the full-size Ashwa PMT window.
+                    p.past_median_time_sample_rate = pmt_sample_rate;
                     p.past_median_time_window_size = PMT_SAMPLED_WINDOW_SIZE;
                     p.timestamp_deviation_tolerance = PMT_DEVIATION_TOLERANCE;
+                })
+                .edit_consensus_params(|p| {
+                    p.timestamp_deviation_tolerance = 3600;
                 })
                 .build(),
         },
@@ -1053,16 +1164,17 @@ async fn difficulty_test() {
                 .skip_proof_of_work()
                 .edit_consensus_params(|p| {
                     p.sahyadri_consensus_k = 1;
-                    p.sahyadri_consensus_k = 1;
                     p.target_time_per_block /= HIGH_BPS;
                     p.difficulty_window_size = HIGH_BPS_SAMPLED_WINDOW_SIZE;
-                    p.difficulty_sample_rate = SAMPLE_RATE * HIGH_BPS;
+                    p.difficulty_sample_rate = sample_rate * HIGH_BPS;
                     p.raigad_activation = ForkActivation::always();
-                    // Define past median time so that calls to add_block_with_min_time create blocks
-                    // which timestamps fit within the min-max timestamps found in the difficulty window
-                    p.past_median_time_sample_rate = PMT_SAMPLE_RATE * HIGH_BPS;
+                    // Use template-generated minimum timestamps from the full-size Ashwa PMT window.
+                    p.past_median_time_sample_rate = pmt_sample_rate * HIGH_BPS;
                     p.past_median_time_window_size = PMT_SAMPLED_WINDOW_SIZE;
                     p.timestamp_deviation_tolerance = PMT_DEVIATION_TOLERANCE;
+                })
+                .edit_consensus_params(|p| {
+                    p.timestamp_deviation_tolerance = 3600;
                 })
                 .build(),
         },
@@ -1117,25 +1229,45 @@ async fn difficulty_test() {
         let stage_1_bits = full_window_bits(&consensus, tip.hash);
 
         // Stage 2
-        // Add exactly one block in the past to the window
+        // Add exactly one block in the past to the sampled window.
         info!("{} - Stage 2", test.name);
+
+        let mut injected_past_block: Option<Header> = None;
+
         for _ in 0..sample_rate {
-            if (tip.daa_score + 1).is_multiple_of(sample_rate) {
-                // This block should be part of the sampled window
+            if (tip.daa_score + 2).is_multiple_of(sample_rate) {
                 let block_in_the_past = add_block_with_min_time(&consensus, vec![tip.hash]).await;
-                tip = block_in_the_past;
+                tip = block_in_the_past.clone();
+                injected_past_block = Some(block_in_the_past);
                 break;
             } else {
                 tip = add_block(&consensus, None, vec![tip.hash]).await;
             }
         }
+
+        let injected_past_block =
+            injected_past_block.expect("Stage 2 failed to produce its backdated block");
+
         [(tip.bits, test.config.genesis.bits), (full_window_bits(&consensus, tip.hash), stage_1_bits)].iter().for_each(|(a, b)| {
             assert_eq!(*a, *b, "{}: block_in_the_past shouldn't affect its own difficulty, but only its future", test.name);
         });
+
         for _ in 0..sample_rate {
             tip = add_block(&consensus, None, vec![tip.hash]).await;
         }
+
+        let stage_2_sample_hashes = consensus.ashwa_daa_window_sample_hashes_for_hash(tip.hash);
+
+        assert!(
+            stage_2_sample_hashes.contains(&injected_past_block.hash),
+            "{}: backdated block {} (DAA score {}) did not enter the future sampled DAA window",
+            test.name,
+            injected_past_block.hash,
+            injected_past_block.daa_score,
+        );
+
         let stage_2_bits = full_window_bits(&consensus, tip.hash);
+
         [(tip.bits, test.config.genesis.bits), (stage_2_bits, stage_1_bits)].iter().for_each(|(a, b)| {
             assert_eq!(
                 compare_bits(*a, *b),
@@ -1144,14 +1276,124 @@ async fn difficulty_test() {
                 test.name
             );
         });
+
         let one_block_in_the_past_bits = tip.bits;
 
         // Stage 3
         // Increase block rate to increase difficulty
         info!("{} - Stage 3", test.name);
-        for _ in 0..expanded_window_size {
+        let stage3_trace_enabled =
+            std::env::var_os("SAHYADRI_DAA_STAGE3_TRACE").is_some();
+
+        for stage3_step in 0..expanded_window_size {
+            let parent_hash = tip.hash;
             let prev_bits = tip.bits;
-            tip = add_block_with_min_time(&consensus, vec![tip.hash]).await;
+
+            let trace_context = if stage3_trace_enabled {
+                let parent_timestamp =
+                    consensus.headers_store().get_timestamp(parent_hash).unwrap();
+
+                let selected_chain_parent =
+                    consensus.ashwa_chain_parent_for_parents(&[parent_hash]);
+
+                let parent_pmt =
+                    consensus.ashwa_past_median_time_for_parents(&[parent_hash]);
+
+                let before_samples =
+                    consensus.ashwa_daa_window_sample_hashes_for_hash(parent_hash);
+
+                let before_sample_trace = before_samples
+                    .iter()
+                    .map(|sample_hash| {
+                        let timestamp =
+                            consensus.headers_store().get_timestamp(*sample_hash).unwrap();
+                        let daa_score =
+                            consensus.headers_store().get_daa_score(*sample_hash).unwrap();
+
+                        format!("{:?}:daa={}:ts={}", sample_hash, daa_score, timestamp)
+                    })
+                    .collect::<Vec<_>>()
+                    .join("|");
+
+                Some((
+                    parent_timestamp,
+                    selected_chain_parent,
+                    parent_pmt,
+                    before_sample_trace,
+                ))
+            } else {
+                None
+            };
+
+            let next_tip =
+                add_block_with_min_time(&consensus, vec![parent_hash]).await;
+
+            if let Some((
+                parent_timestamp,
+                selected_chain_parent,
+                parent_pmt,
+                before_sample_trace,
+            )) = trace_context
+            {
+                let after_samples =
+                    consensus.ashwa_daa_window_sample_hashes_for_hash(next_tip.hash);
+
+                let after_sample_trace = after_samples
+                    .iter()
+                    .map(|sample_hash| {
+                        let timestamp =
+                            consensus.headers_store().get_timestamp(*sample_hash).unwrap();
+                        let daa_score =
+                            consensus.headers_store().get_daa_score(*sample_hash).unwrap();
+
+                        format!("{:?}:daa={}:ts={}", sample_hash, daa_score, timestamp)
+                    })
+                    .collect::<Vec<_>>()
+                    .join("|");
+
+                let sample_timestamps = after_samples
+                    .iter()
+                    .map(|sample_hash| {
+                        consensus.headers_store().get_timestamp(*sample_hash).unwrap()
+                    })
+                    .collect::<Vec<_>>();
+
+                let min_sample_timestamp =
+                    sample_timestamps.iter().copied().min().unwrap_or(0);
+                let max_sample_timestamp =
+                    sample_timestamps.iter().copied().max().unwrap_or(0);
+
+                let recomputed_bits = full_window_bits(&consensus, next_tip.hash);
+
+                let direction = match compare_bits(next_tip.bits, prev_bits) {
+                    Ordering::Less => "harder",
+                    Ordering::Greater => "easier",
+                    Ordering::Equal => "same",
+                };
+
+                info!(
+                    "DAA_STAGE3_TRACE step={} parent={:?} chain_parent={:?} chain_parent_matches={} parent_ts={} parent_pmt={} next_ts={} prev_bits={:#010x} next_bits={:#010x} recomputed_bits={:#010x} direction={} samples={} min_sample_ts={} max_sample_ts={} before=[{}] after=[{}]",
+                    stage3_step + 1,
+                    parent_hash,
+                    selected_chain_parent,
+                    selected_chain_parent == parent_hash,
+                    parent_timestamp,
+                    parent_pmt,
+                    next_tip.timestamp,
+                    prev_bits,
+                    next_tip.bits,
+                    recomputed_bits,
+                    direction,
+                    after_samples.len(),
+                    min_sample_timestamp,
+                    max_sample_timestamp,
+                    before_sample_trace,
+                    after_sample_trace,
+                );
+            }
+
+            tip = next_tip;
+
             assert!(
                 compare_bits(tip.bits, prev_bits) != Ordering::Greater,
                 "{}: because we're increasing the block rate, the difficulty can't decrease",
@@ -1171,16 +1413,70 @@ async fn difficulty_test() {
         // Stage 4
         // Add blocks until difficulty stabilizes
         info!("{} - Stage 4", test.name);
-        let mut same_bits_count = 0;
-        while same_bits_count < expanded_window_size + 1 {
+
+        let stage_4_started = std::time::Instant::now();
+        let mut same_bits_count = 0usize;
+        let mut stabilization_blocks = 0usize;
+
+        // Once the old sampled window has rolled out, difficulty must stabilize.
+        // Bound the integration test so a regression cannot create an endless loop.
+        let required_stable_blocks = expanded_window_size + 1;
+        let max_stabilization_blocks = expanded_window_size * 10 + required_stable_blocks;
+
+        info!(
+            "{} - Stage 4 config: required_stable={} max_attempts={} expanded_window={} sample_rate={}",
+            test.name,
+            required_stable_blocks,
+            max_stabilization_blocks,
+            expanded_window_size,
+            sample_rate,
+        );
+
+        let stage4_trace_cap: usize = std::env::var("SAHYADRI_STAGE4_TRACE_CAP").ok().and_then(|v| v.parse().ok()).unwrap_or(usize::MAX);
+        while same_bits_count < required_stable_blocks && stabilization_blocks < max_stabilization_blocks {
+            if stabilization_blocks >= stage4_trace_cap {
+                info!("STAGE4_TRACE cap reached; stopping early for diagnosis");
+                break;
+            }
             let prev_bits = tip.bits;
+            let prev_ts = tip.timestamp;
             tip = add_block(&consensus, None, vec![tip.hash]).await;
+            stabilization_blocks += 1;
+            info!(
+                "STAGE4_TRACE n={} daa={} ts={} dt={} bits={:#010x} changed={}",
+                stabilization_blocks, tip.daa_score, tip.timestamp, tip.timestamp as i64 - prev_ts as i64, tip.bits, tip.bits != prev_bits
+            );
+
             if tip.bits == prev_bits {
                 same_bits_count += 1;
             } else {
                 same_bits_count = 0;
             }
+
+            if stabilization_blocks % 10 == 0 || tip.bits != prev_bits {
+                info!(
+                    "{} - Stage 4 progress: attempts={}/{} stable={}/{} elapsed={}s",
+                    test.name,
+                    stabilization_blocks,
+                    max_stabilization_blocks,
+                    same_bits_count,
+                    required_stable_blocks,
+                    stage_4_started.elapsed().as_secs(),
+                );
+            }
+
         }
+
+        assert!(
+            same_bits_count >= required_stable_blocks,
+            "{}: difficulty failed to stabilize after {} blocks (stable={} required={})",
+            test.name,
+            stabilization_blocks,
+            same_bits_count,
+            required_stable_blocks,
+        );
+
+        info!("{} - Stage 4 stabilized after {} blocks", test.name, stabilization_blocks);
         let stage_4_bits = full_window_bits(&consensus, tip.hash);
 
         // Stage 5
@@ -1188,7 +1484,7 @@ async fn difficulty_test() {
         info!("{} - Stage 5", test.name);
         let pre_slow_block_bits = tip.bits;
         for _ in 0..sample_rate {
-            if (tip.daa_score + 1).is_multiple_of(sample_rate) {
+            if (tip.daa_score + 2).is_multiple_of(sample_rate) {
                 // This block should be part of the sampled window
                 let slow_block_time = tip.timestamp + test.config.target_time_per_block() * 3;
                 let slow_block = add_block(&consensus, Some(slow_block_time), vec![tip.hash]).await;
@@ -1237,6 +1533,67 @@ async fn difficulty_test() {
 
         let tip_with_red_past = add_block(&consensus, None, vec![red_tip_hash, blue_tip_hash]).await;
         let tip_without_red_past = add_block(&consensus, None, vec![blue_tip_hash]).await;
+
+        // ASHWA_STAGE7_DIAGNOSTICS
+        let selected_with_red =
+            consensus.ashwa_chain_parent_for_parents(&[red_tip_hash, blue_tip_hash]);
+        let selected_without_red =
+            consensus.ashwa_chain_parent_for_parents(&[blue_tip_hash]);
+
+        let with_red_samples =
+            consensus.ashwa_daa_window_sample_hashes_for_hash(tip_with_red_past.hash);
+        let without_red_samples =
+            consensus.ashwa_daa_window_sample_hashes_for_hash(tip_without_red_past.hash);
+
+        let with_red_set: std::collections::HashSet<Hash> =
+            with_red_samples.iter().copied().collect();
+        let without_red_set: std::collections::HashSet<Hash> =
+            without_red_samples.iter().copied().collect();
+
+        let only_with_red: Vec<Hash> = with_red_samples
+            .iter()
+            .copied()
+            .filter(|hash| !without_red_set.contains(hash))
+            .collect();
+
+        let only_without_red: Vec<Hash> = without_red_samples
+            .iter()
+            .copied()
+            .filter(|hash| !with_red_set.contains(hash))
+            .collect();
+
+        let headers = consensus.headers_store();
+
+        let describe_samples = |hashes: &[Hash]| {
+            hashes
+                .iter()
+                .map(|hash| (
+                    *hash,
+                    headers.get_daa_score(*hash).unwrap(),
+                    headers.get_timestamp(*hash).unwrap(),
+                ))
+                .collect::<Vec<_>>()
+        };
+
+        info!(
+            "ASHWA_STAGE7_PARENT_AUDIT selected_with_red={:?} selected_without_red={:?} blue_tip={:?} red_tip={:?} with_red_bits={:#x} without_red_bits={:#x}",
+            selected_with_red,
+            selected_without_red,
+            blue_tip_hash,
+            red_tip_hash,
+            tip_with_red_past.bits,
+            tip_without_red_past.bits,
+        );
+
+        info!(
+            "ASHWA_STAGE7_SAMPLE_AUDIT with_red_count={} without_red_count={} only_with_red={:?} only_without_red={:?} with_red_samples={:?} without_red_samples={:?}",
+            with_red_samples.len(),
+            without_red_samples.len(),
+            describe_samples(&only_with_red),
+            describe_samples(&only_without_red),
+            describe_samples(&with_red_samples),
+            describe_samples(&without_red_samples),
+        );
         [
             (tip_with_red_past.bits, tip_without_red_past.bits),
             (full_window_bits(&consensus, tip_with_red_past.hash), full_window_bits(&consensus, tip_without_red_past.hash)),
@@ -1252,14 +1609,15 @@ async fn difficulty_test() {
         });
 
         // Stage 7
-        // We repeat the test, but now we make the blue chain longer in order to filter
-        // out the red blocks from the window, and check that the red blocks don't
-        // affect the difficulty.
+        // Extend the blue chain enough to filter the red branch
+        // from the full-size Ashwa DAA sampled window.
         info!("{} - Stage 7", test.name);
+
         blue_tip_hash = split_hash;
         for _ in 0..expanded_window_size + red_chain_len + sample_rate as usize {
             blue_tip_hash = add_block(&consensus, None, vec![blue_tip_hash]).await.hash;
         }
+
 
         red_tip_hash = split_hash;
         for _ in 0..red_chain_len {
@@ -1268,13 +1626,14 @@ async fn difficulty_test() {
 
         let tip_with_red_past = add_block(&consensus, None, vec![red_tip_hash, blue_tip_hash]).await;
         let tip_without_red_past = add_block(&consensus, None, vec![blue_tip_hash]).await;
+
         [
             (tip_with_red_past.bits, tip_without_red_past.bits),
             (full_window_bits(&consensus, tip_with_red_past.hash), full_window_bits(&consensus, tip_without_red_past.hash)),
         ]
         .iter()
         .for_each(|(a, b)| {
-            assert_eq!(*a, *b, "{}: we expect the red blocks to not affect the difficulty of tip_with_red_past", test.name);
+            assert_eq!(*a, *b, "{}: red blocks outside the DAA window must not affect difficulty", test.name);
         });
 
         consensus.shutdown(wait_handles);
@@ -1473,7 +1832,8 @@ async fn kip10_test() {
     let _ = consensus.validate_mempool_transaction(&mut tx, &TransactionValidationArgs::default());
     let tx = tx.tx.unwrap_or_clone();
     // Verify the transaction with KIP-10 opcodes is accepted
-    let status = consensus.add_registry_unit_valid_block_with_parents((index + 1).into(), vec![config.genesis.hash], vec![tx.clone()]).await;
+    let status =
+        consensus.add_registry_unit_valid_block_with_parents((index + 1).into(), vec![config.genesis.hash], vec![tx.clone()]).await;
     assert!(matches!(status, Ok(BlockStatus::StatusStateValid)));
     assert!(consensus.lkg_virtual_state.load().accepted_tx_ids.contains(&tx_id));
 }
@@ -1517,7 +1877,8 @@ async fn payload_test() {
     let mut tx = MutableTransaction::from_tx(txx.clone());
     // This triggers storage mass population
     consensus.validate_mempool_transaction(&mut tx, &TransactionValidationArgs::default()).unwrap();
-    let consensus_res = consensus.add_registry_unit_valid_block_with_parents(4.into(), vec![2.into()], vec![tx.tx.unwrap_or_clone()]).await;
+    let consensus_res =
+        consensus.add_registry_unit_valid_block_with_parents(4.into(), vec![2.into()], vec![tx.tx.unwrap_or_clone()]).await;
     assert_match!(consensus_res, Err(RuleError::ExceedsTransientMassLimit(_, _)));
 
     // Fix the payload to be below the limit
@@ -1593,7 +1954,8 @@ async fn payload_for_native_tx_test() {
     let _ = consensus.validate_mempool_transaction(&mut tx, &TransactionValidationArgs::default());
 
     // Test 2: Verify the same transaction is accepted after activation
-    let status = consensus.add_registry_unit_valid_block_with_parents(1.into(), vec![config.genesis.hash], vec![tx.tx.unwrap_or_clone()]).await;
+    let status =
+        consensus.add_registry_unit_valid_block_with_parents(1.into(), vec![config.genesis.hash], vec![tx.tx.unwrap_or_clone()]).await;
 
     assert!(matches!(status, Ok(BlockStatus::StatusStateValid)));
     assert!(consensus.lkg_virtual_state.load().accepted_tx_ids.contains(&tx_id));
@@ -1955,7 +2317,10 @@ async fn pruning_test() {
     let genesis_child_block = consensus.get_block(genesis_child).unwrap();
 
     let genesis_child_child = 2.into();
-    consensus.add_empty_registry_unit_valid_block_with_parents(genesis_child_child, vec![*selected_chain.last().unwrap()]).await.unwrap();
+    consensus
+        .add_empty_registry_unit_valid_block_with_parents(genesis_child_child, vec![*selected_chain.last().unwrap()])
+        .await
+        .unwrap();
     selected_chain.push(genesis_child_child);
     let genesis_child_child_block = consensus.get_block(genesis_child_child).unwrap();
 

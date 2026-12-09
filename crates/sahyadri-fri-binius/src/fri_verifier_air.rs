@@ -166,9 +166,7 @@ mod tests {
         // Final round pins next to a root.
         let root = folded;
 
-        let rows = vec![
-            make_row(p0, p1, alpha, sel, 1, Some(as_u128(folded))),
-        ];
+        let rows = vec![make_row(p0, p1, alpha, sel, 1, Some(as_u128(folded)))];
         let trace = build_trace(rows);
         let public = public_from_root(root);
         let air = FriVerifierAir { num_rounds: 1 };

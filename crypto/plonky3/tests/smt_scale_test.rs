@@ -12,12 +12,7 @@ fn make_input(seed: u8) -> SmtTraceInput {
     key[0] = seed;
     let mut value = [0u8; 32];
     value[0] = seed.wrapping_mul(7);
-    SmtTraceInput {
-        siblings: vec![],
-        key,
-        value,
-        is_absent: false,
-    }
+    SmtTraceInput { siblings: vec![], key, value, is_absent: false }
 }
 
 fn run_scale(n: usize, threads: usize) {
@@ -35,13 +30,11 @@ fn run_scale(n: usize, threads: usize) {
         proofs.push(p.proof);
     }
     let gen_time = t0.elapsed().as_secs_f64();
-    println!("  Generate {} proofs: {:.2}s ({:.1}ms each)",
-             n, gen_time, gen_time * 1000.0 / n as f64);
+    println!("  Generate {} proofs: {:.2}s ({:.1}ms each)", n, gen_time, gen_time * 1000.0 / n as f64);
 
     // 2. Aggregate into 1 proof.
     let t1 = Instant::now();
-    let root = aggregate_batch(proofs, publics, &SmtAir, threads)
-        .expect("aggregate_batch failed");
+    let root = aggregate_batch(proofs, publics, &SmtAir, threads).expect("aggregate_batch failed");
     let agg_time = t1.elapsed().as_secs_f64();
     println!("  Aggregate: {:.2}s", agg_time);
 

@@ -164,6 +164,15 @@ pub enum AccountCreateArgs {
         account_name: Option<String>,
         ecdsa: bool,
     },
+    // Appended to preserve existing Borsh enum discriminants.
+    SignaturelessStark {
+        prv_key_data_args: PrvKeyDataArgs,
+        account_name: Option<String>,
+    },
+    SignaturelessStarkGenerate {
+        payment_secret: Option<Secret>,
+        account_name: Option<String>,
+    },
 }
 
 impl AccountCreateArgs {
@@ -184,6 +193,14 @@ impl AccountCreateArgs {
 
     pub fn new_keypair_key(prv_key_data_id: PrvKeyDataId, account_name: Option<String>, ecdsa: bool) -> Self {
         AccountCreateArgs::Keypair { prv_key_data_id, account_name, ecdsa }
+    }
+
+    pub fn new_signatureless_stark(
+        prv_key_data_id: PrvKeyDataId,
+        payment_secret: Option<Secret>,
+        account_name: Option<String>,
+    ) -> Self {
+        AccountCreateArgs::SignaturelessStark { prv_key_data_args: PrvKeyDataArgs { prv_key_data_id, payment_secret }, account_name }
     }
 
     pub fn new_multisig(

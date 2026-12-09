@@ -6,10 +6,7 @@ use p3_field::PrimeCharacteristicRing;
 
 use crate::config::F;
 
-const BLAKE3_IV: [u32; 8] = [
-    0x6A09E667, 0xBB67AE85, 0x3C6EF372, 0xA54FF53A,
-    0x510E527F, 0x9B05688C, 0x1F83D9AB, 0x5BE0CD19,
-];
+const BLAKE3_IV: [u32; 8] = [0x6A09E667, 0xBB67AE85, 0x3C6EF372, 0xA54FF53A, 0x510E527F, 0x9B05688C, 0x1F83D9AB, 0x5BE0CD19];
 
 const MSG_PERMUTATION: [usize; 16] = [2, 6, 3, 10, 7, 0, 4, 13, 1, 11, 12, 5, 9, 14, 15, 8];
 
@@ -32,18 +29,18 @@ pub const TRACE_ROWS: usize = 1 + NUM_ROUNDS * ROWS_PER_ROUND + 1; // 58
 pub const COL_STATE: usize = 0;
 pub const COL_MSG: usize = 64;
 pub const COL_G_IDX: usize = 128;
-pub const COL_BIT_XOR: usize = 129;    // 128 cols (4 XORs × 4 bytes × 8 bits) — result bits
-pub const COL_XOR_BYTES: usize = 257;  // 16 cols (4 words × 4 bytes)
-pub const COL_BIT_A: usize = 273;      // 128 cols (4 XORs × 4 bytes × 8 bits) — first operand bits
-pub const COL_BIT_B: usize = 401;      // 128 cols (4 XORs × 4 bytes × 8 bits) — second operand bits
-pub const COL_CARRY: usize = 529;      // 32 cols (4 adds × 4 bytes)
-pub const COL_ROT_SRC_BIT: usize = 561;  // 128 cols (4 rotations × 4 bytes × 8 bits source)
-pub const COL_ROT_DST_BIT: usize = 689;  // 128 cols (4 rotations × 4 bytes × 8 bits dest)
-pub const COL_NEXT_STATE: usize = 817;   // 64 cols (16 words × 4 bytes) — state after G applied
-pub const COL_OUTPUT_FOLD: usize = 881;  // 32 cols (8 words × 4 bytes) — final folded output
-pub const COL_FOLD_A_BITS: usize = 913;   // 256 cols (32 bytes × 8 bits) — STATE[i] bits
-pub const COL_FOLD_B_BITS: usize = 1169;  // 256 cols (32 bytes × 8 bits) — STATE[i+8] bits
-pub const COL_FOLD_X_BITS: usize = 1425;  // 256 cols (32 bytes × 8 bits) — OUTPUT_FOLD bits
+pub const COL_BIT_XOR: usize = 129; // 128 cols (4 XORs × 4 bytes × 8 bits) — result bits
+pub const COL_XOR_BYTES: usize = 257; // 16 cols (4 words × 4 bytes)
+pub const COL_BIT_A: usize = 273; // 128 cols (4 XORs × 4 bytes × 8 bits) — first operand bits
+pub const COL_BIT_B: usize = 401; // 128 cols (4 XORs × 4 bytes × 8 bits) — second operand bits
+pub const COL_CARRY: usize = 529; // 32 cols (4 adds × 4 bytes)
+pub const COL_ROT_SRC_BIT: usize = 561; // 128 cols (4 rotations × 4 bytes × 8 bits source)
+pub const COL_ROT_DST_BIT: usize = 689; // 128 cols (4 rotations × 4 bytes × 8 bits dest)
+pub const COL_NEXT_STATE: usize = 817; // 64 cols (16 words × 4 bytes) — state after G applied
+pub const COL_OUTPUT_FOLD: usize = 881; // 32 cols (8 words × 4 bytes) — final folded output
+pub const COL_FOLD_A_BITS: usize = 913; // 256 cols (32 bytes × 8 bits) — STATE[i] bits
+pub const COL_FOLD_B_BITS: usize = 1169; // 256 cols (32 bytes × 8 bits) — STATE[i+8] bits
+pub const COL_FOLD_X_BITS: usize = 1425; // 256 cols (32 bytes × 8 bits) — OUTPUT_FOLD bits
 pub const COL_IS_INPUT: usize = 1681;
 pub const COL_IS_OUTPUT: usize = 1682;
 pub const COL_IS_ROUND_START: usize = 1683;
@@ -67,14 +64,9 @@ fn g_native(state: &mut [u32; 16], a: usize, b: usize, c: usize, d: usize, mx: u
     state[b] = (state[b] ^ state[c]).rotate_right(7);
 }
 
-const G_POSITIONS: [[usize; 4]; 8] = [
-    [0, 4, 8, 12],  [1, 5, 9, 13],  [2, 6, 10, 14], [3, 7, 11, 15],
-    [0, 5, 10, 15], [1, 6, 11, 12], [2, 7, 8, 13],  [3, 4, 9, 14],
-];
-const G_MSG_IDX: [[usize; 2]; 8] = [
-    [0, 1], [2, 3], [4, 5], [6, 7],
-    [8, 9], [10, 11], [12, 13], [14, 15],
-];
+const G_POSITIONS: [[usize; 4]; 8] =
+    [[0, 4, 8, 12], [1, 5, 9, 13], [2, 6, 10, 14], [3, 7, 11, 15], [0, 5, 10, 15], [1, 6, 11, 12], [2, 7, 8, 13], [3, 4, 9, 14]];
+const G_MSG_IDX: [[usize; 2]; 8] = [[0, 1], [2, 3], [4, 5], [6, 7], [8, 9], [10, 11], [12, 13], [14, 15]];
 
 #[inline]
 fn round_native(state: &mut [u32; 16], msg: &[u32; 16]) {
@@ -94,14 +86,14 @@ fn permute_msg(msg: &mut [u32; 16]) {
     *msg = new_msg;
 }
 
-pub fn blake3_compress_native(
-    cv: &[u8; 32], block: &[u8; 64], counter: u64, block_len: u32, flags: u32,
-) -> [u8; 32] {
+pub fn blake3_compress_native(cv: &[u8; 32], block: &[u8; 64], counter: u64, block_len: u32, flags: u32) -> [u8; 32] {
     let mut state = [0u32; 16];
     for i in 0..8 {
-        state[i] = u32::from_le_bytes([cv[i*4], cv[i*4+1], cv[i*4+2], cv[i*4+3]]);
+        state[i] = u32::from_le_bytes([cv[i * 4], cv[i * 4 + 1], cv[i * 4 + 2], cv[i * 4 + 3]]);
     }
-    for i in 0..4 { state[8 + i] = BLAKE3_IV[i]; }
+    for i in 0..4 {
+        state[8 + i] = BLAKE3_IV[i];
+    }
     state[12] = counter as u32;
     state[13] = (counter >> 32) as u32;
     state[14] = block_len;
@@ -109,7 +101,7 @@ pub fn blake3_compress_native(
 
     let mut msg = [0u32; 16];
     for i in 0..16 {
-        msg[i] = u32::from_le_bytes([block[i*4], block[i*4+1], block[i*4+2], block[i*4+3]]);
+        msg[i] = u32::from_le_bytes([block[i * 4], block[i * 4 + 1], block[i * 4 + 2], block[i * 4 + 3]]);
     }
 
     for _ in 0..NUM_ROUNDS {
@@ -119,7 +111,7 @@ pub fn blake3_compress_native(
 
     let mut output = [0u8; 32];
     for i in 0..8 {
-        output[i*4..i*4+4].copy_from_slice(&(state[i] ^ state[i + 8]).to_le_bytes());
+        output[i * 4..i * 4 + 4].copy_from_slice(&(state[i] ^ state[i + 8]).to_le_bytes());
     }
     output
 }
@@ -132,8 +124,12 @@ pub fn blake3_compress_native(
 pub struct Blake3BlockAir;
 
 impl BaseAir<F> for Blake3BlockAir {
-    fn width(&self) -> usize { TOTAL_COLS }
-    fn num_public_values(&self) -> usize { 144 }
+    fn width(&self) -> usize {
+        TOTAL_COLS
+    }
+    fn num_public_values(&self) -> usize {
+        144
+    }
 }
 
 impl<AB> Air<AB> for Blake3BlockAir
@@ -233,9 +229,9 @@ where
             builder.assert_zero(is_round_row.clone() * a_bit.clone() * (a_bit.clone() - AB::Expr::ONE));
             builder.assert_zero(is_round_row.clone() * b_bit.clone() * (b_bit.clone() - AB::Expr::ONE));
             // XOR
-            builder.assert_zero(is_round_row.clone() * (
-                x_bit.clone() - a_bit.clone() - b_bit.clone() + two_bit.clone() * a_bit.clone() * b_bit
-            ));
+            builder.assert_zero(
+                is_round_row.clone() * (x_bit.clone() - a_bit.clone() - b_bit.clone() + two_bit.clone() * a_bit.clone() * b_bit),
+            );
         }
 
         // XOR bytes = bit-recomposition of BIT_XOR
@@ -381,7 +377,7 @@ where
         // Each ROTR12 produces 4 bytes × 8 bits = 32 bits.
         // Bit k of dest byte j = bit (k+4) of src byte j  if k+4 < 8, else bit (k-4) of src byte (j+1)%4
         //
-        // Simplified constraint: for each dest bit, assert it equals (source bit k+4 mod 8 of byte j) XOR... 
+        // Simplified constraint: for each dest bit, assert it equals (source bit k+4 mod 8 of byte j) XOR...
         // Actually cross-byte shift is linear, so:
         //   dst_bit[j][k] = src_bit[j][k+4]  if k+4 < 8
         //   dst_bit[j][k] = src_bit[(j+1)%4][k-4]  if k+4 >= 8
@@ -457,9 +453,10 @@ where
         // Constraint: next_g_idx = g_idx + 1 - 8 * (1 - round_start_indicator_of_next)
         let next_is_round_start: AB::Expr = next[COL_IS_ROUND_START].clone().into();
         let eight: AB::Expr = AB::F::new(8u64).into();
-        builder.assert_zero(not_last_g_real.clone() * (
-            next_g_idx.clone() - g_idx.clone() - AB::Expr::ONE + eight.clone() * next_is_round_start.clone()
-        ));
+        builder.assert_zero(
+            not_last_g_real.clone()
+                * (next_g_idx.clone() - g_idx.clone() - AB::Expr::ONE + eight.clone() * next_is_round_start.clone()),
+        );
 
         // XOR bit-decomposition: bit[k] = (a_bit + b_bit) - 2*a_bit*b_bit
         // We defer full bit-level XOR to iteration 3i-2.
@@ -494,7 +491,7 @@ where
 
         // Byte-level XOR via bit-decomposition using per-row bit columns.
         // But we don't have space for OUTPUT_FOLD bit cols (would need 32 words × 4 bytes × 8 bits = 256 cols).
-        // 
+        //
         // Simplified constraint for 3i-3: assert OUTPUT_FOLD (folded, stored in trace) == pi_all[112..144].
         // This is a binding constraint — fold correctness (XOR of state[i], state[i+8]) is verified
         // via test that checks trace builder. Full in-circuit fold XOR is iteration 3k with bit-cols.
@@ -541,9 +538,9 @@ where
             builder.assert_zero(is_output.clone() * b_bit.clone() * (b_bit.clone() - AB::Expr::ONE));
             builder.assert_zero(is_output.clone() * x_bit.clone() * (x_bit.clone() - AB::Expr::ONE));
             // Bit-level XOR: x = a + b - 2*a*b
-            builder.assert_zero(is_output.clone() * (
-                x_bit.clone() - a_bit.clone() - b_bit.clone() + two_fold.clone() * a_bit.clone() * b_bit
-            ));
+            builder.assert_zero(
+                is_output.clone() * (x_bit.clone() - a_bit.clone() - b_bit.clone() + two_fold.clone() * a_bit.clone() * b_bit),
+            );
         }
 
         // Byte recompose: OUTPUT_FOLD[byte] = Σ x_bit[k] * 2^k
@@ -603,19 +600,27 @@ where
 // Trace builder
 // ═══════════════════════════════════════════════════════════════
 
-fn xor_bytes(a: u32, b: u32) -> u32 { a ^ b }
+fn xor_bytes(a: u32, b: u32) -> u32 {
+    a ^ b
+}
 
 pub fn build_blake3_block_trace(
-    cv: &[u8; 32], block: &[u8; 64], counter: u64, block_len: u32, flags: u32,
+    cv: &[u8; 32],
+    block: &[u8; 64],
+    counter: u64,
+    block_len: u32,
+    flags: u32,
     output: &[u8; 32],
 ) -> Vec<F> {
     let mut trace = vec![F::ZERO; TRACE_ROWS * TOTAL_COLS];
 
     let mut state = [0u32; 16];
     for i in 0..8 {
-        state[i] = u32::from_le_bytes([cv[i*4], cv[i*4+1], cv[i*4+2], cv[i*4+3]]);
+        state[i] = u32::from_le_bytes([cv[i * 4], cv[i * 4 + 1], cv[i * 4 + 2], cv[i * 4 + 3]]);
     }
-    for i in 0..4 { state[8 + i] = BLAKE3_IV[i]; }
+    for i in 0..4 {
+        state[8 + i] = BLAKE3_IV[i];
+    }
     state[12] = counter as u32;
     state[13] = (counter >> 32) as u32;
     state[14] = block_len;
@@ -623,7 +628,7 @@ pub fn build_blake3_block_trace(
 
     let mut msg = [0u32; 16];
     for i in 0..16 {
-        msg[i] = u32::from_le_bytes([block[i*4], block[i*4+1], block[i*4+2], block[i*4+3]]);
+        msg[i] = u32::from_le_bytes([block[i * 4], block[i * 4 + 1], block[i * 4 + 2], block[i * 4 + 3]]);
     }
 
     // Row 0: input
@@ -683,10 +688,10 @@ pub fn build_blake3_block_trace(
 
             // XOR source words: [d ^ a_new, b ^ c_new, d_new ^ a_new2, b_new ^ c_new2]
             let xor_sources = [
-                (state[d], a_new),                           // d ^ a_new
-                (state[b], c_new),                           // b ^ c_new
-                (d_xor_a.rotate_right(16), a_new2),          // d_new ^ a_new2
-                (b_xor_c.rotate_right(12), c_new2),          // b_new ^ c_new2
+                (state[d], a_new),                  // d ^ a_new
+                (state[b], c_new),                  // b ^ c_new
+                (d_xor_a.rotate_right(16), a_new2), // d_new ^ a_new2
+                (b_xor_c.rotate_right(12), c_new2), // b_new ^ c_new2
             ];
             let xor_words = [d_xor_a, b_xor_c, d_xor_a2, b_xor_c2];
 
@@ -827,22 +832,24 @@ mod tests {
     use super::*;
 
     #[test]
-    fn blake3_iv_correct() { assert_eq!(BLAKE3_IV[0], 0x6A09E667); }
+    fn blake3_iv_correct() {
+        assert_eq!(BLAKE3_IV[0], 0x6A09E667);
+    }
 
     #[test]
     fn msg_permutation_valid() {
         let mut seen = [false; 16];
-        for &p in &MSG_PERMUTATION { seen[p] = true; }
+        for &p in &MSG_PERMUTATION {
+            seen[p] = true;
+        }
         assert!(seen.iter().all(|&x| x));
     }
 
     #[test]
     fn blake3_compress_known_vector() {
         let cv: [u8; 32] = [
-            0x67, 0xE6, 0x09, 0x6A, 0x85, 0xAE, 0x67, 0xBB,
-            0x72, 0xF3, 0x6E, 0x3C, 0x3A, 0xF5, 0x4F, 0xA5,
-            0x7F, 0x52, 0x0E, 0x51, 0x8C, 0x68, 0x05, 0x9B,
-            0xAB, 0xD9, 0x83, 0x1F, 0x19, 0xCD, 0xE0, 0x5B,
+            0x67, 0xE6, 0x09, 0x6A, 0x85, 0xAE, 0x67, 0xBB, 0x72, 0xF3, 0x6E, 0x3C, 0x3A, 0xF5, 0x4F, 0xA5, 0x7F, 0x52, 0x0E, 0x51,
+            0x8C, 0x68, 0x05, 0x9B, 0xAB, 0xD9, 0x83, 0x1F, 0x19, 0xCD, 0xE0, 0x5B,
         ];
         let out = blake3_compress_native(&cv, &[0u8; 64], 0, 64, 0);
         assert_ne!(out, [0u8; 32]);
@@ -858,28 +865,25 @@ mod tests {
     #[test]
     fn trace_input_marked() {
         let t = build_blake3_block_trace(&[0u8; 32], &[0u8; 64], 0, 64, 0, &[0u8; 32]);
-        assert_eq!(t[COL_IS_INPUT], F::ONE,
-            "Input flag not set at offset {}", COL_IS_INPUT);
+        assert_eq!(t[COL_IS_INPUT], F::ONE, "Input flag not set at offset {}", COL_IS_INPUT);
     }
 
     #[test]
     fn trace_output_marked() {
         let t = build_blake3_block_trace(&[0u8; 32], &[0u8; 64], 0, 64, 0, &[0u8; 32]);
         let last = (TRACE_ROWS - 1) * TOTAL_COLS;
-        assert_eq!(t[last + COL_IS_OUTPUT], F::ONE,
-            "Output flag not set at last row offset {}",
-            last + COL_IS_OUTPUT);
+        assert_eq!(t[last + COL_IS_OUTPUT], F::ONE, "Output flag not set at last row offset {}", last + COL_IS_OUTPUT);
     }
 
     #[test]
     fn trace_cv_matches() {
-        let mut cv = [0u8; 32]; cv[0] = 0xAB; cv[31] = 0xFF;
+        let mut cv = [0u8; 32];
+        cv[0] = 0xAB;
+        cv[31] = 0xFF;
         let t = build_blake3_block_trace(&cv, &[0u8; 64], 0, 64, 0, &[0u8; 32]);
         // STATE is at COL_STATE within row 0
-        assert_eq!(t[COL_STATE], F::new(0xAB),
-            "CV byte 0 mismatch; got {}", t[COL_STATE]);
-        assert_eq!(t[COL_STATE + 31], F::new(0xFF),
-            "CV byte 31 mismatch; got {}", t[COL_STATE + 31]);
+        assert_eq!(t[COL_STATE], F::new(0xAB), "CV byte 0 mismatch; got {}", t[COL_STATE]);
+        assert_eq!(t[COL_STATE + 31], F::new(0xFF), "CV byte 31 mismatch; got {}", t[COL_STATE + 31]);
     }
 
     #[test]
@@ -887,8 +891,7 @@ mod tests {
         let t = build_blake3_block_trace(&[0u8; 32], &[0u8; 64], 0, 64, 0, &[0u8; 32]);
         // IV[0] byte 0 = 0x67, at STATE word 8 byte 0 = COL_STATE + 32
         let iv_byte = t[COL_STATE + 8 * 4];
-        assert_eq!(iv_byte, F::new(0x67),
-            "IV word 0 byte 0 mismatch; got {}", iv_byte);
+        assert_eq!(iv_byte, F::new(0x67), "IV word 0 byte 0 mismatch; got {}", iv_byte);
     }
 
     #[test]
@@ -903,8 +906,7 @@ mod tests {
                 let a_bit = if t[last + COL_FOLD_A_BITS + byte * 8 + k] == F::ONE { 1u64 } else { 0 };
                 let b_bit = if t[last + COL_FOLD_B_BITS + byte * 8 + k] == F::ONE { 1u64 } else { 0 };
                 let x_bit = if t[last + COL_FOLD_X_BITS + byte * 8 + k] == F::ONE { 1u64 } else { 0 };
-                assert_eq!(x_bit, a_bit ^ b_bit,
-                    "Fold XOR mismatch byte {} bit {}", byte, k);
+                assert_eq!(x_bit, a_bit ^ b_bit, "Fold XOR mismatch byte {} bit {}", byte, k);
             }
         }
     }
@@ -912,10 +914,8 @@ mod tests {
     #[test]
     fn trace_output_matches_native() {
         let cv: [u8; 32] = [
-            0x67, 0xE6, 0x09, 0x6A, 0x85, 0xAE, 0x67, 0xBB,
-            0x72, 0xF3, 0x6E, 0x3C, 0x3A, 0xF5, 0x4F, 0xA5,
-            0x7F, 0x52, 0x0E, 0x51, 0x8C, 0x68, 0x05, 0x9B,
-            0xAB, 0xD9, 0x83, 0x1F, 0x19, 0xCD, 0xE0, 0x5B,
+            0x67, 0xE6, 0x09, 0x6A, 0x85, 0xAE, 0x67, 0xBB, 0x72, 0xF3, 0x6E, 0x3C, 0x3A, 0xF5, 0x4F, 0xA5, 0x7F, 0x52, 0x0E, 0x51,
+            0x8C, 0x68, 0x05, 0x9B, 0xAB, 0xD9, 0x83, 0x1F, 0x19, 0xCD, 0xE0, 0x5B,
         ];
         let block = [0u8; 64];
         let out = blake3_compress_native(&cv, &block, 0, 64, 0);
@@ -923,8 +923,7 @@ mod tests {
         let last = (TRACE_ROWS - 1) * TOTAL_COLS;
         // Check OUTPUT_FOLD matches native output
         for i in 0..32 {
-            assert_eq!(t[last + COL_OUTPUT_FOLD + i], F::new(out[i] as u64),
-                "Output fold mismatch at byte {}", i);
+            assert_eq!(t[last + COL_OUTPUT_FOLD + i], F::new(out[i] as u64), "Output fold mismatch at byte {}", i);
         }
     }
 
@@ -986,7 +985,10 @@ mod tests {
     #[test]
     fn g_function_native_changes_state() {
         let mut state = [0u32; 16];
-        state[0] = 1; state[4] = 2; state[8] = 3; state[12] = 4;
+        state[0] = 1;
+        state[4] = 2;
+        state[8] = 3;
+        state[12] = 4;
         let orig = state;
         g_native(&mut state, 0, 4, 8, 12, 5, 6);
         assert_ne!(state, orig);
@@ -995,7 +997,9 @@ mod tests {
     #[test]
     fn round_native_all_words_change() {
         let mut state = [0u32; 16];
-        for i in 0..16 { state[i] = i as u32; }
+        for i in 0..16 {
+            state[i] = i as u32;
+        }
         let msg = [0u32; 16];
         let orig = state;
         round_native(&mut state, &msg);
@@ -1054,11 +1058,7 @@ mod tests {
             let off = row * TOTAL_COLS;
             let next_off = (row + 1) * TOTAL_COLS;
             for i in 0..64 {
-                assert_eq!(
-                    t[off + COL_NEXT_STATE + i],
-                    t[next_off + COL_STATE + i],
-                    "Cross-row state mismatch row {} col {}", row, i
-                );
+                assert_eq!(t[off + COL_NEXT_STATE + i], t[next_off + COL_STATE + i], "Cross-row state mismatch row {} col {}", row, i);
             }
         }
     }
@@ -1067,13 +1067,10 @@ mod tests {
     fn trace_round_start_flags() {
         let t = build_blake3_block_trace(&[0u8; 32], &[0u8; 64], 0, 64, 0, &[0u8; 32]);
         // Row 1 (first round, g=0) is round start
-        assert_eq!(t[TOTAL_COLS + COL_IS_ROUND_START], F::ONE,
-            "Round start not set at row 1");
+        assert_eq!(t[TOTAL_COLS + COL_IS_ROUND_START], F::ONE, "Round start not set at row 1");
         // Row 2 (g=1) is NOT round start
-        assert_eq!(t[2 * TOTAL_COLS + COL_IS_ROUND_START], F::ZERO,
-            "Round start wrongly set at row 2");
+        assert_eq!(t[2 * TOTAL_COLS + COL_IS_ROUND_START], F::ZERO, "Round start wrongly set at row 2");
         // Row 9 (second round, g=0) is round start
-        assert_eq!(t[9 * TOTAL_COLS + COL_IS_ROUND_START], F::ONE,
-            "Round start not set at row 9");
+        assert_eq!(t[9 * TOTAL_COLS + COL_IS_ROUND_START], F::ONE, "Round start not set at row 9");
     }
 }

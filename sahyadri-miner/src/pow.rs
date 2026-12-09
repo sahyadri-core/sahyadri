@@ -112,7 +112,17 @@ pub fn serialize_header<H: Hasher>(hasher: &mut H, header: &RpcBlockHeader, for_
         decode_to_slice(&blue_work, &mut hash[..blue_work_len]).unwrap();
     }
 
-    hasher.update((blue_work_len as u64).to_le_bytes()).update(&hash[..blue_work_len]);
+    // Consensus encodes blue work as variable-length big-endian bytes.
+    // Remove leading zero bytes before writing the length and payload.
+    let first_nonzero = hash[..blue_work_len]
+        .iter()
+        .position(|byte| *byte != 0)
+        .unwrap_or(blue_work_len);
+    let canonical_blue_work = &hash[first_nonzero..blue_work_len];
+
+    hasher
+        .update((canonical_blue_work.len() as u64).to_le_bytes())
+        .update(canonical_blue_work);
 
     decode_to_slice(&header.pruning_point, &mut hash).unwrap();
     hasher.update(hash);
@@ -151,4 +161,149 @@ fn decode_to_slice<T: AsRef<[u8]>>(data: T, out: &mut [u8]) -> Result<(), FromHe
     }
 
     Ok(())
+}
+
+
+// ASHWA_MINER_HEADER_CONTRACT_TESTS_V1
+//
+// Locks current miner header hashing semantics during Ashwa migration.
+// Update these tests together with the node hasher and RPC schema
+// when the versioned Ashwa header is introduced.
+
+#[cfg(test)]
+mod ashwa_miner_header_contract_tests {
+    use super::{serialize_header, HeaderHasher};
+    use crate::proto::{RpcBlockHeader, RpcBlockLevelParents};
+    use crate::Hash;
+
+    fn hex_hash(value: u64) -> String {
+        format!("{value:064x}")
+    }
+
+    fn sample_header() -> RpcBlockHeader {
+        RpcBlockHeader {
+            version: 1,
+            parents: vec![RpcBlockLevelParents {
+                parent_hashes: vec![hex_hash(1)],
+            }],
+            hash_merkle_root: hex_hash(2),
+            accepted_id_merkle_root: hex_hash(3),
+            account_commitment: hex_hash(4),
+            timestamp: 1_700_000_000_000,
+            bits: 0x207fffff,
+            nonce: 77,
+            daa_score: 100,
+            blue_work: "0000000000000001".to_owned(),
+            blue_score: 90,
+            pruning_point: hex_hash(5),
+            hash: hex_hash(6),
+        }
+    }
+
+    fn pre_pow_hash(header: &RpcBlockHeader) -> Hash {
+        let mut hasher = HeaderHasher::new();
+        serialize_header(&mut hasher, header, true);
+        hasher.finalize()
+    }
+
+    #[test]
+    fn pre_pow_hash_zeros_timestamp_and_nonce() {
+        let original = sample_header();
+        let expected = pre_pow_hash(&original);
+
+        let mut changed = original.clone();
+        changed.timestamp += 12345;
+        changed.nonce += 98765;
+
+        assert_eq!(expected, pre_pow_hash(&changed));
+    }
+
+    #[test]
+    fn pre_pow_hash_commits_legacy_metadata_until_migration() {
+        let original = sample_header();
+        let expected = pre_pow_hash(&original);
+
+        let mut changed = original.clone();
+        changed.daa_score += 1;
+        assert_ne!(expected, pre_pow_hash(&changed));
+
+        let mut changed = original.clone();
+        changed.blue_score += 1;
+        assert_ne!(expected, pre_pow_hash(&changed));
+
+        let mut changed = original.clone();
+        changed.blue_work = "0000000000000002".to_owned();
+        assert_ne!(expected, pre_pow_hash(&changed));
+
+        let mut changed = original.clone();
+        changed.pruning_point = hex_hash(55);
+        assert_ne!(expected, pre_pow_hash(&changed));
+    }
+
+    #[test]
+    fn cached_rpc_hash_is_not_part_of_pre_pow_hash() {
+        let original = sample_header();
+        let expected = pre_pow_hash(&original);
+
+        let mut changed = original.clone();
+        changed.hash = hex_hash(999);
+
+        assert_eq!(expected, pre_pow_hash(&changed));
+    }
+
+    #[test]
+    fn parent_hashes_are_committed_to_pre_pow_hash() {
+        let original = sample_header();
+        let expected = pre_pow_hash(&original);
+
+        let mut changed = original.clone();
+        changed.parents[0].parent_hashes[0] = hex_hash(999);
+
+        assert_ne!(expected, pre_pow_hash(&changed));
+    }
+
+    #[test]
+    fn blue_work_matches_consensus_variable_big_endian_encoding() {
+        let mut header = sample_header();
+
+        header.blue_work = "1".to_owned();
+        let canonical_one = pre_pow_hash(&header);
+
+        for padded in ["01", "0001", "0000000000000001"] {
+            header.blue_work = padded.to_owned();
+            assert_eq!(
+                canonical_one,
+                pre_pow_hash(&header),
+                "blue-work representation {padded:?} must be canonicalized"
+            );
+        }
+
+        header.blue_work = "0".to_owned();
+        let canonical_zero = pre_pow_hash(&header);
+
+        for zero in ["", "00", "00000000"] {
+            header.blue_work = zero.to_owned();
+            assert_eq!(
+                canonical_zero,
+                pre_pow_hash(&header),
+                "zero blue-work representation {zero:?} must encode identically"
+            );
+        }
+    }
+
+    #[test]
+    fn parent_level_count_and_level_lengths_are_committed() {
+        let original = sample_header();
+        let expected = pre_pow_hash(&original);
+
+        let mut extra_level = original.clone();
+        extra_level.parents.push(RpcBlockLevelParents {
+            parent_hashes: vec![hex_hash(777)],
+        });
+        assert_ne!(expected, pre_pow_hash(&extra_level));
+
+        let mut extra_parent = original;
+        extra_parent.parents[0].parent_hashes.push(hex_hash(778));
+        assert_ne!(expected, pre_pow_hash(&extra_parent));
+    }
 }

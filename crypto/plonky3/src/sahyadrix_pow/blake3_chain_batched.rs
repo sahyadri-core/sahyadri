@@ -11,16 +11,13 @@
 //! Requires batching/recursive aggregation for N > 100.
 
 use crate::sahyadrix_pow::blake3_block::blake3_compress_native;
+use crate::sahyadrix_pow::blake3_chain::{deserialize_proof, serialize_proof};
 use crate::sahyadrix_pow::blake3_prover::{prove_blake3_block, verify_blake3_block};
-use crate::sahyadrix_pow::blake3_chain::{serialize_proof, deserialize_proof};
 
 /// Compute a chain of N Blake3 compressions natively.
 ///
 /// Returns all intermediate chaining values (cv_0 through cv_N).
-pub fn compute_chain_n(
-    cv_init: &[u8; 32],
-    blocks: &[[u8; 64]],
-) -> Vec<[u8; 32]> {
+pub fn compute_chain_n(cv_init: &[u8; 32], blocks: &[[u8; 64]]) -> Vec<[u8; 32]> {
     let mut cvs = Vec::with_capacity(blocks.len() + 1);
     cvs.push(*cv_init);
 
@@ -37,10 +34,7 @@ pub fn compute_chain_n(
 /// Prove an N-block chain.
 ///
 /// Returns N serialized proofs (one per block).
-pub fn prove_chain_n(
-    cv_init: &[u8; 32],
-    blocks: &[[u8; 64]],
-) -> Vec<Vec<u8>> {
+pub fn prove_chain_n(cv_init: &[u8; 32], blocks: &[[u8; 64]]) -> Vec<Vec<u8>> {
     let cvs = compute_chain_n(cv_init, blocks);
     let mut proofs = Vec::with_capacity(blocks.len());
 
@@ -59,11 +53,7 @@ pub fn prove_chain_n(
 /// Verify an N-block chain.
 ///
 /// Verifies all N proofs, and checks each proof's output feeds the next's input.
-pub fn verify_chain_n(
-    proofs: &[Vec<u8>],
-    cv_init: &[u8; 32],
-    blocks: &[[u8; 64]],
-) -> bool {
+pub fn verify_chain_n(proofs: &[Vec<u8>], cv_init: &[u8; 32], blocks: &[[u8; 64]]) -> bool {
     if proofs.len() != blocks.len() {
         return false;
     }
@@ -95,11 +85,13 @@ mod tests {
     #[test]
     fn compute_chain_5_native() {
         let cv_init = [0x00u8; 32];
-        let blocks: Vec<[u8; 64]> = (0..5).map(|i| {
-            let mut b = [0u8; 64];
-            b[0] = i as u8;
-            b
-        }).collect();
+        let blocks: Vec<[u8; 64]> = (0..5)
+            .map(|i| {
+                let mut b = [0u8; 64];
+                b[0] = i as u8;
+                b
+            })
+            .collect();
 
         let cvs = compute_chain_n(&cv_init, &blocks);
         assert_eq!(cvs.len(), 6); // cv_0 ... cv_5
@@ -116,11 +108,13 @@ mod tests {
     #[test]
     fn chain_10_prove_verify() {
         let cv_init = [0x11u8; 32];
-        let blocks: Vec<[u8; 64]> = (0..10).map(|i| {
-            let mut b = [0x22u8; 64];
-            b[0] = i as u8;
-            b
-        }).collect();
+        let blocks: Vec<[u8; 64]> = (0..10)
+            .map(|i| {
+                let mut b = [0x22u8; 64];
+                b[0] = i as u8;
+                b
+            })
+            .collect();
 
         let proofs = prove_chain_n(&cv_init, &blocks);
         assert_eq!(proofs.len(), 10);
@@ -132,11 +126,13 @@ mod tests {
     #[test]
     fn chain_rejects_wrong_block() {
         let cv_init = [0x33u8; 32];
-        let blocks: Vec<[u8; 64]> = (0..5).map(|i| {
-            let mut b = [0x44u8; 64];
-            b[0] = i as u8;
-            b
-        }).collect();
+        let blocks: Vec<[u8; 64]> = (0..5)
+            .map(|i| {
+                let mut b = [0x44u8; 64];
+                b[0] = i as u8;
+                b
+            })
+            .collect();
 
         let proofs = prove_chain_n(&cv_init, &blocks);
 
@@ -151,11 +147,13 @@ mod tests {
     #[test]
     fn chain_rejects_wrong_cv() {
         let cv_init = [0x55u8; 32];
-        let blocks: Vec<[u8; 64]> = (0..5).map(|i| {
-            let mut b = [0x66u8; 64];
-            b[0] = i as u8;
-            b
-        }).collect();
+        let blocks: Vec<[u8; 64]> = (0..5)
+            .map(|i| {
+                let mut b = [0x66u8; 64];
+                b[0] = i as u8;
+                b
+            })
+            .collect();
 
         let proofs = prove_chain_n(&cv_init, &blocks);
 

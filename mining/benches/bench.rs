@@ -3,7 +3,7 @@ use itertools::Itertools;
 use rand::{Rng, thread_rng};
 use sahyadri_consensus_core::{
     subnets::SUBNETWORK_ID_NATIVE,
-    tx::{Transaction, TransactionInput, RegistryRef},
+    tx::{RegistryRef, Transaction, TransactionInput},
 };
 use sahyadri_hashes::{HasherBase, TransactionID};
 use sahyadri_mining::{FeerateTransactionKey, Frontier, Policy, model::topological_index::TopologicalIndex};

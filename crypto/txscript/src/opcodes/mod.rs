@@ -6,10 +6,10 @@ use crate::{
     SpkEncoding, TxScriptEngine, TxScriptError,
     data_stack::{DataStack, OpcodeData},
 };
-use sha3::{Sha3_256, Digest};
 use sahyadri_consensus_core::hashing::sighash::SigHashReusedValues;
 use sahyadri_consensus_core::tx::VerifiableTransaction;
 use sha2::Sha256;
+use sha3::{Digest, Sha3_256};
 use std::{
     fmt::{Debug, Formatter},
     num::TryFromIntError,
@@ -1065,7 +1065,7 @@ mod test {
     use sahyadri_consensus_core::hashing::sighash::SigHashReusedValuesUnsync;
     use sahyadri_consensus_core::subnets::SUBNETWORK_ID_NATIVE;
     use sahyadri_consensus_core::tx::{
-        PopulatedTransaction, ScriptPublicKey, Transaction, TransactionInput, RegistryRef, TransactionOutput, RegistryUnit,
+        PopulatedTransaction, RegistryRef, RegistryUnit, ScriptPublicKey, Transaction, TransactionInput, TransactionOutput,
         VerifiableTransaction,
     };
 
@@ -3359,8 +3359,14 @@ mod test {
 
             // Test success case
             {
-                let mut vm =
-                    TxScriptEngine::from_transaction_input(&tx, &tx.inputs()[0], 0, tx.registry_unit(0).unwrap(), &reused_values, &sig_cache);
+                let mut vm = TxScriptEngine::from_transaction_input(
+                    &tx,
+                    &tx.inputs()[0],
+                    0,
+                    tx.registry_unit(0).unwrap(),
+                    &reused_values,
+                    &sig_cache,
+                );
 
                 assert_eq!(vm.execute(), Ok(()));
             }
@@ -3376,8 +3382,14 @@ mod test {
                 tx.tx.inputs[0].signature_script = ScriptBuilder::new().add_data(&redeem_script).unwrap().drain();
 
                 let tx = tx.as_verifiable();
-                let mut vm =
-                    TxScriptEngine::from_transaction_input(&tx, &tx.inputs()[0], 0, tx.registry_unit(0).unwrap(), &reused_values, &sig_cache);
+                let mut vm = TxScriptEngine::from_transaction_input(
+                    &tx,
+                    &tx.inputs()[0],
+                    0,
+                    tx.registry_unit(0).unwrap(),
+                    &reused_values,
+                    &sig_cache,
+                );
 
                 assert_eq!(vm.execute(), Err(TxScriptError::EvalFalse));
             }
@@ -3409,8 +3421,14 @@ mod test {
                 let mut tx = MutableTransaction::with_entries(tx, registry_unit_entries);
                 tx.tx.inputs[0].signature_script = ScriptBuilder::new().add_data(&redeem_script).unwrap().drain();
                 let tx = tx.as_verifiable();
-                let mut vm =
-                    TxScriptEngine::from_transaction_input(&tx, &tx.inputs()[0], 0, tx.registry_unit(0).unwrap(), &reused_values, &sig_cache);
+                let mut vm = TxScriptEngine::from_transaction_input(
+                    &tx,
+                    &tx.inputs()[0],
+                    0,
+                    tx.registry_unit(0).unwrap(),
+                    &reused_values,
+                    &sig_cache,
+                );
 
                 assert_eq!(vm.execute(), Ok(()));
             }
@@ -3428,8 +3446,14 @@ mod test {
                 tx.tx.inputs[0].signature_script = ScriptBuilder::new().add_data(&redeem_script).unwrap().drain();
 
                 let tx = tx.as_verifiable();
-                let mut vm =
-                    TxScriptEngine::from_transaction_input(&tx, &tx.inputs()[0], 0, tx.registry_unit(0).unwrap(), &reused_values, &sig_cache);
+                let mut vm = TxScriptEngine::from_transaction_input(
+                    &tx,
+                    &tx.inputs()[0],
+                    0,
+                    tx.registry_unit(0).unwrap(),
+                    &reused_values,
+                    &sig_cache,
+                );
 
                 assert_eq!(vm.execute(), Err(TxScriptError::EvalFalse));
             }
@@ -3450,8 +3474,14 @@ mod test {
             tx.tx.inputs[0].signature_script = ScriptBuilder::new().add_data(&redeem_script).unwrap().drain();
 
             let tx = tx.as_verifiable();
-            let mut vm =
-                TxScriptEngine::from_transaction_input(&tx, &tx.inputs()[0], 0, tx.registry_unit(0).unwrap(), &reused_values, &sig_cache);
+            let mut vm = TxScriptEngine::from_transaction_input(
+                &tx,
+                &tx.inputs()[0],
+                0,
+                tx.registry_unit(0).unwrap(),
+                &reused_values,
+                &sig_cache,
+            );
 
             // OpInputSpk should push input's SPK onto stack, making it non-empty
             assert_eq!(vm.execute(), Ok(()));
@@ -3474,8 +3504,14 @@ mod test {
             tx.tx.inputs[0].signature_script = ScriptBuilder::new().add_data(&redeem_script).unwrap().drain();
 
             let tx = tx.as_verifiable();
-            let mut vm =
-                TxScriptEngine::from_transaction_input(&tx, &tx.inputs()[0], 0, tx.registry_unit(0).unwrap(), &reused_values, &sig_cache);
+            let mut vm = TxScriptEngine::from_transaction_input(
+                &tx,
+                &tx.inputs()[0],
+                0,
+                tx.registry_unit(0).unwrap(),
+                &reused_values,
+                &sig_cache,
+            );
 
             // Should succeed because the SPKs are different
             assert_eq!(vm.execute(), Ok(()));
@@ -3499,8 +3535,14 @@ mod test {
             tx.tx.inputs[0].signature_script = ScriptBuilder::new().add_data(&redeem_script).unwrap().drain();
 
             let tx = tx.as_verifiable();
-            let mut vm =
-                TxScriptEngine::from_transaction_input(&tx, &tx.inputs()[0], 0, tx.registry_unit(0).unwrap(), &reused_values, &sig_cache);
+            let mut vm = TxScriptEngine::from_transaction_input(
+                &tx,
+                &tx.inputs()[0],
+                0,
+                tx.registry_unit(0).unwrap(),
+                &reused_values,
+                &sig_cache,
+            );
 
             // Should succeed because both SPKs are identical
             assert_eq!(vm.execute(), Ok(()));
@@ -3537,8 +3579,14 @@ mod test {
                 tx.tx.inputs[0].signature_script = ScriptBuilder::new().add_data(&redeem_script).unwrap().drain();
 
                 let tx = tx.as_verifiable();
-                let mut vm =
-                    TxScriptEngine::from_transaction_input(&tx, &tx.inputs()[0], 0, tx.registry_unit(0).unwrap(), &reused_values, &sig_cache);
+                let mut vm = TxScriptEngine::from_transaction_input(
+                    &tx,
+                    &tx.inputs()[0],
+                    0,
+                    tx.registry_unit(0).unwrap(),
+                    &reused_values,
+                    &sig_cache,
+                );
 
                 assert_eq!(vm.execute(), Ok(()));
             }
@@ -3556,8 +3604,14 @@ mod test {
                 tx.tx.inputs[0].signature_script = ScriptBuilder::new().add_data(&redeem_script).unwrap().drain();
 
                 let tx = tx.as_verifiable();
-                let mut vm =
-                    TxScriptEngine::from_transaction_input(&tx, &tx.inputs()[0], 0, tx.registry_unit(0).unwrap(), &reused_values, &sig_cache);
+                let mut vm = TxScriptEngine::from_transaction_input(
+                    &tx,
+                    &tx.inputs()[0],
+                    0,
+                    tx.registry_unit(0).unwrap(),
+                    &reused_values,
+                    &sig_cache,
+                );
 
                 assert_eq!(vm.execute(), Err(TxScriptError::EvalFalse));
             }
@@ -3582,8 +3636,14 @@ mod test {
                 tx.tx.inputs[0].signature_script = ScriptBuilder::new().add_data(&redeem_script).unwrap().drain();
 
                 let tx = tx.as_verifiable();
-                let mut vm =
-                    TxScriptEngine::from_transaction_input(&tx, &tx.inputs()[0], 0, tx.registry_unit(0).unwrap(), &reused_values, &sig_cache);
+                let mut vm = TxScriptEngine::from_transaction_input(
+                    &tx,
+                    &tx.inputs()[0],
+                    0,
+                    tx.registry_unit(0).unwrap(),
+                    &reused_values,
+                    &sig_cache,
+                );
 
                 assert_eq!(vm.execute(), Ok(()));
             }
@@ -3599,8 +3659,14 @@ mod test {
                 tx.tx.inputs[1].signature_script = ScriptBuilder::new().add_data(&redeem_script).unwrap().drain();
 
                 let tx = tx.as_verifiable();
-                let mut vm =
-                    TxScriptEngine::from_transaction_input(&tx, &tx.inputs()[1], 1, tx.registry_unit(1).unwrap(), &reused_values, &sig_cache);
+                let mut vm = TxScriptEngine::from_transaction_input(
+                    &tx,
+                    &tx.inputs()[1],
+                    1,
+                    tx.registry_unit(1).unwrap(),
+                    &reused_values,
+                    &sig_cache,
+                );
 
                 // Should fail because script expects index 0 but we're at index 1
                 assert_eq!(vm.execute(), Err(TxScriptError::EvalFalse));
@@ -3638,8 +3704,14 @@ mod test {
                 tx.tx.inputs[0].signature_script = ScriptBuilder::new().add_data(&input_count_script).unwrap().drain();
 
                 let tx = tx.as_verifiable();
-                let mut vm =
-                    TxScriptEngine::from_transaction_input(&tx, &tx.inputs()[0], 0, tx.registry_unit(0).unwrap(), &reused_values, &sig_cache);
+                let mut vm = TxScriptEngine::from_transaction_input(
+                    &tx,
+                    &tx.inputs()[0],
+                    0,
+                    tx.registry_unit(0).unwrap(),
+                    &reused_values,
+                    &sig_cache,
+                );
 
                 assert_eq!(vm.execute(), Ok(()));
             }
@@ -3650,8 +3722,14 @@ mod test {
                 tx.tx.inputs[1].signature_script = ScriptBuilder::new().add_data(&output_count_script).unwrap().drain();
 
                 let tx = tx.as_verifiable();
-                let mut vm =
-                    TxScriptEngine::from_transaction_input(&tx, &tx.inputs()[1], 1, tx.registry_unit(1).unwrap(), &reused_values, &sig_cache);
+                let mut vm = TxScriptEngine::from_transaction_input(
+                    &tx,
+                    &tx.inputs()[1],
+                    1,
+                    tx.registry_unit(1).unwrap(),
+                    &reused_values,
+                    &sig_cache,
+                );
 
                 assert_eq!(vm.execute(), Ok(()));
             }
@@ -3666,8 +3744,14 @@ mod test {
                 tx.tx.inputs[0].signature_script = ScriptBuilder::new().add_data(&wrong_input_count_script).unwrap().drain();
 
                 let tx = tx.as_verifiable();
-                let mut vm =
-                    TxScriptEngine::from_transaction_input(&tx, &tx.inputs()[0], 0, tx.registry_unit(0).unwrap(), &reused_values, &sig_cache);
+                let mut vm = TxScriptEngine::from_transaction_input(
+                    &tx,
+                    &tx.inputs()[0],
+                    0,
+                    tx.registry_unit(0).unwrap(),
+                    &reused_values,
+                    &sig_cache,
+                );
 
                 assert_eq!(vm.execute(), Err(TxScriptError::EvalFalse));
             }
@@ -3681,8 +3765,14 @@ mod test {
                 tx.tx.inputs[1].signature_script = ScriptBuilder::new().add_data(&wrong_output_count_script).unwrap().drain();
 
                 let tx = tx.as_verifiable();
-                let mut vm =
-                    TxScriptEngine::from_transaction_input(&tx, &tx.inputs()[1], 1, tx.registry_unit(1).unwrap(), &reused_values, &sig_cache);
+                let mut vm = TxScriptEngine::from_transaction_input(
+                    &tx,
+                    &tx.inputs()[1],
+                    1,
+                    tx.registry_unit(1).unwrap(),
+                    &reused_values,
+                    &sig_cache,
+                );
 
                 assert_eq!(vm.execute(), Err(TxScriptError::EvalFalse));
             }

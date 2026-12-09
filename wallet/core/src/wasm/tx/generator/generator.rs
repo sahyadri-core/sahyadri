@@ -1,7 +1,7 @@
 use crate::imports::*;
+use crate::registry_unit::{RegistryUnitRef, TryIntoRegistryUnitRefs};
 use crate::result::Result;
 use crate::tx::{Fees, PaymentDestination, PaymentOutputs, generator as native};
-use crate::registry_unit::{TryIntoRegistryUnitRefs, RegistryUnitRef};
 use crate::wasm::tx::IFees;
 use crate::wasm::tx::generator::*;
 // use crate::wasm::wallet::Account;
@@ -180,8 +180,8 @@ impl Generator {
                 let change_address = change_address
                     .ok_or_else(|| Error::custom("changeAddress is required for Generator constructor with REGISTRY_UNIT entries"))?;
 
-                let network_id =
-                    network_id.ok_or_else(|| Error::custom("networkId is required for Generator constructor with REGISTRY_UNIT entries"))?;
+                let network_id = network_id
+                    .ok_or_else(|| Error::custom("networkId is required for Generator constructor with REGISTRY_UNIT entries"))?;
 
                 native::GeneratorSettings::try_new_with_iterator(
                     network_id,
@@ -302,7 +302,8 @@ impl TryFrom<IGeneratorSettingsObject> for GeneratorSettings {
             return Err(Error::custom("'entries' property is required for Generator"));
         };
 
-        let priority_registry_unit_entries = args.try_get_value("priorityEntries")?.map(|v| v.try_into_registry_unit_entry_references()).transpose()?;
+        let priority_registry_unit_entries =
+            args.try_get_value("priorityEntries")?.map(|v| v.try_into_registry_unit_entry_references()).transpose()?;
 
         let sig_op_count = args.get_value("sigOpCount")?;
         let sig_op_count =

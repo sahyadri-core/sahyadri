@@ -37,10 +37,7 @@ impl Default for ProverConfig {
     fn default() -> Self {
         Self {
             fri_params: FriBiniusParams::default(),
-            io_layout: PublicIOLayout {
-                input_bytes: 32,
-                output_bytes: 32,
-            },
+            io_layout: PublicIOLayout { input_bytes: 32, output_bytes: 32 },
             max_steps: 1_000_000,
         }
     }
@@ -63,13 +60,7 @@ impl<C: StepCircuit, V: RecursiveVerifier> IvcProver<C, V> {
             initial_state_commitment: initial_io.commit(),
             final_state_commitment: initial_io.commit(),
         };
-        Self {
-            config,
-            circuit,
-            verifier,
-            chain,
-            _io_phantom: core::marker::PhantomData,
-        }
+        Self { config, circuit, verifier, chain, _io_phantom: core::marker::PhantomData }
     }
 
     /// Perform one IVC step. Returns the new I/O.
@@ -80,11 +71,7 @@ impl<C: StepCircuit, V: RecursiveVerifier> IvcProver<C, V> {
         // 1. Execute step circuit
         let new_io = self.circuit.step(io, witness);
         if new_io.step != io.step + 1 {
-            return Err(ProverError::Step(format!(
-                "step mismatch: expected {}, got {}",
-                io.step + 1,
-                new_io.step
-            )));
+            return Err(ProverError::Step(format!("step mismatch: expected {}, got {}", io.step + 1, new_io.step)));
         }
 
         // 2. Compute I/O commitment

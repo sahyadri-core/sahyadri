@@ -32,7 +32,7 @@ pub mod public_io;
 pub mod traits;
 
 pub use public_io::{PublicIO, PublicIOLayout};
-pub use traits::{StepCircuit, RecursiveVerifier};
+pub use traits::{RecursiveVerifier, StepCircuit};
 
 /// A recursive proof at a given step.
 #[derive(Debug, Clone, Serialize, Deserialize)]

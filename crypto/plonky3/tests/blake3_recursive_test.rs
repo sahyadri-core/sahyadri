@@ -1,10 +1,6 @@
 use sahyadri_plonky3::aggregate::{aggregate_pair, verify_root_proof};
-use sahyadri_plonky3::sahyadrix_pow::blake3_block::{
-    Blake3BlockAir, blake3_compress_native,
-};
-use sahyadri_plonky3::sahyadrix_pow::blake3_prover::{
-    prove_blake3_block, pack_public_inputs,
-};
+use sahyadri_plonky3::sahyadrix_pow::blake3_block::{blake3_compress_native, Blake3BlockAir};
+use sahyadri_plonky3::sahyadrix_pow::blake3_prover::{pack_public_inputs, prove_blake3_block};
 
 #[test]
 fn recursive_2_blocks() {
@@ -22,8 +18,7 @@ fn recursive_2_blocks() {
     let pi1 = pack_public_inputs(&out0, &block1, 0u64, 64u32, 0u32, &out1);
 
     let air = Blake3BlockAir;
-    let root = aggregate_pair(&proof0, &pi0, &proof1, &pi1, &air)
-        .expect("aggregate_pair should work");
+    let root = aggregate_pair(&proof0, &pi0, &proof1, &pi1, &air).expect("aggregate_pair should work");
 
     verify_root_proof(&root).expect("root proof should verify");
 

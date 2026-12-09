@@ -19,7 +19,7 @@ use crate::imports::*;
 ///
 
 #[derive(Clone, CastFromJs)]
-#[wasm_bindgen(inspectable)]
+#[wasm_bindgen]
 pub struct XPrv {
     inner: ExtendedPrivateKey<SecretKey>,
 }

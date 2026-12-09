@@ -28,8 +28,12 @@ impl MultiStarkConfig for ProbeConfig {
     type Challenge = E;
     type Challenger = Ch;
     type Pcs = BinaryPcs<F, E, M, ME>;
-    fn pcs(&self) -> &Self::Pcs { &self.pcs }
-    fn min_num_variables(&self) -> usize { 1 }
+    fn pcs(&self) -> &Self::Pcs {
+        &self.pcs
+    }
+    fn min_num_variables(&self) -> usize {
+        1
+    }
     fn build_witness(&self, tables: Vec<Table<F>>) -> p3_sumcheck::layout::Witness<F> {
         SuffixProver::<F, E>::new_witness(tables, 0)
     }
@@ -46,15 +50,22 @@ impl MultiStarkConfig for ProbeConfig {
 fn probe_bf128_as_own_challenge() {
     let cfg = BinaryPcsConfig::try_new::<F, E>(
         10,
-        BinaryPcsParams { log_inv_rate: 2, pow_bits: 0, security_level: 40 },
-    ).unwrap();
+        BinaryPcsParams {
+            log_inv_rate: 2,
+            pow_bits: 0,
+            security_level: 40,
+        },
+    )
+    .unwrap();
     let mmcs = Tree::new(
         blake3::FieldHash::new(blake3::byte_hash()),
-        blake3::Compress::new(blake3::byte_hash()), 0,
+        blake3::Compress::new(blake3::byte_hash()),
+        0,
     );
     let round = RoundTree::new(
         blake3::FieldHash::new(blake3::byte_hash()),
-        blake3::Compress::new(blake3::byte_hash()), 0,
+        blake3::Compress::new(blake3::byte_hash()),
+        0,
     );
     let _config = ProbeConfig {
         pcs: BinaryPcs::new(cfg, M::new(mmcs, 8), ME::for_folding(round, &cfg)).unwrap(),

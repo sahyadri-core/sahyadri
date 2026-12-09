@@ -17,8 +17,7 @@ use p3_field::PrimeCharacteristicRing;
 use p3_matrix::dense::RowMajorMatrix;
 use p3_multi_stark::config::MultiStarkConfig;
 use p3_multi_stark::{
-    prove, setup, verify, ProverInstance, ProverInstances,
-    VerifierInstance, VerifierInstances,
+    ProverInstance, ProverInstances, VerifierInstance, VerifierInstances, prove, setup, verify,
 };
 use p3_poseidon2b::{generate_poseidon2b_trace, poseidon2b_permutation, trace::WIDTH as P2B_WIDTH};
 use p3_sumcheck::layout::{Layout, SuffixProver, Table};
@@ -26,12 +25,11 @@ use p3_test_utils::binary_field_params::blake3;
 use sahyadri_fri_binius::poseidon2b_compression::MERKLE_DOMAIN;
 use std::time::Instant;
 
-use p3_recursion::frost_gkr::poseidon2b_bus_air::Poseidon2bBusAir;
 use p3_recursion::frost_gkr::binary_verifier_air::{
-    BinaryVerifierBusAir,
-    COL_PAIR0, COL_PAIR1, COL_ALPHA, COL_NEXT, COL_SEL, COL_IS_LAST,
-    COL_MERKLE_SIB_BASE, COL_MERKLE_PARENT_BASE,
+    BinaryVerifierBusAir, COL_ALPHA, COL_IS_LAST, COL_MERKLE_PARENT_BASE, COL_MERKLE_SIB_BASE,
+    COL_NEXT, COL_PAIR0, COL_PAIR1, COL_SEL,
 };
+use p3_recursion::frost_gkr::poseidon2b_bus_air::Poseidon2bBusAir;
 
 type F = BinaryField128;
 type E = BinaryField128;
@@ -46,7 +44,9 @@ const COMBINED_PUBLIC: usize = 8;
 const MERKLE_DEPTH_C: usize = 4;
 const TRACE_ROWS: usize = 4; // match 3D2d; both sides 4 identical rows
 
-fn blk(n: u128) -> F { F::from_le_bytes(n.to_le_bytes()) }
+fn blk(n: u128) -> F {
+    F::from_le_bytes(n.to_le_bytes())
+}
 
 #[derive(Clone, Copy)]
 pub enum CombinedAir {
@@ -55,8 +55,12 @@ pub enum CombinedAir {
 }
 
 impl<F> BaseAir<F> for CombinedAir {
-    fn width(&self) -> usize { COMBINED_WIDTH }
-    fn num_public_values(&self) -> usize { COMBINED_PUBLIC }
+    fn width(&self) -> usize {
+        COMBINED_WIDTH
+    }
+    fn num_public_values(&self) -> usize {
+        COMBINED_PUBLIC
+    }
 }
 
 impl<AB> Air<AB> for CombinedAir
@@ -71,39 +75,60 @@ where
     }
 }
 
-struct Cfg { pcs: BinaryPcs<F, E, M, ME> }
+struct Cfg {
+    pcs: BinaryPcs<F, E, M, ME>,
+}
 
 impl MultiStarkConfig for Cfg {
     type Val = F;
     type Challenge = E;
     type Challenger = Ch;
     type Pcs = BinaryPcs<F, E, M, ME>;
-    fn pcs(&self) -> &Self::Pcs { &self.pcs }
-    fn min_num_variables(&self) -> usize { 1 }
+    fn pcs(&self) -> &Self::Pcs {
+        &self.pcs
+    }
+    fn min_num_variables(&self) -> usize {
+        1
+    }
     fn build_witness(&self, tables: Vec<Table<F>>) -> p3_sumcheck::layout::Witness<F> {
         SuffixProver::<F, E>::new_witness(tables, 0)
     }
-    fn committed_table<'a>(&self, data: &'a p3_binary_pcs::BinaryPcsProverData<F, E, M>, index: usize) -> &'a Table<F> {
+    fn committed_table<'a>(
+        &self,
+        data: &'a p3_binary_pcs::BinaryPcsProverData<F, E, M>,
+        index: usize,
+    ) -> &'a Table<F> {
         data.table(index)
     }
 }
 
-fn make_ch() -> Ch { Ch::from_hasher(vec![], blake3::byte_hash()) }
+fn make_ch() -> Ch {
+    Ch::from_hasher(vec![], blake3::byte_hash())
+}
 
 fn build_config(arity: usize) -> Cfg {
     let cfg = BinaryPcsConfig::try_new::<F, E>(
         arity,
-        BinaryPcsParams { log_inv_rate: 2, pow_bits: 0, security_level: 40 },
-    ).unwrap();
+        BinaryPcsParams {
+            log_inv_rate: 2,
+            pow_bits: 0,
+            security_level: 40,
+        },
+    )
+    .unwrap();
     let mmcs = Tree::new(
         blake3::FieldHash::new(blake3::byte_hash()),
-        blake3::Compress::new(blake3::byte_hash()), 0,
+        blake3::Compress::new(blake3::byte_hash()),
+        0,
     );
     let round = RoundTree::new(
         blake3::FieldHash::new(blake3::byte_hash()),
-        blake3::Compress::new(blake3::byte_hash()), 0,
+        blake3::Compress::new(blake3::byte_hash()),
+        0,
     );
-    Cfg { pcs: BinaryPcs::new(cfg, M::new(mmcs, 8), ME::for_folding(round, &cfg)).unwrap() }
+    Cfg {
+        pcs: BinaryPcs::new(cfg, M::new(mmcs, 8), ME::for_folding(round, &cfg)).unwrap(),
+    }
 }
 
 // --- Producer side (verbatim from 3D2d pattern) ---
@@ -129,8 +154,14 @@ fn make_producer(curr: F, sib: F) -> (RowMajorMatrix<F>, Vec<F>) {
     let trace = RowMajorMatrix::new(values, COMBINED_WIDTH);
 
     let public = vec![
-        state_in[0], state_in[1], state_in[2], state_in[3],
-        state_out[0], state_out[1], state_out[2], state_out[3],
+        state_in[0],
+        state_in[1],
+        state_in[2],
+        state_in[3],
+        state_out[0],
+        state_out[1],
+        state_out[2],
+        state_out[3],
     ];
     (trace, public)
 }
@@ -167,7 +198,9 @@ fn build_consumer_trace(leaf: F, sibs: [F; 4], parents: [F; 4]) -> RowMajorMatri
     RowMajorMatrix::new(values, COMBINED_WIDTH)
 }
 
-fn consumer_public() -> Vec<F> { vec![F::ZERO; COMBINED_PUBLIC] }
+fn consumer_public() -> Vec<F> {
+    vec![F::ZERO; COMBINED_PUBLIC]
+}
 
 // --- Setup + prove helpers ---
 
@@ -202,11 +235,17 @@ fn prove_combined(
 
     let mut instances = Vec::new();
     instances.push(ProverInstance::new(
-        &consumer_air, Table::new(consumer_trace.transpose()), &pk, &consumer_pub,
+        &consumer_air,
+        Table::new(consumer_trace.transpose()),
+        &pk,
+        &consumer_pub,
     ));
     for (t, p) in &producers {
         instances.push(ProverInstance::new(
-            &producer_air, Table::new(t.transpose()), &pk, p,
+            &producer_air,
+            Table::new(t.transpose()),
+            &pk,
+            p,
         ));
     }
     let mut ch_prove = make_ch();
@@ -217,8 +256,11 @@ fn prove_combined(
 
     match prove_result {
         Ok(Ok(proof)) => {
-            println!("PROVE OK, {:?}, size ~{} B",
-                start.elapsed(), core::mem::size_of_val(&proof));
+            println!(
+                "PROVE OK, {:?}, size ~{} B",
+                start.elapsed(),
+                core::mem::size_of_val(&proof)
+            );
 
             let mut verif = Vec::new();
             verif.push(VerifierInstance::new(&consumer_air, &vk, 2, &consumer_pub));

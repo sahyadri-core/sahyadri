@@ -53,9 +53,7 @@ impl Mempool {
                 // DID ops use 0-value outputs and a custom payload format.
                 // Signatures are verified in the virtual processor.
                 let tx_size = transaction.tx.payload.len()
-                    + transaction.tx.outputs.iter()
-                        .map(|o| o.script_public_key.script().len() + 8)
-                        .sum::<usize>();
+                    + transaction.tx.outputs.iter().map(|o| o.script_public_key.script().len() + 8).sum::<usize>();
                 if tx_size > MAXIMUM_STANDARD_TRANSACTION_MASS as usize {
                     return Err(NonStandardError::RejectComputeMass(
                         transaction_id,
@@ -104,9 +102,7 @@ impl Mempool {
                     ));
                 }
                 let tx_size = transaction.tx.payload.len()
-                    + transaction.tx.outputs.iter()
-                        .map(|o| o.script_public_key.script().len() + 8)
-                        .sum::<usize>();
+                    + transaction.tx.outputs.iter().map(|o| o.script_public_key.script().len() + 8).sum::<usize>();
                 if tx_size > MAXIMUM_STANDARD_TRANSACTION_MASS as usize {
                     return Err(NonStandardError::RejectComputeMass(
                         transaction_id,
@@ -257,12 +253,15 @@ impl Mempool {
 
             // TODO: For now, until wallets adapt, we only require minimum fee as function of compute mass (but the fee/mass ratio will
             // use the max over all masses and will affect tx selection to block template)
-            let minimum_fee =
-                self.minimum_required_transaction_relay_fee(
-                    transaction.calculated_non_contextual_masses.map(|m| m.compute_mass).unwrap_or(0)
-                );
+            let minimum_fee = self.minimum_required_transaction_relay_fee(
+                transaction.calculated_non_contextual_masses.map(|m| m.compute_mass).unwrap_or(0),
+            );
             if transaction.calculated_fee.unwrap_or(0) < minimum_fee {
-                return Err(NonStandardError::RejectInsufficientFee(transaction_id, transaction.calculated_fee.unwrap_or(0), minimum_fee));
+                return Err(NonStandardError::RejectInsufficientFee(
+                    transaction_id,
+                    transaction.calculated_fee.unwrap_or(0),
+                    minimum_fee,
+                ));
             }
         }
 
@@ -296,7 +295,7 @@ mod tests {
         mass::NonContextualMasses,
         network::NetworkType,
         subnets::SUBNETWORK_ID_NATIVE,
-        tx::{ScriptPublicKey, ScriptVec, Transaction, TransactionInput, RegistryRef, TransactionOutput},
+        tx::{RegistryRef, ScriptPublicKey, ScriptVec, Transaction, TransactionInput, TransactionOutput},
     };
     use sahyadri_txscript::{
         opcodes::codes::{OpReturn, OpTrue},

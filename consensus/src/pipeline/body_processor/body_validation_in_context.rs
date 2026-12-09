@@ -1,13 +1,10 @@
 use super::BlockBodyProcessor;
 use crate::{
     errors::{BlockProcessResult, RuleError},
-    model::stores::statuses::StatusesStoreReader,
-    processes::{
-        transaction_validator::{
-            TransactionValidator,
-            tx_validation_in_header_context::{LockTimeArg, LockTimeType},
-        },
-        window::WindowManager,
+    model::stores::{ashwa_metrics::AshwaMetricsStoreReader, statuses::StatusesStoreReader},
+    processes::transaction_validator::{
+        TransactionValidator,
+        tx_validation_in_header_context::{LockTimeArg, LockTimeType},
     },
 };
 use once_cell::unsync::Lazy;
@@ -25,14 +22,33 @@ impl BlockBodyProcessor {
 
     fn check_block_transactions_in_context(self: &Arc<Self>, block: &Block) -> BlockProcessResult<()> {
         // Use lazy evaluation to avoid unnecessary work, as most of the time we expect the txs not to have lock time.
-        let lazy_pmt_res = Lazy::new(|| self.window_manager.calc_past_median_time_for_known_hash(block.hash()));
+        // ASHWA_BODY_PMT_AUTHORITY_V1
+        // Compute persisted-block PMT once, and fail closed on missing or
+        // inconsistent Ashwa metadata.
+        let lazy_ashwa_pmt_res = Lazy::new(|| {
+            let ashwa_window = self
+                .ashwa_daa_engine
+                .build_window(block.hash(), self.ashwa_pmt_params)
+                .map_err(|error| RuleError::AshwaConsensusFailed(format!("body Ashwa PMT window for {}: {error:?}", block.hash())))?;
+
+            if ashwa_window.daa_score != block.header.daa_score {
+                return Err(RuleError::UnexpectedHeaderDaaScore(ashwa_window.daa_score, block.header.daa_score));
+            }
+
+            self.ashwa_daa_engine
+                .calculate_past_median_time(block.hash(), &ashwa_window)
+                .map_err(|error| RuleError::AshwaConsensusFailed(format!("body Ashwa PMT for {}: {error:?}", block.hash())))
+        });
 
         for tx in block.transactions.iter() {
             let lock_time_arg = match TransactionValidator::get_lock_time_type(tx) {
                 LockTimeType::Finalized => LockTimeArg::Finalized,
                 LockTimeType::DaaScore => LockTimeArg::DaaScore(block.header.daa_score),
                 // We only evaluate the pmt calculation when actually needed
-                LockTimeType::Time => LockTimeArg::MedianTime((*lazy_pmt_res).clone()?),
+                LockTimeType::Time => {
+                    let ashwa_pmt = (*lazy_ashwa_pmt_res).clone()?;
+                    LockTimeArg::MedianTime(ashwa_pmt)
+                }
             };
             if let Err(e) = self.transaction_validator.validate_tx_in_header_context(tx, lock_time_arg) {
                 return Err(RuleError::TxInContextFailed(tx.id(), e));
@@ -67,11 +83,17 @@ impl BlockBodyProcessor {
                     return Err(RuleError::BadCoinbasePayloadBlueScore(data.blue_score, block.header.blue_score));
                 }
 
-                let expected_subsidy = self.coinbase_manager.calc_block_subsidy(block.header.daa_score);
+                let ashwa_metrics = self.ashwa_metrics_store.get_metrics(block.header.hash).map_err(|error| {
+                    RuleError::AshwaConsensusFailed(format!(
+                        "missing Ashwa metrics for coinbase validation {}: {error:?}",
+                        block.header.hash
+                    ))
+                })?;
+                let expected_subsidy = self.coinbase_manager.calc_block_subsidy(ashwa_metrics.dag_score);
 
-                   if data.subsidy != expected_subsidy {
-                       return Err(RuleError::WrongSubsidy(expected_subsidy, data.subsidy));
-                    }
+                if data.subsidy != expected_subsidy {
+                    return Err(RuleError::WrongSubsidy(expected_subsidy, data.subsidy));
+                }
 
                 Ok(())
             }
@@ -84,19 +106,15 @@ impl BlockBodyProcessor {
 mod tests {
 
     use crate::{
-        config::ConfigBuilder,
-        consensus::test_consensus::TestConsensus,
-        constants::TX_VERSION,
-        errors::RuleError,
-        model::stores::sahyadri_consensus::SahyadriConsensusStoreReader,
-        processes::{transaction_validator::errors::TxRuleError, window::WindowManager},
+        config::ConfigBuilder, consensus::test_consensus::TestConsensus, constants::TX_VERSION, errors::RuleError,
+        processes::transaction_validator::errors::TxRuleError,
     };
     use sahyadri_consensus_core::{
         api::ConsensusApi,
         config::params::MAINNET_PARAMS,
         merkle::calc_hash_merkle_root,
         subnets::SUBNETWORK_ID_NATIVE,
-        tx::{Transaction, TransactionInput, RegistryRef},
+        tx::{RegistryRef, Transaction, TransactionInput},
     };
     use sahyadri_core::assert_match;
     use sahyadri_hashes::Hash;
@@ -176,9 +194,7 @@ mod tests {
             check_for_lock_time_and_sequence(&consensus, valid_block_child.header.hash, 9.into(), tip_daa_score, 0, false).await;
             check_for_lock_time_and_sequence(&consensus, valid_block_child.header.hash, 10.into(), tip_daa_score - 1, 0, true).await;
 
-            let valid_block_child_gd = consensus.sahyadri_consensus_store().get_data(valid_block_child.header.hash).unwrap();
-            let (valid_block_child_gd_pmt, _) = consensus.window_manager().calc_past_median_time(&valid_block_child_gd).unwrap();
-            let past_median_time = valid_block_child_gd_pmt + 1;
+            let past_median_time = consensus.ashwa_past_median_time_for_hash(valid_block_child.header.hash) + 1;
 
             // Check that the same past median time as the block's or higher fails, but lower passes.
             let tip_daa_score = valid_block_child.header.daa_score + 1;

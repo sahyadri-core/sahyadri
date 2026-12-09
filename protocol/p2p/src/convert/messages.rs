@@ -1,4 +1,3 @@
-use crate::core::payload::BlockRootProof;
 use super::{
     error::ConversionError,
     header::Versioned,
@@ -8,12 +7,13 @@ use super::{
     },
     option::TryIntoOptionEx,
 };
+use crate::core::payload::BlockRootProof;
 use crate::pb as protowire;
 use sahyadri_consensus_core::{
     block::Block,
     header::Header,
     pruning::{PruningPointProof, PruningPointsList},
-    tx::{TransactionId, RegistryRef, RegistryUnit},
+    tx::{RegistryRef, RegistryUnit, TransactionId},
 };
 use sahyadri_hashes::Hash;
 use sahyadri_utils::networking::{IpAddress, PeerId};
@@ -279,9 +279,7 @@ impl TryFrom<protowire::BlockRootProofMessage> for BlockRootProof {
 }
 
 /// Helper: build a broadcastable `SahyadridMessage` from a `BlockProof`.
-pub fn block_root_proof_to_message(
-    proof: &sahyadri_consensus_core::api::BlockProof,
-) -> crate::pb::SahyadridMessage {
+pub fn block_root_proof_to_message(proof: &sahyadri_consensus_core::api::BlockProof) -> crate::pb::SahyadridMessage {
     let msg = BlockRootProof {
         block_hash: proof.block_hash,
         blue_score: proof.blue_score,

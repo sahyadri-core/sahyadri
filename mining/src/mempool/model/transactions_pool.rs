@@ -5,10 +5,10 @@ use crate::{
         config::Config,
         errors::{RuleError, RuleResult},
         model::{
+            account_set::MempoolAccountSet,
             map::MempoolTransactionCollection,
             pool::{Pool, TransactionsEdges},
             tx::{DoubleSpend, MempoolTransaction},
-            account_set::MempoolAccountSet,
         },
         tx::Priority,
     },
@@ -16,7 +16,7 @@ use crate::{
 };
 use sahyadri_consensus_core::{
     block::TemplateTransactionSelector,
-    tx::{MutableTransaction, TransactionId, RegistryRef},
+    tx::{MutableTransaction, RegistryRef, TransactionId},
 };
 use sahyadri_core::{debug, time::unix_now, trace};
 use std::{
@@ -124,10 +124,7 @@ impl TransactionsPool {
         // legacy input-based transactions.
         let payload = &transaction.mtx.tx.payload;
         let is_account_model = (payload.len() >= 8 && &payload[..8] == b"FLASH_V1")
-            || (payload.len() >= 4
-                && (&payload[..4] == b"DCRT"
-                    || &payload[..4] == b"DUPD"
-                    || &payload[..4] == b"DDEC"));
+            || (payload.len() >= 4 && (&payload[..4] == b"DCRT" || &payload[..4] == b"DUPD" || &payload[..4] == b"DDEC"));
 
         if !is_account_model {
             assert!(

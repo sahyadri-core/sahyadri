@@ -52,10 +52,7 @@ pub fn proof_to_bytes(p: &FriProof) -> Vec<u8> {
 
 fn take<'a>(c: &mut &'a [u8], n: usize) -> Result<&'a [u8], FriBiniusError> {
     if c.len() < n {
-        return Err(FriBiniusError::MalformedProof(format!(
-            "truncated: want {n}, have {}",
-            c.len()
-        )));
+        return Err(FriBiniusError::MalformedProof(format!("truncated: want {n}, have {}", c.len())));
     }
     let (head, tail) = c.split_at(n);
     *c = tail;
@@ -121,10 +118,7 @@ pub fn proof_from_bytes(bytes: &[u8]) -> Result<FriProof, FriBiniusError> {
     let pow_nonce = read_u64(&mut cur)?;
 
     if !cur.is_empty() {
-        return Err(FriBiniusError::MalformedProof(format!(
-            "{} trailing bytes",
-            cur.len()
-        )));
+        return Err(FriBiniusError::MalformedProof(format!("{} trailing bytes", cur.len())));
     }
 
     Ok(FriProof { rounds, final_poly, queries, pow_nonce })

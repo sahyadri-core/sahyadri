@@ -14,8 +14,8 @@ use sahyadri_p2p_lib::{
     convert::{header::HeaderFormat, header::Versioned, model::trusted::TrustedDataEntry},
     make_message,
     pb::{
-        RequestNextHeadersMessage, RequestNextPruningPointAndItsAnticoneBlocksMessage, RequestNextPruningPointRegistryUnitSetChunkMessage,
-        sahyadrid_message::Payload,
+        RequestNextHeadersMessage, RequestNextPruningPointAndItsAnticoneBlocksMessage,
+        RequestNextPruningPointRegistryUnitSetChunkMessage, sahyadrid_message::Payload,
     },
 };
 use std::sync::Arc;
@@ -152,7 +152,8 @@ impl<'a, 'b> PruningPointRegistryUnitsetChunkStream<'a, 'b> {
     }
 
     pub async fn next(&mut self) -> Result<Option<RegistryUnitsetChunk>, ProtocolError> {
-        let res: Result<Option<RegistryUnitsetChunk>, ProtocolError> = match timeout(DEFAULT_TIMEOUT, self.incoming_route.recv()).await {
+        let res: Result<Option<RegistryUnitsetChunk>, ProtocolError> = match timeout(DEFAULT_TIMEOUT, self.incoming_route.recv()).await
+        {
             Ok(op) => {
                 if let Some(msg) = op {
                     match msg.payload {

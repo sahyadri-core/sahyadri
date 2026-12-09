@@ -1,15 +1,16 @@
 pub mod block_depth;
 pub mod coinbase;
-pub mod difficulty;
 pub mod parents_builder;
-pub mod past_median_time;
+pub mod pow_work;
 pub mod pruning;
 pub mod pruning_proof;
 pub mod reachability;
 pub mod relations;
-pub mod sahyadri_consensus;
+pub mod sortable_block;
 pub mod sync;
 pub mod transaction_validator;
 pub mod traversal_manager;
 pub(crate) mod utils;
-pub mod window;
+
+pub mod ashwa;
+pub mod dagknight;

@@ -24,12 +24,8 @@ pub const MERKLE_DOMAIN: u128 = 0x4D45_524B_4C45_0001;
 ///
 /// Merkle tree node compression: `h(a, b) = squeeze(permute([a, b, 0, tag]))`.
 pub fn compress(a: Block128, b: Block128) -> Block128 {
-    let mut state: [Block128; STATE_SIZE] = [
-        a,
-        b,
-        Block128::from_le_bytes([0u8; 16]),
-        Block128::from_le_bytes(MERKLE_DOMAIN.to_le_bytes()),
-    ];
+    let mut state: [Block128; STATE_SIZE] =
+        [a, b, Block128::from_le_bytes([0u8; 16]), Block128::from_le_bytes(MERKLE_DOMAIN.to_le_bytes())];
     poseidon2b_permutation(&mut state);
     state[0] + state[1]
 }

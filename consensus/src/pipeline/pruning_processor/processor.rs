@@ -1,4 +1,3 @@
-
 //! TODO: module comment about locking safety and consistency of various pruning stores
 
 use crate::{
@@ -16,11 +15,9 @@ use crate::{
             pruning_samples::PruningSamplesStoreReader,
             reachability::{DbReachabilityStore, ReachabilityStoreReader, StagingReachabilityStore},
             relations::StagingRelationsStore,
-            sahyadri_consensus::{CompactSahyadriConsensusData, SahyadriConsensusStoreReader},
             selected_chain::{SelectedChainStore, SelectedChainStoreReader},
             statuses::StatusesStoreReader,
             tips::{TipsStore, TipsStoreReader},
-            virtual_state::VirtualStateStoreReader,
         },
     },
     processes::{pruning_proof::PruningProofManager, reachability::inquirer as reachability, relations},
@@ -35,7 +32,6 @@ use sahyadri_consensus_core::{
     blockstatus::BlockStatus::StatusHeaderOnly,
     config::Config,
     pruning::{PruningPointProof, PruningPointTrustedData},
-    trusted::ExternalSahyadriConsensusData,
 };
 use sahyadri_consensusmanager::SessionLock;
 use sahyadri_core::{debug, info, trace, warn};
@@ -54,7 +50,7 @@ use std::{
 
 pub enum PruningProcessingMessage {
     Exit,
-    Process { sink_sahyadri_consensus_data: CompactSahyadriConsensusData },
+    Process { sink_ashwa_chain_parent: Option<Hash>, sink_ashwa_dag_score: u64 },
 }
 
 /// A processor dedicated for moving the pruning point and pruning any possible data in its past
@@ -120,9 +116,9 @@ impl PruningProcessor {
         // On start-up, check if any pruning workflows require recovery. We wait for the first processing message to arrive
         // in order to make sure the node is already connected and receiving blocks before we start background recovery operations
         let mut recovered = false;
-        while let Ok(PruningProcessingMessage::Process { sink_sahyadri_consensus_data }) = self.receiver.recv() {
+        while let Ok(PruningProcessingMessage::Process { sink_ashwa_chain_parent, sink_ashwa_dag_score }) = self.receiver.recv() {
             if !recovered {
-                if !self.recover_pruning_workflows_if_needed() {
+                if !self.recover_pruning_workflows_if_needed(sink_ashwa_chain_parent, sink_ashwa_dag_score) {
                     // Recovery could fail for several reasons:
                     // (a) Consensus has exited while it was undergoing
                     // (b) Consensus is in a transitional state
@@ -134,11 +130,11 @@ impl PruningProcessor {
                 }
                 recovered = true;
             }
-            self.advance_pruning_point_if_possible(sink_sahyadri_consensus_data);
+            self.advance_pruning_point_if_possible(sink_ashwa_chain_parent, sink_ashwa_dag_score);
         }
     }
 
-    fn recover_pruning_workflows_if_needed(&self) -> bool {
+    fn recover_pruning_workflows_if_needed(&self, sink_ashwa_chain_parent: Option<Hash>, sink_ashwa_dag_score: u64) -> bool {
         // returns true if recovery was completed successfully or was not needed
         let pruning_point_read = self.pruning_point_store.read();
         let pruning_point = pruning_point_read.pruning_point().unwrap();
@@ -156,8 +152,16 @@ impl PruningProcessor {
 
         // This indicates the node crashed during a former pruning point move and we need to recover
         if pruning_registry_unitset_position != pruning_point {
-            info!("Recovering pruning registry_unit-set from {} to the pruning point {}", pruning_registry_unitset_position, pruning_point);
-            if !self.advance_pruning_registry_unitset(pruning_registry_unitset_position, pruning_point) {
+            info!(
+                "Recovering pruning registry_unit-set from {} to the pruning point {}",
+                pruning_registry_unitset_position, pruning_point
+            );
+            if !self.advance_pruning_registry_unitset(
+                pruning_registry_unitset_position,
+                pruning_point,
+                sink_ashwa_chain_parent,
+                sink_ashwa_dag_score,
+            ) {
                 info!("Interrupted while advancing the pruning point REGISTRY_UNIT set: Process is exiting");
                 return false;
             }
@@ -171,7 +175,7 @@ impl PruningProcessor {
         // but crucially it is not guaranteed *virtual* is of sufficient depth above it
         // internally the pruning process checks this process for virtual and fails otherwise
         // for this reason, pruning is held until virtual has advanced enough.
-        if !self.confirm_pruning_depth_below_virtual(pruning_point) {
+        if !self.confirm_pruning_depth_below_virtual(pruning_point, sink_ashwa_chain_parent, sink_ashwa_dag_score) {
             return false;
         }
         let pruning_meta_read = self.pruning_meta_stores.read();
@@ -195,10 +199,11 @@ impl PruningProcessor {
         true
     }
 
-    fn advance_pruning_point_if_possible(&self, sink_sahyadri_consensus_data: CompactSahyadriConsensusData) {
+    fn advance_pruning_point_if_possible(&self, sink_ashwa_chain_parent: Option<Hash>, sink_ashwa_dag_score: u64) {
         let pruning_point_read = self.pruning_point_store.upgradable_read();
         let (current_pruning_point, current_index) = pruning_point_read.pruning_point_and_index().unwrap();
-        let new_pruning_points = self.pruning_point_manager.next_pruning_points(sink_sahyadri_consensus_data, current_pruning_point);
+        let new_pruning_points =
+            self.pruning_point_manager.next_pruning_points(sink_ashwa_chain_parent, sink_ashwa_dag_score, current_pruning_point);
 
         if let Some(new_pruning_point) = new_pruning_points.last().copied() {
             let retention_period_root = pruning_point_read.retention_period_root().unwrap();
@@ -230,7 +235,12 @@ impl PruningProcessor {
             info!("Periodic pruning point movement: advancing from {} to {}", current_pruning_point, new_pruning_point);
 
             // Advance the pruning point registry_unitset to the state of the new pruning point using chain-block REGISTRY_UNIT diffs
-            if !self.advance_pruning_registry_unitset(current_pruning_point, new_pruning_point) {
+            if !self.advance_pruning_registry_unitset(
+                current_pruning_point,
+                new_pruning_point,
+                sink_ashwa_chain_parent,
+                sink_ashwa_dag_score,
+            ) {
                 info!("Interrupted while advancing the pruning point REGISTRY_UNIT set: Process is exiting");
                 return;
             }
@@ -241,17 +251,24 @@ impl PruningProcessor {
         }
     }
 
-    fn advance_pruning_registry_unitset(&self, registry_unitset_position: Hash, new_pruning_point: Hash) -> bool {
+    fn advance_pruning_registry_unitset(
+        &self,
+        registry_unitset_position: Hash,
+        new_pruning_point: Hash,
+        sink_ashwa_chain_parent: Option<Hash>,
+        sink_ashwa_dag_score: u64,
+    ) -> bool {
         // If the latest pruning point is the result of an IBD catchup, it is guaranteed that the headers selected tip
         // is pruning_depth on top of it
         // but crucially it is not guaranteed *virtual* is of sufficient depth above it
         // internally the pruning process checks this process for virtual and fails otherwise
         // for this reason, pruning is held until virtual has advanced enough.
-        if !self.confirm_pruning_depth_below_virtual(new_pruning_point) {
+        if !self.confirm_pruning_depth_below_virtual(new_pruning_point, sink_ashwa_chain_parent, sink_ashwa_dag_score) {
             return false;
         }
 
-        for chain_block in self.reachability_service.forward_chain_iterator(registry_unitset_position, new_pruning_point, true).skip(1) {
+        for chain_block in self.reachability_service.forward_chain_iterator(registry_unitset_position, new_pruning_point, true).skip(1)
+        {
             if self.is_consensus_exiting.load(Ordering::Relaxed) {
                 return false;
             }
@@ -302,10 +319,7 @@ impl PruningProcessor {
             }
         };
         if header_commitment != stored_root {
-            warn!(
-                "Pruning point commitment mismatch at {}: header={} stored={}",
-                pruning_point, header_commitment, stored_root
-            );
+            warn!("Pruning point commitment mismatch at {}: header={} stored={}", pruning_point, header_commitment, stored_root);
         } else {
             info!("Pruning point account commitment verified correctly (sanity test)");
         }
@@ -338,8 +352,7 @@ impl PruningProcessor {
         let mut keep_relations: BlockHashMap<BlockLevel> = std::iter::empty()
             .chain(data.anticone.iter().copied())
             .chain(data.daa_window_blocks.iter().map(|th| th.header.hash))
-            .chain(data.sahyadri_consensus_blocks.iter().map(|gd| gd.hash))
-            .chain(proof[0].iter().map(|h| h.hash))
+                        .chain(proof[0].iter().map(|h| h.hash))
             .map(|h| (h, 0)) // Mark block level 0 for all the above. Note that below we add the remaining levels
             .collect();
         let keep_headers: BlockHashSet = self.past_pruning_points();
@@ -349,32 +362,6 @@ impl PruningProcessor {
         let mut prune_guard = self.pruning_lock.blocking_write();
 
         info!("Starting Header and Block pruning...");
-
-        {
-            let mut counter = 0;
-            let mut batch = WriteBatch::default();
-            // At this point keep_relations only holds level-0 relations which is the correct filtering criteria for primary SAHYADRI_CONSENSUS
-            for kept in keep_relations.keys().copied() {
-                let Some(sahyadri_consensus) = self.sahyadri_consensus_store.get_data(kept).optional().unwrap() else {
-                    continue;
-                };
-                if sahyadri_consensus.unordered_mergeset().any(|h| !keep_relations.contains_key(&h)) {
-                    let mut mutable_sahyadri_consensus: ExternalSahyadriConsensusData = sahyadri_consensus.as_ref().into();
-                    mutable_sahyadri_consensus.mergeset_blues.retain(|h| keep_relations.contains_key(h));
-                    mutable_sahyadri_consensus.mergeset_reds.retain(|h| keep_relations.contains_key(h));
-                    mutable_sahyadri_consensus.blues_anticone_sizes.retain(|k, _| keep_relations.contains_key(k));
-                    if !keep_relations.contains_key(&mutable_sahyadri_consensus.selected_parent) {
-                        mutable_sahyadri_consensus.selected_parent = ORIGIN;
-                    }
-                    counter += 1;
-                    self.sahyadri_consensus_store
-                        .update_batch(&mut batch, kept, &Arc::new(mutable_sahyadri_consensus.into()))
-                        .unwrap();
-                }
-            }
-            self.db.write(batch).unwrap();
-            info!("Header and Block pruning: updated sahyadri_consensus data for {} blocks", counter);
-        }
 
         // No need to hold the prune guard while we continue populating keep_relations
         drop(prune_guard);
@@ -491,10 +478,6 @@ impl PruningProcessor {
                 info!("Header and Block pruning: traversed: {}, pruned {}...", traversed, counter);
             }
 
-            // Remove window cache entries
-            self.block_window_cache_for_difficulty.remove(&current);
-            self.block_window_cache_for_past_median_time.remove(&current);
-
             if !keep_blocks.contains(&current) {
                 let mut batch = WriteBatch::default();
                 let mut relations_write = self.relations_store.write();
@@ -521,7 +504,6 @@ impl PruningProcessor {
                         let mut staging_relations = StagingRelationsStore::new(&mut relations_write);
                         relations::delete_level_relations(MemoryWriter, &mut staging_relations, current).optional().unwrap();
                         staging_relations.commit(&mut batch).unwrap();
-                        self.sahyadri_consensus_store.delete_batch(&mut batch, current).optional().unwrap();
                     }
                     // while we keep headers for keep relation blocks regardless,
                     // some of those relations blocks may accidentally have a pruning sample stored,
@@ -543,8 +525,6 @@ impl PruningProcessor {
                     let mut staging_relations = StagingRelationsStore::new(&mut relations_write);
                     relations::delete_level_relations(MemoryWriter, &mut staging_relations, current).optional().unwrap();
                     staging_relations.commit(&mut batch).unwrap();
-
-                    self.sahyadri_consensus_store.delete_batch(&mut batch, current).optional().unwrap();
 
                     // Remove additional header related data
                     self.daa_excluded_store.delete_batch(&mut batch, current).unwrap();
@@ -579,7 +559,6 @@ impl PruningProcessor {
             }
         }
 
-
         // SAHYADRI GC: mark-and-sweep after pruning point advances.
         //
         // Live roots = every block whose header still exists. Anything
@@ -609,7 +588,6 @@ impl PruningProcessor {
                 gc_start.elapsed()
             );
         }
-
 
         drop(reachability_read);
         drop(prune_guard);
@@ -694,7 +672,7 @@ impl PruningProcessor {
     }
 
     fn get_sink(&self) -> Hash {
-        self.lkg_virtual_state.load().sahyadri_consensus_data.selected_parent
+        self.lkg_virtual_state.load().ashwa_consensus_data.chain_parent
     }
 
     fn past_pruning_points(&self) -> BlockHashSet {
@@ -703,10 +681,13 @@ impl PruningProcessor {
             .collect()
     }
 
-    fn confirm_pruning_depth_below_virtual(&self, pruning_point: Hash) -> bool {
-        let virtual_state = self.virtual_stores.read().state.get().unwrap();
-        let pp_bs = self.headers_store.get_blue_score(pruning_point).unwrap();
-        virtual_state.sahyadri_consensus_data.blue_score >= pp_bs + self.config.params.pruning_depth()
+    fn confirm_pruning_depth_below_virtual(
+        &self,
+        pruning_point: Hash,
+        sink_ashwa_chain_parent: Option<Hash>,
+        sink_ashwa_dag_score: u64,
+    ) -> bool {
+        self.pruning_point_manager.is_pruning_point_valid_for_candidate(pruning_point, sink_ashwa_chain_parent, sink_ashwa_dag_score)
     }
 
     fn assert_proof_rebuilding(&self, ref_proof: Arc<PruningPointProof>, new_pruning_point: Hash) {

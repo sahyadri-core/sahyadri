@@ -32,10 +32,7 @@ impl BlockStatus {
     pub fn has_block_header(self) -> bool {
         matches!(
             self,
-            Self::StatusHeaderOnly
-                | Self::StatusStateValid
-                | Self::StatusStatePendingVerification
-                | Self::StatusDisqualifiedFromChain
+            Self::StatusHeaderOnly | Self::StatusStateValid | Self::StatusStatePendingVerification | Self::StatusDisqualifiedFromChain
         )
     }
 
@@ -44,10 +41,7 @@ impl BlockStatus {
     }
 
     pub fn has_block_body(self) -> bool {
-        matches!(
-            self,
-            Self::StatusStateValid | Self::StatusStatePendingVerification | Self::StatusDisqualifiedFromChain
-        )
+        matches!(self, Self::StatusStateValid | Self::StatusStatePendingVerification | Self::StatusDisqualifiedFromChain)
     }
 
     /// Returns true if the block's account state is either fully valid or

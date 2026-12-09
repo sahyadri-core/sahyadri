@@ -415,6 +415,32 @@ pub trait WalletApi: Send + Sync + AnySync {
     /// well `transaction_ids` containing a list of submitted transaction ids.
     async fn accounts_send_call(self: Arc<Self>, request: AccountsSendRequest) -> Result<AccountsSendResponse>;
 
+    /// Submit a signatureless FLASH_STARK transfer.
+    async fn accounts_send_flash_stark(
+        self: Arc<Self>,
+        request: AccountsSendFlashStarkRequest,
+    ) -> Result<AccountsSendFlashStarkResponse> {
+        self.accounts_send_flash_stark_call(request).await
+    }
+
+    async fn accounts_send_flash_stark_call(
+        self: Arc<Self>,
+        request: AccountsSendFlashStarkRequest,
+    ) -> Result<AccountsSendFlashStarkResponse>;
+
+    /// Fetch the node account-store balance for a Signatureless STARK account.
+    async fn accounts_get_signatureless_stark_balance(
+        self: Arc<Self>,
+        request: AccountsGetSignaturelessStarkBalanceRequest,
+    ) -> Result<AccountsGetSignaturelessStarkBalanceResponse> {
+        self.accounts_get_signatureless_stark_balance_call(request).await
+    }
+
+    async fn accounts_get_signatureless_stark_balance_call(
+        self: Arc<Self>,
+        request: AccountsGetSignaturelessStarkBalanceRequest,
+    ) -> Result<AccountsGetSignaturelessStarkBalanceResponse>;
+
     /// Wrapper around [`accounts_pskb_sign()`](Self::accounts_pskb_sign_call)
     async fn accounts_pskb_sign(self: Arc<Self>, request: AccountsPskbSignRequest) -> Result<AccountsPskbSignResponse> {
         self.accounts_pskb_sign_call(request).await
@@ -443,12 +469,18 @@ pub trait WalletApi: Send + Sync + AnySync {
     async fn accounts_pskb_send_call(self: Arc<Self>, request: AccountsPskbSendRequest) -> Result<AccountsPskbSendResponse>;
 
     /// Wrapper around [`accounts_get_registry_units_call()`](Self::accounts_get_registry_units_call)
-    async fn accounts_get_registry_units(self: Arc<Self>, request: AccountsGetRegistryUnitsRequest) -> Result<AccountsGetRegistryUnitsResponse> {
+    async fn accounts_get_registry_units(
+        self: Arc<Self>,
+        request: AccountsGetRegistryUnitsRequest,
+    ) -> Result<AccountsGetRegistryUnitsResponse> {
         self.accounts_get_registry_units_call(request).await
     }
 
     /// Get REGISTRY_UNITs for an account.
-    async fn accounts_get_registry_units_call(self: Arc<Self>, request: AccountsGetRegistryUnitsRequest) -> Result<AccountsGetRegistryUnitsResponse>;
+    async fn accounts_get_registry_units_call(
+        self: Arc<Self>,
+        request: AccountsGetRegistryUnitsRequest,
+    ) -> Result<AccountsGetRegistryUnitsResponse>;
 
     /// Transfer funds to another account. Returns an [`AccountsTransferResponse`]
     /// struct that contains a [`GeneratorSummary`] as well `transaction_ids`

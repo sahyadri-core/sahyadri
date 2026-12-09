@@ -1,0 +1,2786 @@
+//! True O(1) recursive chain-step proving and state-transition folding.
+//!
+//! Uses `TrustedPreparedAggregation::new_state_transition` with a 14-element endpoint state:
+//!   `[order_tag, block_hash[0..8], link[0..4], depth]`
+//! The public statement is 29 Goldilocks base elements (start state, end state, step_count).
+
+use p3_circuit::ops::{GoldilocksD2Width8, Poseidon2Config, Poseidon2PermCall, generate_poseidon2_trace, generate_recompose_trace};
+use p3_circuit::{Circuit, CircuitBuilder, ExprId, StateTransitionLayout, StatementExport};
+use p3_circuit_prover::batch_stark_prover::{poseidon2_air_builders_for_configs, recompose_air_builders};
+use p3_circuit_prover::common::{NpoAirBuilder, NpoPreprocessor};
+use p3_circuit_prover::{
+    BatchStarkProof, BatchStarkProver, CircuitVerifier, ConstraintProfile, Poseidon2Preprocessor, PreparedCircuitProver,
+    RecomposePreprocessor, StatementAirBuilder, StatementPreprocessor, StatementProver, TablePacking,
+};
+use p3_field::{BasedVectorSpace, PrimeCharacteristicRing, PrimeField64};
+use p3_recursion::artifact::{
+    ArtifactLimits, CanonicalStatement, ExpectedVerifierArtifact, PortableArtifactExport, PortableArtifactImport, PortableVerifier,
+    TypedArtifactVerifier,
+};
+use p3_recursion::builtin_config::{FriConfigV1, SuiteIdV1, fixed_goldilocks_poseidon2_8, goldilocks_d2_poseidon2_binary};
+use p3_recursion::{
+    BatchOnly, FriRecursionBackend, ProveNextLayerParams, TrustedPreparedAggregation, TrustedPreparedInput, TrustedPreparedSource,
+    VerifierLimits,
+};
+
+use serde::{Deserialize, Serialize};
+
+use crate::config::{EF, F};
+use crate::smt_stark::chain_blob::RecursionConfig;
+
+/// Maximum parents per block inside the fixed leaf circuit (1 selected + up to 7 parallel merged).
+pub const MAX_CHAIN_PARENTS: usize = 16;
+
+/// Endpoint state width: `[order_tag(1), block_hash(8x u32), link(4), depth(1)]`.
+pub const CHAIN_STATE_WIDTH: usize = 14;
+
+/// Full transition statement length: `initial_state(14) || final_state(14) || step_count(1)`.
+pub const CHAIN_STATEMENT_LEN: usize = 29;
+
+/// Integer bit-width bound for `step_count` in `StateTransitionLayout`.
+pub const CHAIN_COUNT_BITS: u8 = 32;
+
+/// Witness for a single selected-chain block step.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ChainStepWitness {
+    pub order_tag: u8,
+    pub block_hash: [u8; 32],
+    /// Selected-parent block hash. Must be `None` exactly for the seed step.
+    pub block_hash_prev: Option<[u8; 32]>,
+    /// `None` for a seed/genesis block (`depth_prev == 0`), `Some(prev_link)` otherwise.
+    pub link_prev: Option<[u8; 32]>,
+    pub link_new: [u8; 32],
+    pub depth_prev: u32,
+    pub depth_new: u32,
+    /// Links of non-selected (merged) parents in the block's mergeset.
+    pub other_parent_links: Vec<[u8; 32]>,
+}
+
+/// Public statement exposed by any leaf or folded O(1) chain proof.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RecursiveChainStatement {
+    pub order_tag: u8,
+    pub block_hash_start: Option<[u8; 32]>,
+    pub link_start: Option<[u8; 32]>,
+    pub depth_start: u32,
+    pub block_hash_end: [u8; 32],
+    pub link_end: [u8; 32],
+    pub depth_end: u32,
+    pub step_count: u32,
+}
+
+impl RecursiveChainStatement {
+    pub fn from_witness(w: &ChainStepWitness) -> Self {
+        Self {
+            order_tag: w.order_tag,
+            block_hash_start: w.block_hash_prev,
+            link_start: w.link_prev,
+            depth_start: w.depth_prev,
+            block_hash_end: w.block_hash,
+            link_end: w.link_new,
+            depth_end: w.depth_new,
+            step_count: 1,
+        }
+    }
+
+    pub fn to_base_fields(&self) -> [F; CHAIN_STATEMENT_LEN] {
+        let start_hash = self.block_hash_start.as_ref().map(bytes32_to_eight_u32_fields).unwrap_or([F::ZERO; 8]);
+        let start_link = self.link_start.as_ref().map(bytes32_to_four_fields).unwrap_or([F::ZERO; 4]);
+        let end_hash = bytes32_to_eight_u32_fields(&self.block_hash_end);
+        let end_link = bytes32_to_four_fields(&self.link_end);
+        let tag = F::from_u64(self.order_tag as u64);
+
+        [
+            tag,
+            start_hash[0],
+            start_hash[1],
+            start_hash[2],
+            start_hash[3],
+            start_hash[4],
+            start_hash[5],
+            start_hash[6],
+            start_hash[7],
+            start_link[0],
+            start_link[1],
+            start_link[2],
+            start_link[3],
+            F::from_u64(self.depth_start as u64),
+            tag,
+            end_hash[0],
+            end_hash[1],
+            end_hash[2],
+            end_hash[3],
+            end_hash[4],
+            end_hash[5],
+            end_hash[6],
+            end_hash[7],
+            end_link[0],
+            end_link[1],
+            end_link[2],
+            end_link[3],
+            F::from_u64(self.depth_end as u64),
+            F::from_u64(self.step_count as u64),
+        ]
+    }
+
+    /// Reject any link containing a 64-bit limb >= Goldilocks prime p.
+    pub fn validate_canonical(&self) -> Result<(), String> {
+        let check_canonical = |bytes: &[u8; 32], name: &str| -> Result<(), String> {
+            const GOLDILOCKS_P: u64 = 0xffff_ffff_0000_0001;
+            for i in 0..4 {
+                let limb = u64::from_le_bytes(bytes[i * 8..(i + 1) * 8].try_into().unwrap());
+                if limb >= GOLDILOCKS_P {
+                    return Err(format!("non-canonical {name} limb {i}: {limb:#x} >= p"));
+                }
+            }
+            Ok(())
+        };
+        if self.step_count == 0 {
+            // A zero-step statement is valid only as an identity transition
+            // at an already-established, non-genesis endpoint.
+            if self.depth_start == 0
+                || self.depth_end != self.depth_start
+                || self.block_hash_start != Some(self.block_hash_end)
+                || self.link_start != Some(self.link_end)
+            {
+                return Err("zero-step statement is not a canonical identity transition".into());
+            }
+        } else {
+            let expected_depth =
+                self.depth_start.checked_add(self.step_count).ok_or_else(|| "chain statement depth overflow".to_string())?;
+
+            if self.depth_end != expected_depth {
+                return Err("chain statement depth/step_count mismatch".into());
+            }
+
+            match (self.depth_start, self.block_hash_start, self.link_start) {
+                (0, None, None) => {}
+                (0, _, _) => {
+                    return Err("genesis statement must have zero/absent start hash and link".into());
+                }
+                (_, Some(_), Some(_)) => {}
+                _ => {
+                    return Err("non-genesis statement must include start block hash and link".into());
+                }
+            }
+        }
+        if let Some(ref start) = self.block_hash_start {
+            let _ = bytes32_to_eight_u32_fields(start);
+        }
+        if let Some(ref start) = self.link_start {
+            check_canonical(start, "link_start")?;
+        }
+        check_canonical(&self.link_end, "link_end")?;
+        Ok(())
+    }
+
+    /// Canonical little-endian u64 encoding (29 * 8 = 232 bytes) for `PortableVerifier`.
+    pub fn to_canonical_bytes(&self) -> Result<Vec<u8>, String> {
+        self.validate_canonical()?;
+        Ok(self.to_base_fields().into_iter().flat_map(|f| f.as_canonical_u64().to_le_bytes()).collect())
+    }
+}
+
+/// A verified recursive chain proof paired with its statement and circuit verifier.
+pub struct ChainProofNode {
+    pub proof: BatchStarkProof<RecursionConfig>,
+    pub statement: RecursiveChainStatement,
+    pub verifier: CircuitVerifier<RecursionConfig>,
+}
+
+/// Portable wire payload for an O(1) chain proof.
+///
+/// Intentionally omits the verifier artifact: peers MUST verify against a locally
+/// pinned trusted verifier identity (`ExpectedVerifierArtifact`).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ChainProofWire {
+    pub statement: RecursiveChainStatement,
+    pub proof_artifact: Vec<u8>,
+}
+
+impl ChainProofWire {
+    pub fn to_bytes(&self) -> Vec<u8> {
+        bincode::serialize(self).expect("chain proof wire serialize")
+    }
+
+    pub fn from_bytes(bytes: &[u8]) -> Result<Self, String> {
+        bincode::deserialize(bytes).map_err(|e| format!("chain proof wire deser: {e}"))
+    }
+
+    /// Verify this wire proof against a locally pinned trusted verifier artifact.
+    pub fn verify_against_pinned(&self, trusted_verifier_artifact: &[u8]) -> Result<(), String> {
+        self.verify_with_candidate_verifier(trusted_verifier_artifact, trusted_verifier_artifact)
+    }
+
+    /// Verify a peer-supplied candidate verifier artifact strictly against a local pin,
+    /// then verify the proof artifact and canonical statement.
+    pub fn verify_with_candidate_verifier(
+        &self,
+        candidate_verifier_artifact: &[u8],
+        expected_verifier_pin: &[u8],
+    ) -> Result<(), String> {
+        let limits = ArtifactLimits::default();
+        let portable = PortableVerifier::decode(
+            candidate_verifier_artifact,
+            ExpectedVerifierArtifact::from_trusted_bytes(expected_verifier_pin),
+            limits,
+        )
+        .map_err(|e| format!("pinned verifier decode failed: {e}"))?;
+
+        let stmt_bytes = self.statement.to_canonical_bytes()?;
+        portable
+            .verify_encoded(&self.proof_artifact, CanonicalStatement::new(&stmt_bytes, CHAIN_STATEMENT_LEN))
+            .map_err(|e| format!("pinned proof verify failed: {e}"))
+    }
+}
+
+impl ChainProofNode {
+    /// O(1) verification of this single proof against its claimed statement.
+    pub fn verify(&self) -> Result<(), String> {
+        self.statement.validate_canonical()?;
+        let expected = self.statement.to_base_fields();
+        self.verifier.verify(&self.proof, &expected).map_err(|e| format!("chain proof verify failed: {e:?}"))
+    }
+
+    /// Export the canonical verifier artifact bytes to pin on verifiers / light clients.
+    pub fn export_verifier_artifact(&self) -> Result<Vec<u8>, String> {
+        self.verifier.encode_verifier_artifact(ArtifactLimits::default()).map_err(|e| format!("encode verifier artifact: {e}"))
+    }
+
+    /// Encode this node's statement and proof into the portable wire format.
+    pub fn to_wire(&self) -> Result<ChainProofWire, String> {
+        self.statement.validate_canonical()?;
+        let proof_artifact = self
+            .verifier
+            .encode_proof_artifact(&self.proof, ArtifactLimits::default())
+            .map_err(|e| format!("encode proof artifact: {e}"))?;
+        Ok(ChainProofWire { statement: self.statement.clone(), proof_artifact })
+    }
+}
+
+// ── Restart-safe incremental root archive (V4) ───────────────────────────────
+// This stores the current root proof together with the exact verifier artifact
+// needed to import it after restart. It does NOT claim that the verifier pin is
+// invariant across chain lengths; that requires a separate recursive fixed-point.
+
+const CHAIN_PROOF_ARCHIVE_MAGIC: &[u8; 8] = b"SAHYRCP1";
+const CHAIN_PROOF_ARCHIVE_VERSION: u16 = 1;
+
+/// Quick discriminator for coexistence with legacy `ChainProofBlob` bytes.
+pub fn is_chain_proof_archive(bytes: &[u8]) -> bool {
+    bytes.starts_with(CHAIN_PROOF_ARCHIVE_MAGIC)
+}
+
+/// Restart-safe internal representation of the current recursive chain root.
+///
+/// Unlike `ChainProofWire`, this archive includes the verifier artifact. Keep it
+/// local to node storage; peers/light clients should receive `wire` and verify it
+/// against their independently pinned verifier identity.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ChainProofArchive {
+    pub format_version: u16,
+    pub wire: ChainProofWire,
+    pub verifier_artifact: Vec<u8>,
+}
+
+impl ChainProofArchive {
+    pub fn from_node(node: &ChainProofNode) -> Result<Self, String> {
+        let archive = Self {
+            format_version: CHAIN_PROOF_ARCHIVE_VERSION,
+            wire: node.to_wire()?,
+            verifier_artifact: node.export_verifier_artifact()?,
+        };
+        archive.validate_envelope()?;
+        Ok(archive)
+    }
+
+    pub fn validate_envelope(&self) -> Result<(), String> {
+        if self.format_version != CHAIN_PROOF_ARCHIVE_VERSION {
+            return Err(format!("unsupported chain proof archive version: {}", self.format_version));
+        }
+        if self.verifier_artifact.is_empty() || self.wire.proof_artifact.is_empty() {
+            return Err("chain proof archive is missing verifier or proof bytes".into());
+        }
+        self.wire.statement.validate_canonical()?;
+        Ok(())
+    }
+
+    /// Verify using an independently provisioned verifier pin.
+    pub fn verify_with_trusted_pin(&self, trusted_verifier_pin: &[u8]) -> Result<(), String> {
+        self.validate_envelope()?;
+        if self.verifier_artifact.as_slice() != trusted_verifier_pin {
+            return Err("archive verifier artifact does not match the independently trusted pin".into());
+        }
+        self.wire.verify_against_pinned(trusted_verifier_pin)
+    }
+
+    /// Check self-consistency using the pin stored beside the proof. This is useful
+    /// immediately after local proving, but is NOT an independent trust check.
+    pub fn verify_self_consistency(&self) -> Result<(), String> {
+        self.verify_with_trusted_pin(&self.verifier_artifact)
+    }
+
+    /// Binary-safe, versioned storage envelope. The magic prevents legacy
+    /// `ChainProofBlob` bincode data from being mistaken for this format.
+    pub fn to_bytes(&self) -> Result<Vec<u8>, String> {
+        self.validate_envelope()?;
+        let body = bincode::serialize(self).map_err(|e| format!("serialize chain proof archive: {e}"))?;
+        let mut bytes = Vec::with_capacity(CHAIN_PROOF_ARCHIVE_MAGIC.len() + body.len());
+        bytes.extend_from_slice(CHAIN_PROOF_ARCHIVE_MAGIC);
+        bytes.extend_from_slice(&body);
+        Ok(bytes)
+    }
+
+    pub fn from_bytes(bytes: &[u8]) -> Result<Self, String> {
+        if !bytes.starts_with(CHAIN_PROOF_ARCHIVE_MAGIC) {
+            return Err("chain proof archive magic mismatch (legacy or unknown format)".into());
+        }
+        let archive: Self = bincode::deserialize(&bytes[CHAIN_PROOF_ARCHIVE_MAGIC.len()..])
+            .map_err(|e| format!("deserialize chain proof archive: {e}"))?;
+        archive.validate_envelope()?;
+        Ok(archive)
+    }
+
+    /// Append one already-proven leaf/segment to this root. The prior root is
+    /// imported under its stored verifier authority, so this works after restart.
+    pub fn append_segment(
+        &self,
+        segment: &ChainProofNode,
+        expected_previous_verifier_pin: &[u8],
+        expected_leaf_verifier_pin: &[u8],
+    ) -> Result<Self, String> {
+        append_chain_proof_archive(self, segment, expected_previous_verifier_pin, expected_leaf_verifier_pin)
+    }
+}
+
+// ── Restart-safe binary frontier archive (V2) ────────────────────────────────
+//
+// SAHYRCP1 stores one rolling root. SAHYRCP2 stores the bounded binary frontier:
+// slot i contains one authenticated segment of exactly 2^i real chain steps.
+//
+// Every slot remains independently importable after restart through its own
+// verifier artifact. The frontier archive is node-local; peer wire payloads
+// continue to use ChainProofWire and an independently pinned verifier.
+
+const CHAIN_PROOF_FRONTIER_ARCHIVE_MAGIC: &[u8; 8] = b"SAHYRCP2";
+const CHAIN_PROOF_FRONTIER_ARCHIVE_VERSION: u16 = 2;
+
+pub fn is_chain_proof_frontier_archive(bytes: &[u8]) -> bool {
+    bytes.starts_with(CHAIN_PROOF_FRONTIER_ARCHIVE_MAGIC)
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ChainProofFrontierArchive {
+    format_version: u16,
+    step_count: u32,
+    slots: Vec<Option<ChainProofArchive>>,
+}
+
+impl ChainProofFrontierArchive {
+    pub fn new() -> Self {
+        Self {
+            format_version: CHAIN_PROOF_FRONTIER_ARCHIVE_VERSION,
+            step_count: 0,
+            slots: (0..CHAIN_FRONTIER_LEVELS).map(|_| None).collect(),
+        }
+    }
+
+    pub fn step_count(&self) -> u32 {
+        self.step_count
+    }
+
+    pub fn occupied_slots(&self) -> usize {
+        self.slots.iter().filter(|slot| slot.is_some()).count()
+    }
+
+    /// Read-only view for node-side manifest persistence.
+    pub fn slot_archives(&self) -> &[Option<ChainProofArchive>] {
+        &self.slots
+    }
+
+    /// Rebuild the frontier from restored immutable segment archives.
+    pub fn from_slot_archives(step_count: u32, slots: Vec<Option<ChainProofArchive>>) -> Result<Self, String> {
+        let archive = Self { format_version: CHAIN_PROOF_FRONTIER_ARCHIVE_VERSION, step_count, slots };
+        archive.validate_envelope()?;
+        Ok(archive)
+    }
+
+    /// The lowest occupied slot is the most recent segment and therefore
+    /// contains the current frontier tip.
+    pub fn tip_statement(&self) -> Option<&RecursiveChainStatement> {
+        self.slots.iter().find_map(|slot| slot.as_ref().map(|archive| &archive.wire.statement))
+    }
+
+    /// Structural validation only. Cryptographic proof checks are performed
+    /// by verify_self_consistency() or while importing a slot for composition.
+    pub fn validate_envelope(&self) -> Result<(), String> {
+        if self.format_version != CHAIN_PROOF_FRONTIER_ARCHIVE_VERSION {
+            return Err(format!("unsupported chain proof frontier archive version: {}", self.format_version));
+        }
+
+        if self.slots.len() != CHAIN_FRONTIER_LEVELS {
+            return Err(format!("frontier archive must contain exactly {} slots, got {}", CHAIN_FRONTIER_LEVELS, self.slots.len()));
+        }
+
+        let occupied = self.occupied_slots();
+
+        if self.step_count == 0 {
+            if occupied != 0 {
+                return Err("empty frontier has occupied slots".into());
+            }
+            return Ok(());
+        }
+
+        if occupied == 0 {
+            return Err("non-empty frontier has no occupied slots".into());
+        }
+
+        let mut cursor = 0u64;
+        let mut previous: Option<&RecursiveChainStatement> = None;
+
+        // Higher slots are older segments. Validate them first so the
+        // accumulated cursor follows the selected-chain order.
+        for (level, slot) in self.slots.iter().enumerate().rev() {
+            let Some(archive) = slot else {
+                continue;
+            };
+
+            archive.validate_envelope()?;
+
+            let statement = &archive.wire.statement;
+            statement.validate_canonical()?;
+
+            let expected_steps = 1u64 << level;
+            let expected_end = cursor.checked_add(expected_steps).ok_or_else(|| "frontier archive position overflow".to_string())?;
+
+            if u64::from(statement.step_count) != expected_steps {
+                return Err(format!("frontier slot {} contains {} steps; expected {}", level, statement.step_count, expected_steps));
+            }
+
+            if u64::from(statement.depth_start) != cursor || u64::from(statement.depth_end) != expected_end {
+                return Err(format!(
+                    "frontier slot {} has depth range [{}, {}], expected [{}, {}]",
+                    level, statement.depth_start, statement.depth_end, cursor, expected_end
+                ));
+            }
+
+            if let Some(left) = previous {
+                check_statement_contiguous(left, statement)?;
+            } else if cursor == 0 {
+                if statement.depth_start != 0 || statement.block_hash_start.is_some() || statement.link_start.is_some() {
+                    return Err("oldest frontier segment does not start at the genesis boundary".into());
+                }
+            }
+
+            previous = Some(statement);
+            cursor = expected_end;
+        }
+
+        if cursor != u64::from(self.step_count) {
+            return Err(format!("frontier slots cover {} steps; archive declares {}", cursor, self.step_count));
+        }
+
+        Ok(())
+    }
+
+    /// Verify every occupied slot using the verifier artifact stored with it.
+    ///
+    /// This checks local proof self-consistency, not an independently provisioned
+    /// network trust anchor. Consensus/light-client verification must still use
+    /// a verifier pin provisioned independently of this local archive.
+    pub fn verify_self_consistency(&self) -> Result<(), String> {
+        self.validate_envelope()?;
+
+        for (level, slot) in self.slots.iter().enumerate() {
+            if let Some(archive) = slot {
+                archive.verify_self_consistency().map_err(|e| format!("frontier slot {} proof verification failed: {}", level, e))?;
+            }
+        }
+
+        Ok(())
+    }
+
+    pub fn to_bytes(&self) -> Result<Vec<u8>, String> {
+        self.validate_envelope()?;
+
+        let body = bincode::serialize(self).map_err(|e| format!("serialize chain proof frontier archive: {e}"))?;
+
+        let mut bytes = Vec::with_capacity(CHAIN_PROOF_FRONTIER_ARCHIVE_MAGIC.len() + body.len());
+        bytes.extend_from_slice(CHAIN_PROOF_FRONTIER_ARCHIVE_MAGIC);
+        bytes.extend_from_slice(&body);
+        Ok(bytes)
+    }
+
+    pub fn from_bytes(bytes: &[u8]) -> Result<Self, String> {
+        if !is_chain_proof_frontier_archive(bytes) {
+            return Err("chain proof frontier archive magic mismatch".into());
+        }
+
+        let archive: Self = bincode::deserialize(&bytes[CHAIN_PROOF_FRONTIER_ARCHIVE_MAGIC.len()..])
+            .map_err(|e| format!("deserialize chain proof frontier archive: {e}"))?;
+
+        archive.validate_envelope()?;
+        Ok(archive)
+    }
+
+    /// Append one newly-proven leaf. The operation is transactional:
+    /// the original frontier is unchanged if a carry or proof import fails.
+    pub fn append_node(&mut self, node: &ChainProofNode) -> Result<(), String> {
+        let mut candidate = self.clone();
+        candidate.append_node_inner(node)?;
+        candidate.validate_envelope()?;
+        *self = candidate;
+        Ok(())
+    }
+
+    fn append_node_inner(&mut self, node: &ChainProofNode) -> Result<(), String> {
+        self.validate_envelope()?;
+        node.statement.validate_canonical()?;
+
+        if node.statement.step_count != 1 {
+            return Err("frontier archive append requires exactly one leaf step".into());
+        }
+
+        if node.statement.depth_start != self.step_count {
+            return Err(format!(
+                "frontier archive depth discontinuity: expected {}, got {}",
+                self.step_count, node.statement.depth_start
+            ));
+        }
+
+        if let Some(previous) = self.tip_statement() {
+            check_statement_contiguous(previous, &node.statement)?;
+        } else if node.statement.depth_start != 0 || node.statement.block_hash_start.is_some() || node.statement.link_start.is_some() {
+            return Err("first frontier archive leaf must start at the genesis boundary".into());
+        }
+
+        let next_count = self.step_count.checked_add(1).ok_or_else(|| "frontier archive step count overflow".to_string())?;
+
+        node.verify().map_err(|e| format!("frontier archive leaf verification failed: {e}"))?;
+
+        let mut carry = ChainProofArchive::from_node(node)?;
+
+        for level in 0..CHAIN_FRONTIER_LEVELS {
+            if let Some(left) = self.slots[level].take() {
+                let expected_steps = 1u64 << level;
+
+                if u64::from(left.wire.statement.step_count) != expected_steps
+                    || u64::from(carry.wire.statement.step_count) != expected_steps
+                {
+                    return Err(format!("frontier archive carry at level {} has non-canonical segment sizes", level));
+                }
+
+                carry = compose_chain_proof_archives(&left, &carry)
+                    .map_err(|e| format!("frontier archive carry failed at level {}: {}", level, e))?;
+            } else {
+                self.slots[level] = Some(carry);
+                self.step_count = next_count;
+                return Ok(());
+            }
+        }
+
+        Err("frontier archive capacity exhausted at the u32 step-count boundary".into())
+    }
+    /// Build a canonical 32-level root from the persisted frontier.
+    ///
+    /// The resulting archive uses the same SAHYRCP1 wire envelope as the
+    /// existing peer-facing chain proof, but its verifier is the fixed V32
+    /// verifier. Identity padding contributes zero real chain steps.
+    pub fn finalize_fixed_height(&self, prover: &ChainStepProver) -> Result<ChainProofArchive, String> {
+        const HEIGHT: usize = CHAIN_FRONTIER_LEVELS;
+
+        self.validate_envelope()?;
+        self.verify_self_consistency()?;
+
+        let expected_steps = self.step_count;
+        if expected_steps == 0 {
+            return Err("cannot finalize an empty V32 frontier".into());
+        }
+
+        let tip = self.tip_statement().cloned().ok_or_else(|| "non-empty V32 frontier has no tip".to_string())?;
+        tip.validate_canonical()?;
+
+        if tip.depth_end != expected_steps {
+            return Err(format!("V32 frontier tip depth/count mismatch: depth={}, count={}", tip.depth_end, expected_steps));
+        }
+
+        let capacity = 1u64 << HEIGHT;
+        if u64::from(expected_steps) > capacity {
+            return Err(format!("chain length {} exceeds V32 capacity {}", expected_steps, capacity));
+        }
+
+        let padding_levels = fixed_height_padding_levels(expected_steps, HEIGHT)?;
+
+        // Extract real segments oldest-to-newest, preserving their tree levels.
+        let mut real_segments: Vec<(u64, usize, ChainProofArchive)> = Vec::new();
+        let mut real_cursor = 0u64;
+
+        for (level, slot) in self.slots.iter().enumerate().rev() {
+            let Some(archive) = slot.as_ref() else {
+                continue;
+            };
+
+            if level >= HEIGHT {
+                return Err(format!("frontier slot {} exceeds V32 height", level));
+            }
+
+            let segment_size = 1u64 << level;
+            if real_cursor % segment_size != 0 {
+                return Err(format!("frontier segment at level {} is unaligned", level));
+            }
+
+            archive.validate_envelope()?;
+            if u64::from(archive.wire.statement.step_count) != segment_size {
+                return Err(format!(
+                    "frontier slot {} contains {} steps; expected {}",
+                    level, archive.wire.statement.step_count, segment_size
+                ));
+            }
+
+            real_segments.push((real_cursor, level, archive.clone()));
+            real_cursor = real_cursor.checked_add(segment_size).ok_or_else(|| "V32 real-segment cursor overflow".to_string())?;
+        }
+
+        if real_cursor != u64::from(expected_steps) {
+            return Err(format!("V32 real frontier covers {} steps; expected {}", real_cursor, expected_steps));
+        }
+
+        // Build identity proof levels 0..=32. Level 32 supplies an independently
+        // derived expected verifier artifact for the final root itself.
+        // All identity statements remain at the current tip endpoint and have
+        // step_count == 0.
+        let max_real_level = real_segments.iter().map(|(_, level, _)| *level).max().unwrap_or(0);
+        let max_padding_level = padding_levels.iter().copied().max().unwrap_or(0);
+        let max_identity_level = max_real_level.max(max_padding_level).max(HEIGHT);
+
+        let identity_leaf = prover
+            .prove_identity(tip.order_tag, tip.block_hash_end, tip.link_end, tip.depth_end)
+            .map_err(|e| format!("prove V32 identity leaf: {e}"))?;
+
+        let mut identity_nodes = Vec::<ChainProofArchive>::with_capacity(max_identity_level + 1);
+        identity_nodes.push(ChainProofArchive::from_node(&identity_leaf)?);
+
+        for level in 0..max_identity_level {
+            let previous = &identity_nodes[level];
+            let next = compose_chain_proof_archives(previous, previous)
+                .map_err(|e| format!("compose V32 identity level {}: {e}", level + 1))?;
+
+            let statement = &next.wire.statement;
+            if statement.step_count != 0
+                || statement.depth_start != tip.depth_end
+                || statement.depth_end != tip.depth_end
+                || statement.block_hash_start != Some(tip.block_hash_end)
+                || statement.block_hash_end != tip.block_hash_end
+                || statement.link_start != Some(tip.link_end)
+                || statement.link_end != tip.link_end
+            {
+                return Err(format!("V32 identity segment level {} changed its endpoint", level + 1));
+            }
+
+            identity_nodes.push(next);
+        }
+
+        let identity_pins: Vec<Vec<u8>> = identity_nodes.iter().map(|archive| archive.verifier_artifact.clone()).collect();
+        let mut reusable_identity_nodes: Vec<Option<ChainProofArchive>> = identity_nodes.into_iter().map(Some).collect();
+
+        let mut stack: Vec<(u64, usize, ChainProofArchive)> = Vec::new();
+
+        for (start, level, segment) in real_segments {
+            push_fixed_height_archive_segment(&mut stack, start, level, segment, &identity_pins, HEIGHT)?;
+        }
+
+        let mut padding_cursor = u64::from(expected_steps);
+        for level in padding_levels {
+            let identity = reusable_identity_nodes
+                .get_mut(level)
+                .and_then(Option::take)
+                .ok_or_else(|| format!("V32 identity padding segment {} missing/reused", level))?;
+
+            push_fixed_height_archive_segment(&mut stack, padding_cursor, level, identity, &identity_pins, HEIGHT)?;
+
+            padding_cursor = padding_cursor.checked_add(1u64 << level).ok_or_else(|| "V32 padding cursor overflow".to_string())?;
+        }
+
+        if padding_cursor != capacity {
+            return Err(format!("V32 padding ended at {}, expected {}", padding_cursor, capacity));
+        }
+
+        if stack.len() != 1 {
+            return Err(format!("V32 tree has {} residual segments", stack.len()));
+        }
+
+        let (root_start, root_level, root) = stack.pop().ok_or_else(|| "V32 root stack unexpectedly empty".to_string())?;
+
+        if root_start != 0 || root_level != HEIGHT {
+            return Err(format!("V32 root position/level is ({}, {}), expected (0, {})", root_start, root_level, HEIGHT));
+        }
+
+        let statement = &root.wire.statement;
+        if statement.step_count != expected_steps
+            || statement.depth_start != 0
+            || statement.block_hash_start.is_some()
+            || statement.link_start.is_some()
+            || statement.block_hash_end != tip.block_hash_end
+            || statement.link_end != tip.link_end
+            || statement.depth_end != tip.depth_end
+        {
+            return Err("V32 fixed-height root changed the real-chain statement".into());
+        }
+
+        // This comparison pins the output to the verifier obtained by composing
+        // two canonical level-31 identity verifiers. It detects an unexpected
+        // verifier-shape change before the root is persisted or served.
+        let canonical_v32_pin =
+            identity_pins.get(HEIGHT).ok_or_else(|| "canonical V32 verifier pin was not constructed".to_string())?;
+        if &root.verifier_artifact != canonical_v32_pin {
+            return Err("fixed-height output does not match canonical V32 verifier identity".into());
+        }
+
+        root.validate_envelope()?;
+        root.verify_self_consistency()?;
+        Ok(root)
+    }
+}
+
+impl Default for ChainProofFrontierArchive {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+/// Import two archived proofs under their stored verifier identities and
+/// compose them into one native recursive proof. The returned archive is
+/// independently importable after another restart.
+fn compose_chain_proof_archives(left: &ChainProofArchive, right: &ChainProofArchive) -> Result<ChainProofArchive, String> {
+    left.validate_envelope()?;
+    right.validate_envelope()?;
+
+    check_statement_contiguous(&left.wire.statement, &right.wire.statement)?;
+
+    let left_statement_bytes = left.wire.statement.to_canonical_bytes()?;
+    let right_statement_bytes = right.wire.statement.to_canonical_bytes()?;
+
+    let left_typed_verifier = <TypedArtifactVerifier<RecursionConfig> as PortableArtifactImport>::decode_with_config(
+        build_chain_recursion_config()?,
+        &left.verifier_artifact,
+        ExpectedVerifierArtifact::from_trusted_bytes(&left.verifier_artifact),
+        ArtifactLimits::default(),
+    )
+    .map_err(|e| format!("import left frontier verifier: {e}"))?;
+
+    let left_imported = left_typed_verifier
+        .import_proof(&left.wire.proof_artifact, CanonicalStatement::new(&left_statement_bytes, CHAIN_STATEMENT_LEN))
+        .map_err(|e| format!("import left frontier proof: {e}"))?;
+
+    let right_typed_verifier = <TypedArtifactVerifier<RecursionConfig> as PortableArtifactImport>::decode_with_config(
+        build_chain_recursion_config()?,
+        &right.verifier_artifact,
+        ExpectedVerifierArtifact::from_trusted_bytes(&right.verifier_artifact),
+        ArtifactLimits::default(),
+    )
+    .map_err(|e| format!("import right frontier verifier: {e}"))?;
+
+    let right_imported = right_typed_verifier
+        .import_proof(&right.wire.proof_artifact, CanonicalStatement::new(&right_statement_bytes, CHAIN_STATEMENT_LEN))
+        .map_err(|e| format!("import right frontier proof: {e}"))?;
+
+    let layout = chain_transition_layout()?;
+    let output_config = build_chain_recursion_config()?;
+    let backend = FriRecursionBackend::<8, 4, _>::new(Poseidon2Config::GOLDILOCKS_D2_W8).for_extension_degree::<2>();
+
+    let owner = TrustedPreparedAggregation::<RecursionConfig, RecursionConfig, BatchOnly, BatchOnly, _, 2>::new_state_transition(
+        left_imported.as_source(),
+        right_imported.as_source(),
+        output_config,
+        backend,
+        ProveNextLayerParams::default(),
+        layout,
+    )
+    .map_err(|e| format!("prepare archived frontier composition: {e:?}"))?;
+
+    let output = owner
+        .prove(left_imported.as_input(), right_imported.as_input())
+        .map_err(|e| format!("prove archived frontier composition: {e:?}"))?;
+
+    let combined_statement = RecursiveChainStatement {
+        order_tag: left.wire.statement.order_tag,
+        block_hash_start: left.wire.statement.block_hash_start,
+        link_start: left.wire.statement.link_start,
+        depth_start: left.wire.statement.depth_start,
+        block_hash_end: right.wire.statement.block_hash_end,
+        link_end: right.wire.statement.link_end,
+        depth_end: right.wire.statement.depth_end,
+        step_count: checked_chain_step_count(left.wire.statement.step_count, right.wire.statement.step_count)?,
+    };
+
+    let node = ChainProofNode { proof: output.0, statement: combined_statement, verifier: owner.verifier() };
+
+    node.verify().map_err(|e| format!("verify composed frontier node: {e}"))?;
+
+    let archive = ChainProofArchive::from_node(&node)?;
+    archive.verify_self_consistency()?;
+    Ok(archive)
+}
+
+/// Push a persisted archive segment into the canonical fixed-height V32 tree.
+/// Every input and every intermediate output, including the root, must match
+/// the corresponding identity-derived verifier artifact.
+fn push_fixed_height_archive_segment(
+    stack: &mut Vec<(u64, usize, ChainProofArchive)>,
+    mut start: u64,
+    mut level: usize,
+    mut carry: ChainProofArchive,
+    expected_pins: &[Vec<u8>],
+    height: usize,
+) -> Result<(), String> {
+    if level > height {
+        return Err(format!("archive segment level {} exceeds V32 height {}", level, height));
+    }
+
+    let segment_size = 1u64 << level;
+    if start % segment_size != 0 {
+        return Err(format!("archive segment start {} is unaligned at level {}", start, level));
+    }
+
+    let expected = expected_pins.get(level).ok_or_else(|| format!("missing canonical verifier pin for V32 level {}", level))?;
+    if &carry.verifier_artifact != expected {
+        return Err(format!("archive segment verifier mismatch at V32 level {}", level));
+    }
+
+    loop {
+        let Some((left_start, left_level)) = stack.last().map(|(s, l, _)| (*s, *l)) else {
+            break;
+        };
+
+        if left_level != level || left_start.checked_add(1u64 << level) != Some(start) {
+            break;
+        }
+
+        if level >= height {
+            return Err("V32 archive merge would exceed root height".into());
+        }
+
+        if left_start % (1u64 << (level + 1)) != 0 {
+            return Err(format!("non-sibling V32 archive segments at level {}", level));
+        }
+
+        let (_, _, left) = stack.pop().ok_or_else(|| "V32 archive stack changed during merge".to_string())?;
+
+        let merged = compose_chain_proof_archives(&left, &carry).map_err(|e| format!("compose V32 archive level {}: {e}", level))?;
+
+        level += 1;
+        start = left_start;
+        carry = merged;
+
+        let expected = expected_pins.get(level).ok_or_else(|| format!("missing canonical verifier pin at V32 level {}", level))?;
+        if &carry.verifier_artifact != expected {
+            return Err(format!("V32 recursive verifier identity mismatch at level {}", level));
+        }
+    }
+
+    if let Some((previous_start, previous_level, _)) = stack.last() {
+        let previous_end =
+            previous_start.checked_add(1u64 << previous_level).ok_or_else(|| "V32 archive stack position overflow".to_string())?;
+        if previous_end != start {
+            return Err(format!("V32 archive segments are not contiguous: previous_end={}, next_start={}", previous_end, start));
+        }
+    }
+
+    stack.push((start, level, carry));
+    Ok(())
+}
+
+fn check_statement_contiguous(left: &RecursiveChainStatement, right: &RecursiveChainStatement) -> Result<(), String> {
+    if left.order_tag != right.order_tag {
+        return Err("order_tag mismatch between chain proof segments".into());
+    }
+    if right.block_hash_start.is_none()
+        || right.link_start.is_none()
+        || left.block_hash_end != right.block_hash_start.unwrap_or([0u8; 32])
+        || left.link_end != right.link_start.unwrap_or([0u8; 32])
+        || left.depth_end != right.depth_start
+    {
+        return Err("discontinuity between persisted root and appended segment".into());
+    }
+    Ok(())
+}
+
+/// Extend an existing persisted root with one new recursive segment.
+///
+/// Complexity per append is one recursive aggregation, independent of the number
+/// of historical blocks. Total work to build N blocks is still O(N), as expected.
+/// The returned archive carries its current verifier artifact for restart safety.
+/// Verifier identity invariance across N is deliberately NOT asserted here.
+pub fn append_chain_proof_archive(
+    previous: &ChainProofArchive,
+    segment: &ChainProofNode,
+    expected_previous_verifier_pin: &[u8],
+    expected_leaf_verifier_pin: &[u8],
+) -> Result<ChainProofArchive, String> {
+    previous.validate_envelope()?;
+    if previous.verifier_artifact.as_slice() != expected_previous_verifier_pin {
+        return Err("persisted root verifier artifact does not match the caller's trusted pin".into());
+    }
+    previous.wire.statement.validate_canonical()?;
+    if segment.statement.step_count != 1 {
+        return Err("incremental append requires exactly one newly-proven leaf step".into());
+    }
+    if segment.export_verifier_artifact()?.as_slice() != expected_leaf_verifier_pin {
+        return Err("appended leaf verifier does not match the caller's trusted leaf pin".into());
+    }
+    segment.statement.validate_canonical()?;
+    check_statement_contiguous(&previous.wire.statement, &segment.statement)?;
+    segment.verify()?;
+
+    // Rehydrate a native trusted authority from the persisted verifier artifact,
+    // then import and verify the persisted root proof against its exact statement.
+    let previous_statement_bytes = previous.wire.statement.to_canonical_bytes()?;
+    let typed_verifier = <TypedArtifactVerifier<RecursionConfig> as PortableArtifactImport>::decode_with_config(
+        build_chain_recursion_config()?,
+        &previous.verifier_artifact,
+        ExpectedVerifierArtifact::from_trusted_bytes(expected_previous_verifier_pin),
+        ArtifactLimits::default(),
+    )
+    .map_err(|e| format!("import persisted chain verifier: {e}"))?;
+    let imported_root = typed_verifier
+        .import_proof(&previous.wire.proof_artifact, CanonicalStatement::new(&previous_statement_bytes, CHAIN_STATEMENT_LEN))
+        .map_err(|e| format!("import persisted chain root proof: {e}"))?;
+
+    let segment_statement = segment.statement.to_base_fields();
+    let layout = chain_transition_layout()?;
+    let output_config = build_chain_recursion_config()?;
+    let backend = FriRecursionBackend::<8, 4, _>::new(Poseidon2Config::GOLDILOCKS_D2_W8).for_extension_degree::<2>();
+
+    let owner = TrustedPreparedAggregation::<RecursionConfig, RecursionConfig, BatchOnly, BatchOnly, _, 2>::new_state_transition(
+        imported_root.as_source(),
+        TrustedPreparedSource::BatchStark { verifier: segment.verifier.clone(), proof: &segment.proof, statement: &segment_statement },
+        output_config,
+        backend,
+        ProveNextLayerParams::default(),
+        layout,
+    )
+    .map_err(|e| format!("prepare incremental chain append: {e:?}"))?;
+
+    let output = owner
+        .prove(imported_root.as_input(), TrustedPreparedInput::BatchStark { proof: &segment.proof, statement: &segment_statement })
+        .map_err(|e| format!("prove incremental chain append: {e:?}"))?;
+
+    let combined_statement = RecursiveChainStatement {
+        order_tag: previous.wire.statement.order_tag,
+        block_hash_start: previous.wire.statement.block_hash_start,
+        link_start: previous.wire.statement.link_start,
+        depth_start: previous.wire.statement.depth_start,
+        block_hash_end: segment.statement.block_hash_end,
+        link_end: segment.statement.link_end,
+        depth_end: segment.statement.depth_end,
+        step_count: checked_chain_step_count(previous.wire.statement.step_count, segment.statement.step_count)?,
+    };
+
+    let node = ChainProofNode { proof: output.0, statement: combined_statement, verifier: owner.verifier() };
+    let archive = ChainProofArchive::from_node(&node)?;
+    archive.verify_self_consistency()?;
+    Ok(archive)
+}
+
+pub fn build_chain_recursion_config() -> Result<RecursionConfig, String> {
+    let limits = VerifierLimits::default();
+    let descriptor = FriConfigV1::new(
+        SuiteIdV1::GoldilocksD2Poseidon2BinaryFri,
+        3,  // log_blowup
+        0,  // log_final_poly_len
+        1,  // max_log_arity
+        60, // num_queries
+        0,  // commit_pow_bits
+        20, // query_pow_bits
+        0,  // input_cap_height
+        0,  // commit_cap_height
+        0,  // num_random_codewords
+        0,  // salt_elements
+    );
+    goldilocks_d2_poseidon2_binary(&descriptor, &limits).map_err(|e| format!("chain recursion config: {e:?}"))
+}
+
+pub fn chain_transition_layout() -> Result<StateTransitionLayout, String> {
+    StateTransitionLayout::base(CHAIN_STATE_WIDTH, CHAIN_COUNT_BITS).map_err(|e| format!("state transition layout: {e:?}"))
+}
+
+fn bytes32_to_four_fields(bytes: &[u8; 32]) -> [F; 4] {
+    core::array::from_fn(|i| {
+        let mut buf = [0u8; 8];
+        buf.copy_from_slice(&bytes[i * 8..(i + 1) * 8]);
+        F::from_u64(u64::from_le_bytes(buf))
+    })
+}
+
+fn bytes32_to_eight_u32_fields(bytes: &[u8; 32]) -> [F; 8] {
+    core::array::from_fn(|i| {
+        let mut buf = [0u8; 4];
+        buf.copy_from_slice(&bytes[i * 4..(i + 1) * 4]);
+        F::from_u64(u32::from_le_bytes(buf) as u64)
+    })
+}
+
+fn pack_pair(builder: &mut CircuitBuilder<EF>, lo: ExprId, hi: ExprId, via_alu: bool) -> Result<ExprId, String> {
+    if via_alu {
+        builder.recompose_base_coeffs_to_ext_via_alu::<F>(&[lo, hi]).map_err(|e| format!("recompose alu: {e:?}"))
+    } else {
+        builder.recompose_base_coeffs_to_ext::<F>(&[lo, hi]).map_err(|e| format!("recompose npo: {e:?}"))
+    }
+}
+
+fn poseidon2_absorb_two_ef(
+    builder: &mut CircuitBuilder<EF>,
+    r0: ExprId,
+    r1: ExprId,
+    new_start: bool,
+) -> Result<(ExprId, ExprId), String> {
+    let p2_cfg = Poseidon2Config::GOLDILOCKS_D2_W8;
+    let (op_id, outputs) = builder
+        .add_poseidon2_perm(&Poseidon2PermCall {
+            config: p2_cfg,
+            new_start,
+            merkle_path: false,
+            mmcs_bit: None,
+            mmcs_bit2: None,
+            inputs: vec![Some(r0), Some(r1), None, None],
+            out_ctl: vec![true, true],
+            return_all_outputs: false,
+            mmcs_index_sum: None,
+            absorb_len: 0,
+        })
+        .map_err(|e| format!("poseidon2 perm: {e:?}"))?;
+
+    let o0 = outputs[0].ok_or_else(|| format!("missing poseidon2 out0 for {op_id:?}"))?;
+    let o1 = outputs[1].ok_or_else(|| format!("missing poseidon2 out1 for {op_id:?}"))?;
+    Ok((o0, o1))
+}
+
+/// Prepared leaf prover for single selected-chain block transitions.
+pub struct ChainStepProver {
+    circuit: Circuit<EF>,
+    prepared: PreparedCircuitProver<RecursionConfig>,
+}
+
+impl ChainStepProver {
+    pub fn new() -> Result<Self, String> {
+        let config = build_chain_recursion_config()?;
+        let mut builder = CircuitBuilder::<EF>::new();
+        builder.enable_poseidon2_perm_width_8::<GoldilocksD2Width8, _>(
+            generate_poseidon2_trace::<EF, GoldilocksD2Width8>,
+            fixed_goldilocks_poseidon2_8(),
+        );
+        builder.enable_recompose::<F>(generate_recompose_trace::<F, EF>);
+
+        // 29 public inputs: start=[tag, block_hash(8), link(4), depth],
+        // end=[tag, block_hash(8), link(4), depth], then step_count.
+        let pis: Vec<ExprId> = (0..CHAIN_STATEMENT_LEN).map(|_| builder.public_input()).collect();
+
+        let zero = builder.define_const(EF::ZERO);
+        let one = builder.define_const(EF::ONE);
+        let two_pow_32 = builder.define_const(EF::from(F::from_u64(1u64 << 32)));
+
+        // The same leaf verifier accepts both:
+        // active=1: one authenticated chain transition;
+        // active=0: a zero-step identity transition.
+        let active = builder.alloc_private_input("active");
+        builder.assert_bool(active);
+        let inactive = builder.sub(one, active);
+
+        // 1. Endpoint invariants and step_count == active.
+        let tag_diff = builder.sub(pis[14], pis[0]);
+        builder.assert_zero(tag_diff);
+        builder.decompose_to_bits::<F>(pis[0], 8).map_err(|e| format!("order_tag bits: {e:?}"))?;
+        let count_diff = builder.sub(pis[28], active);
+        builder.assert_zero(count_diff);
+
+        builder.decompose_to_bits::<F>(pis[13], 32).map_err(|e| format!("depth_prev bits: {e:?}"))?;
+        builder.decompose_to_bits::<F>(pis[27], 32).map_err(|e| format!("depth_new bits: {e:?}"))?;
+
+        // depth_new = depth_prev + active.
+        // Thus identity transitions preserve depth exactly.
+        let expected_depth_new = builder.add(pis[13], active);
+        let depth_diff = builder.sub(pis[27], expected_depth_new);
+        builder.assert_zero(depth_diff);
+
+        // 2. Private witnesses
+        let has_prev = builder.alloc_private_input("has_prev");
+        let n_parents = builder.alloc_private_input("n_parents");
+        let depth_prev_minus_1 = builder.alloc_private_input("depth_prev_minus_1");
+        let prev_block_hash_limbs = builder.alloc_private_inputs(8, "prev_block_hash_limb");
+        let block_hash_limbs = builder.alloc_private_inputs(8, "block_hash_limb");
+        let parent_limbs = builder.alloc_private_inputs(MAX_CHAIN_PARENTS * 8, "parent_limb");
+        let parent_active = builder.alloc_private_inputs(MAX_CHAIN_PARENTS, "parent_active");
+        let parent_selected = builder.alloc_private_inputs(MAX_CHAIN_PARENTS, "parent_selected");
+        let parent_diff_sel = builder.alloc_private_inputs((MAX_CHAIN_PARENTS - 1) * 8, "parent_diff_sel");
+        let parent_diff_minus_1 = builder.alloc_private_inputs(MAX_CHAIN_PARENTS - 1, "parent_diff_minus_1");
+
+        // 3. Seed vs non-seed constraints.
+        // These constraints apply only to real transitions.
+        builder.assert_bool(has_prev);
+
+        let inactive_has_prev = builder.mul(inactive, has_prev);
+        builder.assert_zero(inactive_has_prev);
+
+        let active_has_prev = builder.mul(active, has_prev);
+        let is_seed = builder.sub(one, has_prev);
+        let active_seed = builder.mul(active, is_seed);
+
+        let seed_depth_check = builder.mul(active_seed, pis[13]);
+        builder.assert_zero(seed_depth_check);
+
+        let inactive_depth_witness = builder.mul(inactive, depth_prev_minus_1);
+        builder.assert_zero(inactive_depth_witness);
+        // The prior block hash is part of the public start state. For non-seed
+        // leaves it is bound to a 32-bit private witness; for the seed it is zero.
+        for k in 0..8 {
+            builder.decompose_to_bits::<F>(pis[1 + k], 32).map_err(|e| format!("start block hash bits: {e:?}"))?;
+            builder
+                .decompose_to_bits::<F>(prev_block_hash_limbs[k], 32)
+                .map_err(|e| format!("previous block hash limb bits: {e:?}"))?;
+            let seed_hash_check = builder.mul(active_seed, pis[1 + k]);
+            builder.assert_zero(seed_hash_check);
+
+            let prev_hash_diff = builder.sub(prev_block_hash_limbs[k], pis[1 + k]);
+            let prev_hash_check = builder.mul(active_has_prev, prev_hash_diff);
+            builder.assert_zero(prev_hash_check);
+
+            // Bind the current public tip hash to the same private limbs used by
+            // the Poseidon2 chain-link computation below.
+            builder.decompose_to_bits::<F>(pis[15 + k], 32).map_err(|e| format!("end block hash bits: {e:?}"))?;
+            let end_hash_diff = builder.sub(block_hash_limbs[k], pis[15 + k]);
+            builder.assert_zero(end_hash_diff);
+
+            // Inactive leaves must preserve every hash limb.
+            let identity_hash_diff = builder.sub(pis[15 + k], pis[1 + k]);
+            let identity_hash_check = builder.mul(inactive, identity_hash_diff);
+            builder.assert_zero(identity_hash_check);
+        }
+        for k in 0..4 {
+            let seed_link_check = builder.mul(active_seed, pis[9 + k]);
+            builder.assert_zero(seed_link_check);
+
+            // Identity leaves must preserve every link limb.
+            let identity_link_diff = builder.sub(pis[23 + k], pis[9 + k]);
+            let identity_link_check = builder.mul(inactive, identity_link_diff);
+            builder.assert_zero(identity_link_check);
+        }
+
+        // When has_prev == 1, enforce depth_prev >= 1
+        builder.decompose_to_bits::<F>(depth_prev_minus_1, 32).map_err(|e| format!("depth_prev_minus_1 bits: {e:?}"))?;
+        let d_prev_expected = builder.add(depth_prev_minus_1, one);
+        let d_prev_diff = builder.sub(pis[13], d_prev_expected);
+        let non_seed_depth_check = builder.mul(active_has_prev, d_prev_diff);
+        builder.assert_zero(non_seed_depth_check);
+
+        // 4. Parent active prefix, selected parent binding, and strict lexicographical sort order
+        let mut active_sum = zero;
+        let mut selected_sum = zero;
+        let mut parent_be: Vec<[ExprId; 8]> = Vec::with_capacity(MAX_CHAIN_PARENTS);
+        for p in 0..MAX_CHAIN_PARENTS {
+            builder.assert_bool(parent_active[p]);
+            builder.assert_bool(parent_selected[p]);
+
+            // selected => active
+            let inactive = builder.sub(one, parent_active[p]);
+            let sel_inactive = builder.mul(parent_selected[p], inactive);
+            builder.assert_zero(sel_inactive);
+
+            // active[p] => active[p - 1]
+            if p > 0 {
+                let prev_inactive = builder.sub(one, parent_active[p - 1]);
+                let gap = builder.mul(parent_active[p], prev_inactive);
+                builder.assert_zero(gap);
+            }
+
+            active_sum = builder.add(active_sum, parent_active[p]);
+            selected_sum = builder.add(selected_sum, parent_selected[p]);
+
+            // Range-check 8 32-bit limbs, build BE u32 limbs for lexicographical ordering,
+            // and reconstruct 4 Goldilocks elements of parent[p]
+            let base = p * 8;
+            let mut be_limbs = [zero; 8];
+            for l in 0..8 {
+                let bits =
+                    builder.decompose_to_bits::<F>(parent_limbs[base + l], 32).map_err(|e| format!("parent limb bits: {e:?}"))?;
+                let mut be = zero;
+                for byte_idx in 0..4 {
+                    let shift = (3 - byte_idx) * 8;
+                    for bit_in_byte in 0..8 {
+                        let pow2 = builder.define_const(EF::from(F::from_u64(1u64 << (shift + bit_in_byte))));
+                        be = builder.mul_add(bits[byte_idx * 8 + bit_in_byte], pow2, be);
+                    }
+                }
+                be_limbs[l] = be;
+            }
+            parent_be.push(be_limbs);
+
+            // Selected parent limb binding is accumulated below so canonicality (< Goldilocks p)
+            // is enforced once on the unique selected parent without mod-p wraparound aliasing.
+            let _ = base;
+        }
+        let active_diff = builder.sub(active_sum, n_parents);
+        builder.assert_zero(active_diff);
+        let expected_selected = builder.mul(active, has_prev);
+        let selected_diff = builder.sub(selected_sum, expected_selected);
+        builder.assert_zero(selected_diff);
+
+        // Reconstruct the unique selected parent's (lo, hi) 32-bit limbs, enforce canonical
+        // Goldilocks range (hi == 0xffff_ffff => lo == 0), and bind to start-link pis[9..13].
+        for k in 0..4 {
+            let mut sel_lo = zero;
+            let mut sel_hi = zero;
+            for p in 0..MAX_CHAIN_PARENTS {
+                let base = p * 8;
+                sel_lo = builder.mul_add(parent_selected[p], parent_limbs[base + 2 * k], sel_lo);
+                sel_hi = builder.mul_add(parent_selected[p], parent_limbs[base + 2 * k + 1], sel_hi);
+            }
+            let hi_bits = builder.decompose_to_bits::<F>(sel_hi, 32).map_err(|e| format!("selected parent hi bits: {e:?}"))?;
+            let mut hi_is_max = one;
+            for &b in &hi_bits {
+                hi_is_max = builder.mul(hi_is_max, b);
+            }
+            let non_canonical_wrap = builder.mul(hi_is_max, sel_lo);
+            builder.assert_zero(non_canonical_wrap);
+
+            let elem = builder.mul_add(sel_hi, two_pow_32, sel_lo);
+            let diff = builder.sub(elem, pis[9 + k]);
+            let active_diff = builder.mul(active, diff);
+            builder.assert_zero(active_diff);
+        }
+
+        // Enforce strict lexicographical ordering parent[p - 1] < parent[p] for all active pairs
+        // (blocks both parent reordering and duplicate parents in-circuit)
+        for p in 1..MAX_CHAIN_PARENTS {
+            let pair_idx = p - 1;
+            let mut sel_sum = zero;
+            let mut prefix_not_yet = parent_active[p];
+            let mut selected_diff = zero;
+            for l in 0..8 {
+                let sel = parent_diff_sel[pair_idx * 8 + l];
+                builder.assert_bool(sel);
+                sel_sum = builder.add(sel_sum, sel);
+
+                let eq_req = builder.sub(prefix_not_yet, sel);
+                let limb_diff = builder.sub(parent_be[p][l], parent_be[p - 1][l]);
+                let eq_check = builder.mul(eq_req, limb_diff);
+                builder.assert_zero(eq_check);
+
+                selected_diff = builder.mul_add(sel, limb_diff, selected_diff);
+                prefix_not_yet = eq_req;
+            }
+            let sel_sum_diff = builder.sub(sel_sum, parent_active[p]);
+            builder.assert_zero(sel_sum_diff);
+
+            let diff_m1 = parent_diff_minus_1[pair_idx];
+            builder.decompose_to_bits::<F>(diff_m1, 32).map_err(|e| format!("parent diff_minus_1 bits: {e:?}"))?;
+            let diff_plus_1 = builder.add(diff_m1, one);
+            let expected_diff = builder.mul(parent_active[p], diff_plus_1);
+            let diff_check = builder.sub(selected_diff, expected_diff);
+            builder.assert_zero(diff_check);
+        }
+
+        // 5. In-circuit Poseidon2 sponge matching sahyadri_smt::hash_chain_link
+        for l in 0..8 {
+            builder.decompose_to_bits::<F>(block_hash_limbs[l], 32).map_err(|e| format!("block_hash limb bits: {e:?}"))?;
+        }
+
+        let dom = sahyadri_smt::chain_link_domain();
+        let dom0 = builder.define_const(EF::from_basis_coefficients_slice(&[dom[0], dom[1]]).expect("EF degree 2"));
+        let dom1 = builder.define_const(EF::from_basis_coefficients_slice(&[dom[2], dom[3]]).expect("EF degree 2"));
+        let _ = poseidon2_absorb_two_ef(&mut builder, dom0, dom1, true)?;
+
+        let meta0 = pack_pair(&mut builder, pis[0], n_parents, true)?;
+        let meta1 = zero;
+        let _ = poseidon2_absorb_two_ef(&mut builder, meta0, meta1, false)?;
+
+        let bh0 = pack_pair(&mut builder, block_hash_limbs[0], block_hash_limbs[1], true)?;
+        let bh1 = pack_pair(&mut builder, block_hash_limbs[2], block_hash_limbs[3], true)?;
+        let _ = poseidon2_absorb_two_ef(&mut builder, bh0, bh1, false)?;
+
+        let bh2 = pack_pair(&mut builder, block_hash_limbs[4], block_hash_limbs[5], true)?;
+        let bh3 = pack_pair(&mut builder, block_hash_limbs[6], block_hash_limbs[7], true)?;
+        let (mut cur_out0, mut cur_out1) = poseidon2_absorb_two_ef(&mut builder, bh2, bh3, false)?;
+
+        for p in 0..MAX_CHAIN_PARENTS {
+            let base = p * 8;
+            let p0 = pack_pair(&mut builder, parent_limbs[base], parent_limbs[base + 1], true)?;
+            let p1 = pack_pair(&mut builder, parent_limbs[base + 2], parent_limbs[base + 3], true)?;
+            let _ = poseidon2_absorb_two_ef(&mut builder, p0, p1, false)?;
+
+            let p2 = pack_pair(&mut builder, parent_limbs[base + 4], parent_limbs[base + 5], true)?;
+            let p3 = pack_pair(&mut builder, parent_limbs[base + 6], parent_limbs[base + 7], true)?;
+            let (step_out0, step_out1) = poseidon2_absorb_two_ef(&mut builder, p2, p3, false)?;
+
+            // Latch digest only while parent_active[p] == 1
+            let d0 = builder.sub(step_out0, cur_out0);
+            cur_out0 = builder.mul_add(parent_active[p], d0, cur_out0);
+
+            let d1 = builder.sub(step_out1, cur_out1);
+            cur_out1 = builder.mul_add(parent_active[p], d1, cur_out1);
+        }
+
+        let expected_link0 = pack_pair(&mut builder, pis[23], pis[24], true)?;
+        let expected_link1 = pack_pair(&mut builder, pis[25], pis[26], true)?;
+        let link0_diff = builder.sub(cur_out0, expected_link0);
+        let active_link0_diff = builder.mul(active, link0_diff);
+        builder.assert_zero(active_link0_diff);
+
+        let link1_diff = builder.sub(cur_out1, expected_link1);
+        let active_link1_diff = builder.mul(active, link1_diff);
+        builder.assert_zero(active_link1_diff);
+
+        let exports: Vec<StatementExport> = pis.into_iter().map(StatementExport::Base).collect();
+        let schema = builder.set_statement_exports::<F>(&exports).map_err(|e| format!("statement exports: {e:?}"))?;
+
+        let circuit = builder.build().map_err(|e| format!("build chain circuit: {e:?}"))?;
+
+        let preprocessors: Vec<Box<dyn NpoPreprocessor<F>>> = vec![
+            Box::new(Poseidon2Preprocessor),
+            Box::new(RecomposePreprocessor::new(true)),
+            Box::new(StatementPreprocessor::new(schema.clone())),
+        ];
+        let mut air_builders: Vec<Box<dyn NpoAirBuilder<RecursionConfig, 2>>> =
+            poseidon2_air_builders_for_configs::<RecursionConfig, 2>(vec![Poseidon2Config::GOLDILOCKS_D2_W8]);
+        air_builders.extend(recompose_air_builders::<RecursionConfig, 2>(1, true));
+        air_builders.push(Box::new(StatementAirBuilder::<2>::new(schema.clone())));
+        let mut prover = BatchStarkProver::new(config).with_table_packing(TablePacking::new(4, 4).with_min_trace_height(32));
+        prover.register_poseidon2_table::<2>(Poseidon2Config::GOLDILOCKS_D2_W8);
+        prover.register_recompose_table::<2>(true);
+        prover.register_table_prover(Box::new(StatementProver::<2>::new(schema)));
+
+        let prepared = prover
+            .prepare_circuit::<EF, 2>(&circuit, &preprocessors, &air_builders, ConstraintProfile::Standard)
+            .map_err(|e| format!("prepare chain prover: {e:?}"))?;
+
+        Ok(Self { circuit, prepared })
+    }
+
+    pub fn verifier(&self) -> CircuitVerifier<RecursionConfig> {
+        self.prepared.verifier()
+    }
+
+    pub fn prove_step(&self, w: &ChainStepWitness) -> Result<ChainProofNode, String> {
+        let mut parents: Vec<[u8; 32]> = Vec::with_capacity(1 + w.other_parent_links.len());
+        let has_prev = match w.link_prev {
+            Some(prev) => {
+                parents.push(prev);
+                true
+            }
+            None => false,
+        };
+        parents.extend_from_slice(&w.other_parent_links);
+        if parents.len() > MAX_CHAIN_PARENTS {
+            return Err(format!("too many parents: {} > MAX_CHAIN_PARENTS ({})", parents.len(), MAX_CHAIN_PARENTS));
+        }
+        parents.sort();
+        if parents.windows(2).any(|w| w[0] == w[1]) {
+            return Err("duplicate parent link in chain step witness".into());
+        }
+
+        let selected_idx = if let Some(prev) = w.link_prev {
+            Some(parents.iter().position(|p| *p == prev).ok_or_else(|| "selected parent missing from sorted parents".to_string())?)
+        } else {
+            None
+        };
+
+        let stmt = RecursiveChainStatement::from_witness(w);
+        let pub_ef: Vec<EF> = stmt.to_base_fields().into_iter().map(EF::from).collect();
+
+        if w.block_hash_prev.is_some() != has_prev {
+            return Err("selected-parent block hash presence must match selected-parent link presence".into());
+        }
+        if w.depth_new != w.depth_prev.checked_add(1).ok_or_else(|| "chain depth overflow".to_string())? {
+            return Err("chain step depth must increase by exactly one".into());
+        }
+        let mut priv_ef: Vec<EF> = Vec::with_capacity(4 + 16 + MAX_CHAIN_PARENTS * 10 + (MAX_CHAIN_PARENTS - 1) * 9);
+        priv_ef.push(EF::ONE); // active: real block transition
+        priv_ef.push(if has_prev { EF::ONE } else { EF::ZERO });
+        priv_ef.push(EF::from(F::from_u64(parents.len() as u64)));
+        priv_ef.push(EF::from(F::from_u64(w.depth_prev.saturating_sub(1) as u64)));
+
+        for limb in w.block_hash_prev.as_ref().map(bytes32_to_eight_u32_fields).unwrap_or([F::ZERO; 8]) {
+            priv_ef.push(EF::from(limb));
+        }
+        for limb in bytes32_to_eight_u32_fields(&w.block_hash) {
+            priv_ef.push(EF::from(limb));
+        }
+        for p in 0..MAX_CHAIN_PARENTS {
+            if p < parents.len() {
+                for limb in bytes32_to_eight_u32_fields(&parents[p]) {
+                    priv_ef.push(EF::from(limb));
+                }
+            } else {
+                for _ in 0..8 {
+                    priv_ef.push(EF::ZERO);
+                }
+            }
+        }
+        for p in 0..MAX_CHAIN_PARENTS {
+            priv_ef.push(if p < parents.len() { EF::ONE } else { EF::ZERO });
+        }
+        for p in 0..MAX_CHAIN_PARENTS {
+            priv_ef.push(if selected_idx == Some(p) { EF::ONE } else { EF::ZERO });
+        }
+        let mut diff_minus_1_vals: Vec<EF> = Vec::with_capacity(MAX_CHAIN_PARENTS - 1);
+        for p in 1..MAX_CHAIN_PARENTS {
+            if p < parents.len() {
+                let mut found = false;
+                for l in 0..8 {
+                    let a = u32::from_be_bytes(parents[p - 1][l * 4..(l + 1) * 4].try_into().unwrap());
+                    let b = u32::from_be_bytes(parents[p][l * 4..(l + 1) * 4].try_into().unwrap());
+                    if !found && a != b {
+                        debug_assert!(b > a);
+                        priv_ef.push(EF::ONE);
+                        diff_minus_1_vals.push(EF::from(F::from_u64((b - a - 1) as u64)));
+                        found = true;
+                    } else {
+                        priv_ef.push(EF::ZERO);
+                    }
+                }
+                if !found {
+                    return Err("identical adjacent parents after sort".into());
+                }
+            } else {
+                for _ in 0..8 {
+                    priv_ef.push(EF::ZERO);
+                }
+                diff_minus_1_vals.push(EF::ZERO);
+            }
+        }
+        priv_ef.extend(diff_minus_1_vals);
+
+        let mut runner = self.circuit.runner();
+        runner.set_public_inputs(&pub_ef).map_err(|e| format!("set public inputs: {e:?}"))?;
+        runner.set_private_inputs(&priv_ef).map_err(|e| format!("set private inputs: {e:?}"))?;
+        let traces = runner.run().map_err(|e| format!("run chain witness: {e:?}"))?;
+        let proof = self.prepared.prove(&traces).map_err(|e| format!("prove chain leaf: {e:?}"))?;
+
+        Ok(ChainProofNode { proof, statement: stmt, verifier: self.verifier() })
+    }
+
+    /// Prove a zero-step identity transition at an established chain endpoint.
+    ///
+    /// This uses exactly the same prepared circuit and verifier as `prove_step`.
+    /// It is intended for fixed-height recursive padding, not as a block proof.
+    pub fn prove_identity(&self, order_tag: u8, block_hash: [u8; 32], link: [u8; 32], depth: u32) -> Result<ChainProofNode, String> {
+        let statement = RecursiveChainStatement {
+            order_tag,
+            block_hash_start: Some(block_hash),
+            link_start: Some(link),
+            depth_start: depth,
+            block_hash_end: block_hash,
+            link_end: link,
+            depth_end: depth,
+            step_count: 0,
+        };
+
+        statement.validate_canonical()?;
+
+        let pub_ef: Vec<EF> = statement.to_base_fields().into_iter().map(EF::from).collect();
+
+        let mut priv_ef: Vec<EF> = Vec::with_capacity(4 + 16 + MAX_CHAIN_PARENTS * 10 + (MAX_CHAIN_PARENTS - 1) * 9);
+
+        // active, has_prev, n_parents, depth_prev_minus_1
+        for _ in 0..4 {
+            priv_ef.push(EF::ZERO);
+        }
+
+        // Previous block hash witness: unused by identity leaves.
+        for _ in 0..8 {
+            priv_ef.push(EF::ZERO);
+        }
+
+        // Current block hash witness: bound to the unchanged public endpoint.
+        for limb in bytes32_to_eight_u32_fields(&block_hash) {
+            priv_ef.push(EF::from(limb));
+        }
+
+        // Parent hash/link witness slots.
+        for _ in 0..(MAX_CHAIN_PARENTS * 8) {
+            priv_ef.push(EF::ZERO);
+        }
+
+        // Parent-active flags.
+        for _ in 0..MAX_CHAIN_PARENTS {
+            priv_ef.push(EF::ZERO);
+        }
+
+        // Parent-selected flags.
+        for _ in 0..MAX_CHAIN_PARENTS {
+            priv_ef.push(EF::ZERO);
+        }
+
+        // Lexicographic difference selectors.
+        for _ in 0..((MAX_CHAIN_PARENTS - 1) * 8) {
+            priv_ef.push(EF::ZERO);
+        }
+
+        // Lexicographic difference witnesses.
+        for _ in 0..(MAX_CHAIN_PARENTS - 1) {
+            priv_ef.push(EF::ZERO);
+        }
+
+        let mut runner = self.circuit.runner();
+        runner.set_public_inputs(&pub_ef).map_err(|e| format!("set identity public inputs: {e:?}"))?;
+        runner.set_private_inputs(&priv_ef).map_err(|e| format!("set identity private inputs: {e:?}"))?;
+
+        let traces = runner.run().map_err(|e| format!("run identity chain witness: {e:?}"))?;
+
+        let proof = self.prepared.prove(&traces).map_err(|e| format!("prove identity chain leaf: {e:?}"))?;
+
+        Ok(ChainProofNode { proof, statement, verifier: self.verifier() })
+    }
+
+    /// Build an identity segment at a fixed recursive level.
+    ///
+    /// Level 0 is one identity leaf.
+    /// Level 1 is two recursively composed identity leaves.
+    /// Level L represents a zero-transition segment with verifier level L.
+    ///
+    /// The endpoint and real chain step count remain unchanged.
+    pub fn prove_identity_segment(
+        &self,
+        order_tag: u8,
+        block_hash: [u8; 32],
+        link: [u8; 32],
+        depth: u32,
+        level: u8,
+    ) -> Result<ChainProofNode, String> {
+        if level as usize >= CHAIN_FRONTIER_LEVELS {
+            return Err(format!("identity segment level {} exceeds maximum supported level {}", level, CHAIN_FRONTIER_LEVELS - 1));
+        }
+
+        let mut node = self.prove_identity(order_tag, block_hash, link, depth)?;
+
+        for current_level in 0..level {
+            node = compose_two_chain_nodes(&node, &node)
+                .map_err(|error| format!("compose identity segment at level {}: {}", current_level + 1, error))?;
+        }
+
+        node.statement.validate_canonical()?;
+        Ok(node)
+    }
+}
+
+fn checked_chain_step_count(left: u32, right: u32) -> Result<u32, String> {
+    left.checked_add(right).ok_or_else(|| "chain step_count overflow".to_string())
+}
+
+/// Compose two contiguous `ChainProofNode`s into one O(1) proof via in-circuit state transition.
+pub fn compose_two_chain_nodes(left: &ChainProofNode, right: &ChainProofNode) -> Result<ChainProofNode, String> {
+    if left.statement.order_tag != right.statement.order_tag {
+        return Err("order_tag mismatch between left and right chain nodes".into());
+    }
+    if left.statement.block_hash_end != right.statement.block_hash_start.unwrap_or([0u8; 32])
+        || right.statement.block_hash_start.is_none()
+        || left.statement.link_end != right.statement.link_start.unwrap_or([0u8; 32])
+        || right.statement.link_start.is_none()
+        || left.statement.depth_end != right.statement.depth_start
+    {
+        return Err("discontinuity between left.final_state and right.initial_state".into());
+    }
+
+    let layout = chain_transition_layout()?;
+    let output_config = build_chain_recursion_config()?;
+    let backend = FriRecursionBackend::<8, 4, _>::new(Poseidon2Config::GOLDILOCKS_D2_W8).for_extension_degree::<2>();
+
+    let left_stmt = left.statement.to_base_fields();
+    let right_stmt = right.statement.to_base_fields();
+
+    let owner = TrustedPreparedAggregation::<RecursionConfig, RecursionConfig, BatchOnly, BatchOnly, _, 2>::new_state_transition(
+        TrustedPreparedSource::BatchStark { verifier: left.verifier.clone(), proof: &left.proof, statement: &left_stmt },
+        TrustedPreparedSource::BatchStark { verifier: right.verifier.clone(), proof: &right.proof, statement: &right_stmt },
+        output_config,
+        backend,
+        ProveNextLayerParams::default(),
+        layout,
+    )
+    .map_err(|e| format!("prepare state transition: {e:?}"))?;
+
+    let output = owner
+        .prove(
+            TrustedPreparedInput::BatchStark { proof: &left.proof, statement: &left_stmt },
+            TrustedPreparedInput::BatchStark { proof: &right.proof, statement: &right_stmt },
+        )
+        .map_err(|e| format!("prove state transition: {e:?}"))?;
+
+    let combined_stmt = RecursiveChainStatement {
+        order_tag: left.statement.order_tag,
+        block_hash_start: left.statement.block_hash_start,
+        link_start: left.statement.link_start,
+        depth_start: left.statement.depth_start,
+        block_hash_end: right.statement.block_hash_end,
+        link_end: right.statement.link_end,
+        depth_end: right.statement.depth_end,
+        step_count: checked_chain_step_count(left.statement.step_count, right.statement.step_count)?,
+    };
+
+    Ok(ChainProofNode { proof: output.0, statement: combined_stmt, verifier: owner.verifier() })
+}
+
+fn check_contiguous(left: &ChainProofNode, right: &ChainProofNode) -> Result<(), String> {
+    if left.statement.order_tag != right.statement.order_tag {
+        return Err("order_tag mismatch between left and right chain nodes".into());
+    }
+    if left.statement.block_hash_end != right.statement.block_hash_start.unwrap_or([0u8; 32])
+        || right.statement.block_hash_start.is_none()
+        || left.statement.link_end != right.statement.link_start.unwrap_or([0u8; 32])
+        || right.statement.link_start.is_none()
+        || left.statement.depth_end != right.statement.depth_start
+    {
+        return Err("discontinuity between left.final_state and right.initial_state".into());
+    }
+    Ok(())
+}
+
+/// Number of binary levels needed to represent a u32 chain-step count.
+pub const CHAIN_FRONTIER_LEVELS: usize = 32;
+
+/// Bounded binary accumulator for contiguous chain-proof segments.
+///
+/// Slot `i` contains either no segment or one segment containing exactly
+/// `2^i` chain steps. Older segments occupy higher slots; newer segments
+/// occupy lower slots.
+///
+/// This bounds frontier slot count independently of chain length. It does
+/// not, by itself, establish fixed root-verifier identity.
+pub struct ChainProofFrontier {
+    slots: [Option<ChainProofNode>; CHAIN_FRONTIER_LEVELS],
+    step_count: u32,
+}
+
+impl ChainProofFrontier {
+    pub fn new() -> Self {
+        Self { slots: core::array::from_fn(|_| None), step_count: 0 }
+    }
+
+    pub fn step_count(&self) -> u32 {
+        self.step_count
+    }
+
+    pub fn occupied_slots(&self) -> usize {
+        self.slots.iter().filter(|slot| slot.is_some()).count()
+    }
+
+    /// The lowest occupied slot is the most recently accumulated segment.
+    pub fn tip_statement(&self) -> Option<&RecursiveChainStatement> {
+        self.slots.iter().find_map(|slot| slot.as_ref().map(|node| &node.statement))
+    }
+
+    /// Append exactly one newly-proven leaf.
+    ///
+    /// Binary carries combine an older segment on the left with the new
+    /// segment on the right. Failed merges restore all previously occupied
+    /// slots, so an unsuccessful append does not partially mutate the
+    /// frontier.
+    pub fn append(&mut self, node: ChainProofNode) -> Result<(), String> {
+        node.statement.validate_canonical()?;
+
+        if node.statement.step_count != 1 {
+            return Err("frontier append requires exactly one newly-proven leaf".into());
+        }
+
+        if node.statement.depth_start != self.step_count {
+            return Err(format!("frontier depth discontinuity: expected {}, got {}", self.step_count, node.statement.depth_start));
+        }
+
+        if let Some(previous) = self.tip_statement() {
+            if node.statement.order_tag != previous.order_tag
+                || node.statement.block_hash_start != Some(previous.block_hash_end)
+                || node.statement.link_start != Some(previous.link_end)
+                || node.statement.depth_start != previous.depth_end
+            {
+                return Err("frontier append is not contiguous with its current tip".into());
+            }
+        } else if node.statement.depth_start != 0 || node.statement.block_hash_start.is_some() || node.statement.link_start.is_some() {
+            return Err("first frontier leaf must start at the genesis boundary".into());
+        }
+
+        let next_count = self.step_count.checked_add(1).ok_or_else(|| "frontier step count overflow".to_string())?;
+
+        // The appended leaf must carry a valid proof before it enters a slot.
+        node.verify().map_err(|e| format!("frontier leaf verification failed: {e}"))?;
+
+        let mut carry = node;
+        let mut removed: Vec<(usize, ChainProofNode)> = Vec::new();
+
+        for level in 0..CHAIN_FRONTIER_LEVELS {
+            let segment_steps = 1u32 << level;
+
+            if let Some(left) = self.slots[level].as_ref() {
+                if left.statement.step_count != segment_steps || carry.statement.step_count != segment_steps {
+                    for (index, old) in removed {
+                        self.slots[index] = Some(old);
+                    }
+                    return Err(format!("frontier slot {level} has a non-canonical segment size"));
+                }
+
+                let merged = match compose_two_chain_nodes(left, &carry) {
+                    Ok(merged) => merged,
+                    Err(error) => {
+                        for (index, old) in removed {
+                            self.slots[index] = Some(old);
+                        }
+                        return Err(format!("frontier carry failed at level {level}: {error}"));
+                    }
+                };
+
+                let old = self.slots[level].take().ok_or_else(|| "frontier slot changed during carry".to_string())?;
+
+                removed.push((level, old));
+                carry = merged;
+            } else {
+                if carry.statement.step_count != segment_steps {
+                    for (index, old) in removed {
+                        self.slots[index] = Some(old);
+                    }
+                    return Err(format!(
+                        "frontier carry reached level {level} with {} steps, expected {}",
+                        carry.statement.step_count, segment_steps
+                    ));
+                }
+
+                self.slots[level] = Some(carry);
+                self.step_count = next_count;
+                return Ok(());
+            }
+        }
+
+        // A u32 count cannot represent 2^32 steps. Restore the old frontier.
+        for (index, old) in removed {
+            self.slots[index] = Some(old);
+        }
+
+        Err("frontier capacity exhausted at the u32 step-count boundary".into())
+    }
+
+    /// Merge occupied segments from oldest to newest into one root node.
+    pub fn finalize(self) -> Result<ChainProofNode, String> {
+        let expected_steps = self.step_count;
+
+        if expected_steps == 0 {
+            return Err("cannot finalize an empty chain frontier".into());
+        }
+
+        let mut root: Option<ChainProofNode> = None;
+
+        for segment in self.slots.into_iter().rev().flatten() {
+            root = Some(match root {
+                None => segment,
+                Some(left) => compose_two_chain_nodes(&left, &segment)?,
+            });
+        }
+
+        let root = root.ok_or_else(|| "non-empty frontier produced no root".to_string())?;
+
+        if root.statement.step_count != expected_steps {
+            return Err(format!("frontier root count mismatch: expected {expected_steps}, got {}", root.statement.step_count));
+        }
+
+        root.statement.validate_canonical()?;
+        Ok(root)
+    }
+
+    /// Finalize into the canonical 32-level root verifier.
+    ///
+    /// Missing positions are filled with recursively-proven identity
+    /// segments. These do not increase the real chain step count.
+    pub fn finalize_fixed_height(self, prover: &ChainStepProver) -> Result<ChainProofNode, String> {
+        self.finalize_fixed_height_at_height(prover, CHAIN_FRONTIER_LEVELS)
+    }
+
+    /// Internal/testable form of fixed-height finalization.
+    ///
+    /// Production always calls this with height = 32.
+    fn finalize_fixed_height_at_height(self, prover: &ChainStepProver, height: usize) -> Result<ChainProofNode, String> {
+        if height == 0 || height > CHAIN_FRONTIER_LEVELS {
+            return Err(format!("fixed root height must be in 1..={}, got {}", CHAIN_FRONTIER_LEVELS, height));
+        }
+
+        let expected_steps = self.step_count;
+
+        if expected_steps == 0 {
+            return Err("cannot finalize an empty fixed-height chain".into());
+        }
+
+        let tip = self.tip_statement().cloned().ok_or_else(|| "non-empty fixed-height frontier has no tip".to_string())?;
+
+        tip.validate_canonical()?;
+
+        if tip.depth_end != expected_steps {
+            return Err(format!("frontier tip depth/count mismatch: depth={}, count={}", tip.depth_end, expected_steps));
+        }
+
+        let capacity = 1u64 << height;
+
+        if u64::from(expected_steps) > capacity {
+            return Err(format!("chain length {} exceeds fixed-height capacity {}", expected_steps, capacity));
+        }
+
+        let padding_levels = fixed_height_padding_levels(expected_steps, height)?;
+
+        // Extract real frontier segments from oldest to newest.
+        let ChainProofFrontier { slots, step_count: _ } = self;
+
+        let mut real_segments: Vec<(u64, usize, ChainProofNode)> = Vec::new();
+        let mut real_cursor = 0u64;
+
+        for (level, slot) in slots.into_iter().enumerate().rev() {
+            let Some(node) = slot else {
+                continue;
+            };
+
+            if level > height {
+                return Err(format!("frontier segment level {} exceeds root height {}", level, height));
+            }
+
+            let segment_size = 1u64 << level;
+
+            if real_cursor % segment_size != 0 {
+                return Err(format!("real frontier segment at level {} is not canonically aligned", level));
+            }
+
+            node.statement.validate_canonical()?;
+
+            if u64::from(node.statement.step_count) != segment_size {
+                return Err(format!(
+                    "frontier slot {} contains {} steps; expected {}",
+                    level, node.statement.step_count, segment_size
+                ));
+            }
+
+            real_segments.push((real_cursor, level, node));
+            real_cursor = real_cursor.checked_add(segment_size).ok_or_else(|| "real frontier position overflow".to_string())?;
+        }
+
+        if real_cursor != u64::from(expected_steps) {
+            return Err(format!("frontier segments cover {} steps; expected {}", real_cursor, expected_steps));
+        }
+
+        // All non-root levels must have a canonical identity verifier pin.
+        // At least height-1 is needed for the final V(height-1) -> V(height)
+        // composition.
+        let max_real_level = real_segments.iter().map(|(_, level, _)| *level).max().unwrap_or(0);
+
+        let max_padding_level = padding_levels.iter().copied().max().unwrap_or(0);
+
+        let max_identity_level = max_real_level.max(max_padding_level).max(height.saturating_sub(1));
+
+        // Build one canonical identity proof at every required level:
+        //
+        // I0 = identity leaf
+        // I1 = compose(I0, I0)
+        // I2 = compose(I1, I1)
+        // ...
+        //
+        // This also gives the canonical verifier artifact for each level.
+        let mut identity_nodes: Vec<ChainProofNode> = Vec::with_capacity(max_identity_level + 1);
+
+        identity_nodes.push(
+            prover
+                .prove_identity(tip.order_tag, tip.block_hash_end, tip.link_end, tip.depth_end)
+                .map_err(|e| format!("prove fixed-root identity leaf: {e}"))?,
+        );
+
+        for level in 0..max_identity_level {
+            let previous = &identity_nodes[level];
+
+            let next = compose_two_chain_nodes(previous, previous)
+                .map_err(|e| format!("build canonical identity verifier level {}: {}", level + 1, e))?;
+
+            if next.statement.step_count != 0
+                || next.statement.depth_start != tip.depth_end
+                || next.statement.depth_end != tip.depth_end
+                || next.statement.block_hash_start != Some(tip.block_hash_end)
+                || next.statement.block_hash_end != tip.block_hash_end
+                || next.statement.link_start != Some(tip.link_end)
+                || next.statement.link_end != tip.link_end
+            {
+                return Err(format!("identity segment level {} changed its endpoint", level + 1));
+            }
+
+            identity_nodes.push(next);
+        }
+
+        let identity_pins: Vec<Vec<u8>> = identity_nodes
+            .iter()
+            .enumerate()
+            .map(|(level, node)| {
+                node.export_verifier_artifact().map_err(|e| format!("export identity verifier level {}: {}", level, e))
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+
+        let mut reusable_identity_nodes: Vec<Option<ChainProofNode>> = identity_nodes.into_iter().map(Some).collect();
+
+        // The stack contains contiguous, aligned tree segments:
+        // (start_position, tree_level, proof_node).
+        let mut stack: Vec<(u64, usize, ChainProofNode)> = Vec::new();
+
+        // First place the real selected-chain prefix.
+        for (start, level, node) in real_segments {
+            push_fixed_height_segment(&mut stack, start, level, node, &identity_pins, height)?;
+        }
+
+        // Then fill the suffix with canonical identity subtrees.
+        // The greedy aligned decomposition ensures every merge combines
+        // actual siblings in the fixed binary tree.
+        let mut padding_cursor = u64::from(expected_steps);
+
+        for level in padding_levels {
+            let identity = reusable_identity_nodes
+                .get_mut(level)
+                .and_then(Option::take)
+                .ok_or_else(|| format!("identity subtree at level {} is missing or reused", level))?;
+
+            let segment_size = 1u64 << level;
+
+            push_fixed_height_segment(&mut stack, padding_cursor, level, identity, &identity_pins, height)?;
+
+            padding_cursor =
+                padding_cursor.checked_add(segment_size).ok_or_else(|| "identity padding position overflow".to_string())?;
+        }
+
+        if padding_cursor != capacity {
+            return Err(format!("fixed-height padding ended at {}, expected {}", padding_cursor, capacity));
+        }
+
+        if stack.len() != 1 {
+            return Err(format!("fixed-height tree produced {} remaining segments instead of one", stack.len()));
+        }
+
+        let (root_start, root_level, root) = stack.pop().ok_or_else(|| "fixed-height root stack is empty".to_string())?;
+
+        if root_start != 0 || root_level != height {
+            return Err(format!("fixed-height root has position/level ({}, {}), expected (0, {})", root_start, root_level, height));
+        }
+
+        // The proof statement contains only real blocks. Identity padding
+        // must not affect the public block count or endpoint.
+        if root.statement.step_count != expected_steps
+            || root.statement.depth_start != 0
+            || root.statement.block_hash_start.is_some()
+            || root.statement.link_start.is_some()
+            || root.statement.block_hash_end != tip.block_hash_end
+            || root.statement.link_end != tip.link_end
+            || root.statement.depth_end != tip.depth_end
+        {
+            return Err("fixed-height root changed the real chain statement".into());
+        }
+
+        root.statement.validate_canonical()?;
+        root.verify().map_err(|e| format!("verify fixed-height root: {e}"))?;
+
+        Ok(root)
+    }
+}
+
+impl Default for ChainProofFrontier {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+/// Greedy, aligned decomposition of the identity suffix.
+///
+/// Every returned level is strictly increasing. For each entry:
+/// - the segment starts at an aligned position;
+/// - its size is exactly 2^level;
+/// - all segments together cover [step_count, 2^height).
+fn fixed_height_padding_levels(step_count: u32, height: usize) -> Result<Vec<usize>, String> {
+    if height == 0 || height > CHAIN_FRONTIER_LEVELS {
+        return Err(format!("invalid fixed-height padding height: {}", height));
+    }
+
+    if step_count == 0 {
+        return Err("fixed-height padding requires a non-empty real chain".into());
+    }
+
+    let capacity = 1u64 << height;
+    let mut cursor = u64::from(step_count);
+
+    if cursor > capacity {
+        return Err(format!("step count {} exceeds capacity {}", step_count, capacity));
+    }
+
+    let mut levels = Vec::new();
+
+    while cursor < capacity {
+        let remaining = capacity - cursor;
+
+        // Largest power of two that fits in the remaining suffix.
+        let max_fit = (u64::BITS - 1 - remaining.leading_zeros()) as usize;
+
+        // Largest power of two aligned at the current position.
+        let alignment = cursor.trailing_zeros() as usize;
+
+        let level = alignment.min(max_fit).min(height - 1);
+        let size = 1u64 << level;
+
+        if cursor % size != 0 || size > remaining {
+            return Err("internal fixed-height padding alignment failure".into());
+        }
+
+        if levels.last().map(|previous| *previous >= level).unwrap_or(false) {
+            return Err("fixed-height padding levels are not strictly increasing".into());
+        }
+
+        levels.push(level);
+        cursor += size;
+    }
+
+    if cursor != capacity {
+        return Err("fixed-height padding failed to cover the suffix".into());
+    }
+
+    Ok(levels)
+}
+
+/// Push a canonically-positioned segment and merge all available siblings.
+///
+/// Every input segment's verifier must equal the canonical identity verifier
+/// for its level. Every intermediate output below the final root is checked
+/// against the corresponding canonical verifier pin.
+fn push_fixed_height_segment(
+    stack: &mut Vec<(u64, usize, ChainProofNode)>,
+    mut start: u64,
+    mut level: usize,
+    mut carry: ChainProofNode,
+    expected_pins: &[Vec<u8>],
+    height: usize,
+) -> Result<(), String> {
+    if level > height {
+        return Err(format!("segment level {} exceeds fixed root height {}", level, height));
+    }
+
+    let segment_size = 1u64 << level;
+
+    if start % segment_size != 0 {
+        return Err(format!("segment start {} is not aligned to level {}", start, level));
+    }
+
+    let actual_pin = carry.export_verifier_artifact()?;
+    let expected_pin = expected_pins.get(level).ok_or_else(|| format!("missing canonical verifier pin for level {}", level))?;
+
+    if &actual_pin != expected_pin {
+        return Err(format!("segment verifier identity mismatch at level {}", level));
+    }
+
+    loop {
+        let Some((left_start, left_level)) = stack.last().map(|(s, l, _)| (*s, *l)) else {
+            break;
+        };
+
+        if left_level != level {
+            break;
+        }
+
+        let left_size = 1u64 << level;
+
+        if left_start.checked_add(left_size) != Some(start) {
+            break;
+        }
+
+        if level >= height {
+            return Err("fixed-height merge would exceed root height".into());
+        }
+
+        let parent_size = 1u64 << (level + 1);
+
+        if left_start % parent_size != 0 {
+            return Err(format!("non-sibling segments attempted to merge at level {}", level));
+        }
+
+        let (_, _, left) = stack.pop().ok_or_else(|| "fixed-height stack changed during merge".to_string())?;
+
+        let merged = compose_two_chain_nodes(&left, &carry).map_err(|e| format!("fixed-height merge at level {}: {}", level, e))?;
+
+        level += 1;
+        start = left_start;
+        carry = merged;
+
+        // The final root is V(height). Its identity is determined by the
+        // canonical pair of V(height-1) child verifiers and is checked by
+        // the cross-length regression below.
+        match expected_pins.get(level) {
+            Some(expected) => {
+                let actual = carry.export_verifier_artifact()?;
+                if &actual != expected {
+                    return Err(format!("recursive verifier identity mismatch at level {}", level));
+                }
+            }
+            None if level == height => {}
+            None => {
+                return Err(format!("missing verifier identity checkpoint at intermediate level {}", level));
+            }
+        }
+    }
+
+    // The unmerged stack must still be a contiguous prefix.
+    if let Some((previous_start, previous_level, _)) = stack.last() {
+        let previous_end =
+            previous_start.checked_add(1u64 << previous_level).ok_or_else(|| "fixed-height stack position overflow".to_string())?;
+
+        if previous_end != start {
+            return Err(format!("fixed-height segments are not contiguous: previous_end={}, next_start={}", previous_end, start));
+        }
+    }
+
+    stack.push((start, level, carry));
+    Ok(())
+}
+
+/// Fold a non-empty contiguous sequence of `ChainProofNode`s into a single O(1) root proof.
+///
+/// Reuses the compiled `TrustedPreparedAggregation` across pairs within each layer that share
+/// the same `(left_verifier, right_verifier)` shape, reducing setup work from O(N) to O(log N).
+pub fn fold_chain_nodes(mut nodes: Vec<ChainProofNode>) -> Result<ChainProofNode, String> {
+    if nodes.is_empty() {
+        return Err("cannot fold empty chain nodes".into());
+    }
+    let layout = chain_transition_layout()?;
+
+    while nodes.len() > 1 {
+        let mut next_layer = Vec::with_capacity((nodes.len() + 1) / 2);
+        let mut cached_key: Option<(Vec<u8>, Vec<u8>)> = None;
+        let mut cached_owner: Option<
+            TrustedPreparedAggregation<'static, 'static, RecursionConfig, RecursionConfig, BatchOnly, BatchOnly, _, 2>,
+        > = None;
+
+        let mut iter = nodes.into_iter();
+        while let Some(left) = iter.next() {
+            if let Some(right) = iter.next() {
+                check_contiguous(&left, &right)?;
+                let left_vk = left.export_verifier_artifact()?;
+                let right_vk = right.export_verifier_artifact()?;
+                let left_stmt = left.statement.to_base_fields();
+                let right_stmt = right.statement.to_base_fields();
+
+                let same_shape = cached_key.as_ref().map(|(lk, rk)| *lk == left_vk && *rk == right_vk).unwrap_or(false);
+
+                if !same_shape {
+                    let output_config = build_chain_recursion_config()?;
+                    let backend = FriRecursionBackend::<8, 4, _>::new(Poseidon2Config::GOLDILOCKS_D2_W8).for_extension_degree::<2>();
+                    let owner = TrustedPreparedAggregation::<
+                        RecursionConfig,
+                        RecursionConfig,
+                        BatchOnly,
+                        BatchOnly,
+                        _,
+                        2,
+                    >::new_state_transition(
+                        TrustedPreparedSource::BatchStark {
+                            verifier: left.verifier.clone(),
+                            proof: &left.proof,
+                            statement: &left_stmt,
+                        },
+                        TrustedPreparedSource::BatchStark {
+                            verifier: right.verifier.clone(),
+                            proof: &right.proof,
+                            statement: &right_stmt,
+                        },
+                        output_config,
+                        backend,
+                        ProveNextLayerParams::default(),
+                        layout.clone(),
+                    )
+                    .map_err(|e| format!("prepare state transition: {e:?}"))?;
+                    cached_key = Some((left_vk, right_vk));
+                    cached_owner = Some(owner);
+                }
+
+                let owner = cached_owner.as_ref().expect("cached aggregator");
+                let output = owner
+                    .prove(
+                        TrustedPreparedInput::BatchStark { proof: &left.proof, statement: &left_stmt },
+                        TrustedPreparedInput::BatchStark { proof: &right.proof, statement: &right_stmt },
+                    )
+                    .map_err(|e| format!("prove state transition: {e:?}"))?;
+
+                let combined_stmt = RecursiveChainStatement {
+                    order_tag: left.statement.order_tag,
+                    block_hash_start: left.statement.block_hash_start,
+                    link_start: left.statement.link_start,
+                    depth_start: left.statement.depth_start,
+                    block_hash_end: right.statement.block_hash_end,
+                    link_end: right.statement.link_end,
+                    depth_end: right.statement.depth_end,
+                    step_count: checked_chain_step_count(left.statement.step_count, right.statement.step_count)?,
+                };
+
+                next_layer.push(ChainProofNode { proof: output.0, statement: combined_stmt, verifier: owner.verifier() });
+            } else {
+                // Odd trailing node carries directly to next round without duplicate padding
+                next_layer.push(left);
+            }
+        }
+        nodes = next_layer;
+    }
+    Ok(nodes.pop().expect("non-empty"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn chain_proof_archive_rejects_legacy_or_unknown_bytes() {
+        assert!(ChainProofArchive::from_bytes(b"legacy-chain-proof-blob").is_err());
+        assert!(ChainProofArchive::from_bytes(b"SAHYRCP1broken").is_err());
+        assert!(!is_chain_proof_archive(b"legacy-chain-proof-blob"));
+    }
+
+    #[test]
+    fn bounded_frontier_appends_and_finalizes_five_steps() {
+        let prover = ChainStepProver::new().expect("initialize chain step prover");
+        let mut frontier = ChainProofFrontier::new();
+        let mut previous = None;
+
+        for index in 1u8..=5 {
+            let witness = make_step(7, [index; 32], previous, &[]);
+            let node = prover.prove_step(&witness).expect("prove frontier leaf");
+
+            previous = Some((witness.block_hash, witness.link_new, witness.depth_new));
+
+            frontier.append(node).expect("append contiguous frontier leaf");
+        }
+
+        assert_eq!(frontier.step_count(), 5);
+        assert_eq!(frontier.occupied_slots(), 2);
+        assert_eq!(frontier.tip_statement().map(|statement| statement.depth_end), Some(5));
+
+        let root = frontier.finalize().expect("finalize bounded frontier");
+        root.verify().expect("verify bounded frontier root");
+
+        assert_eq!(root.statement.step_count, 5);
+        assert_eq!(root.statement.depth_start, 0);
+        assert_eq!(root.statement.depth_end, 5);
+    }
+
+    #[test]
+    fn identity_leaf_proves_zero_step_and_preserves_endpoint() {
+        let prover = ChainStepProver::new().expect("initialize chain step prover");
+
+        let block_hash = [0x31u8; 32];
+        let link = sahyadri_smt::hash_chain_link(7, &block_hash, &[]);
+        let node = prover.prove_identity(7, block_hash, link, 4).expect("prove identity leaf");
+
+        node.verify().expect("verify identity leaf");
+
+        assert_eq!(node.statement.step_count, 0);
+        assert_eq!(node.statement.depth_start, 4);
+        assert_eq!(node.statement.depth_end, 4);
+        assert_eq!(node.statement.block_hash_start, Some(block_hash));
+        assert_eq!(node.statement.block_hash_end, block_hash);
+        assert_eq!(node.statement.link_start, Some(link));
+        assert_eq!(node.statement.link_end, link);
+
+        let mut tampered = node;
+        tampered.statement.link_end[0] ^= 1;
+        assert!(tampered.verify().is_err(), "a changed identity endpoint must not verify");
+    }
+
+    #[test]
+    fn identity_segment_recurses_without_advancing_chain() {
+        let prover = ChainStepProver::new().expect("initialize chain step prover");
+
+        let block_hash = [0x41u8; 32];
+        let link = sahyadri_smt::hash_chain_link(7, &block_hash, &[]);
+
+        let segment = prover.prove_identity_segment(7, block_hash, link, 9, 1).expect("build level-one identity segment");
+
+        segment.verify().expect("verify recursive identity segment");
+
+        assert_eq!(segment.statement.step_count, 0);
+        assert_eq!(segment.statement.depth_start, 9);
+        assert_eq!(segment.statement.depth_end, 9);
+        assert_eq!(segment.statement.block_hash_start, Some(block_hash));
+        assert_eq!(segment.statement.block_hash_end, block_hash);
+        assert_eq!(segment.statement.link_start, Some(link));
+        assert_eq!(segment.statement.link_end, link);
+
+        let mut tampered = segment;
+        tampered.statement.depth_end = 10;
+        assert!(tampered.verify().is_err(), "identity recursion must reject a changed depth");
+    }
+
+    #[test]
+    fn fixed_height_padding_plan_is_canonical() {
+        assert_eq!(fixed_height_padding_levels(1, 3).unwrap(), vec![0, 1, 2]);
+        assert_eq!(fixed_height_padding_levels(3, 3).unwrap(), vec![0, 2]);
+        assert_eq!(fixed_height_padding_levels(5, 3).unwrap(), vec![0, 1]);
+        assert_eq!(fixed_height_padding_levels(7, 3).unwrap(), vec![0]);
+        assert_eq!(fixed_height_padding_levels(8, 3).unwrap(), Vec::<usize>::new());
+
+        assert_eq!(fixed_height_padding_levels(u32::MAX, 32).unwrap(), vec![0]);
+
+        for (count, height) in [(1u32, 3usize), (3, 3), (5, 3), (7, 3), (8, 3), (1, 32), (5, 32), (12345, 32), (u32::MAX, 32)] {
+            let levels = fixed_height_padding_levels(count, height).unwrap();
+            let capacity = 1u64 << height;
+            let mut cursor = u64::from(count);
+
+            for level in levels {
+                let size = 1u64 << level;
+                assert_eq!(cursor % size, 0, "unaligned padding segment");
+                cursor += size;
+            }
+
+            assert_eq!(cursor, capacity, "padding did not cover the fixed tree");
+        }
+
+        assert!(fixed_height_padding_levels(0, 32).is_err());
+        assert!(fixed_height_padding_levels(9, 3).is_err());
+        assert!(fixed_height_padding_levels(1, 0).is_err());
+        assert!(fixed_height_padding_levels(1, 33).is_err());
+    }
+
+    /// Expensive recursive regression. Run manually:
+    /// cargo test -p sahyadri-plonky3 fixed_height_roots_have_same_verifier -- --ignored --nocapture
+    #[test]
+    #[ignore = "CPU-heavy recursive verifier-equivalence test"]
+    fn fixed_height_roots_have_same_verifier_for_different_chain_lengths() {
+        let prover = ChainStepProver::new().expect("initialize fixed-height prover");
+
+        let mut first_pin: Option<Vec<u8>> = None;
+        let mut proof_sizes: Vec<usize> = Vec::new();
+
+        for length in [1usize, 3, 5] {
+            let mut frontier = ChainProofFrontier::new();
+            let mut previous: Option<([u8; 32], [u8; 32], u32)> = None;
+
+            for index in 1..=length {
+                let block_hash = [index as u8; 32];
+                let witness = make_step(7, block_hash, previous, &[]);
+
+                previous = Some((witness.block_hash, witness.link_new, witness.depth_new));
+
+                let leaf = prover.prove_step(&witness).expect("prove real chain leaf");
+
+                frontier.append(leaf).expect("append leaf to frontier");
+            }
+
+            let root = frontier.finalize_fixed_height_at_height(&prover, 3).expect("build fixed-height V3 root");
+
+            root.verify().expect("verify fixed-height root");
+
+            assert_eq!(root.statement.step_count, length as u32);
+            assert_eq!(root.statement.depth_start, 0);
+            assert_eq!(root.statement.depth_end, length as u32);
+
+            let pin = root.export_verifier_artifact().expect("export fixed-height root verifier");
+
+            let proof_size = bincode::serialize(&root.proof).expect("serialize fixed-height proof").len();
+
+            if let Some(first) = first_pin.as_ref() {
+                assert_eq!(first, &pin, "fixed-height root verifier changed at chain length {}", length);
+            } else {
+                first_pin = Some(pin);
+            }
+
+            proof_sizes.push(proof_size);
+
+            assert!(proof_size <= 1_048_576, "fixed-height proof exceeded 1 MiB at chain length {}: {} bytes", length, proof_size);
+
+            println!(
+                "FIXED_HEIGHT_ROOT: height=3 chain_steps={} verifier_bytes={} proof_bytes={}",
+                length,
+                first_pin.as_ref().map(|p| p.len()).unwrap_or(0),
+                proof_size
+            );
+        }
+
+        let min_proof_size = *proof_sizes.iter().min().expect("at least one proof size");
+        let max_proof_size = *proof_sizes.iter().max().expect("at least one proof size");
+        let proof_size_spread = max_proof_size - min_proof_size;
+
+        assert!(
+            proof_size_spread <= 16 * 1024,
+            "fixed-height proof-size spread exceeded 16 KiB: min={} max={} spread={}",
+            min_proof_size,
+            max_proof_size,
+            proof_size_spread
+        );
+
+        println!(
+            "FIXED_HEIGHT_SIZE_BOUND: height=3 samples={} min={} max={} spread={} max_bound=1048576",
+            proof_sizes.len(),
+            min_proof_size,
+            max_proof_size,
+            proof_size_spread
+        );
+    }
+
+    #[test]
+    fn step_count_addition_rejects_overflow() {
+        assert_eq!(checked_chain_step_count(7, 9).unwrap(), 16);
+        assert!(checked_chain_step_count(u32::MAX, 1).is_err());
+    }
+
+    fn make_step(tag: u8, blk: [u8; 32], prev: Option<([u8; 32], [u8; 32], u32)>, others: &[[u8; 32]]) -> ChainStepWitness {
+        let (block_hash_prev, link_prev, depth_prev) = match prev {
+            Some((h, l, d)) => (Some(h), Some(l), d),
+            None => (None, None, 0),
+        };
+        let mut all_parents = Vec::with_capacity(1 + others.len());
+        if let Some(l) = link_prev {
+            all_parents.push(l);
+        }
+        all_parents.extend_from_slice(others);
+        let link_new = sahyadri_smt::hash_chain_link(tag, &blk, &all_parents);
+        ChainStepWitness {
+            order_tag: tag,
+            block_hash: blk,
+            block_hash_prev,
+            link_prev,
+            link_new,
+            depth_prev,
+            depth_new: depth_prev + 1,
+            other_parent_links: others.to_vec(),
+        }
+    }
+
+    #[test]
+    fn recursive_chain_fold_matches_oracle_and_stays_o1() {
+        let prover = ChainStepProver::new().expect("ChainStepProver::new");
+        let side_branch = sahyadri_smt::hash_chain_link(1, &[99u8; 32], &[]);
+
+        // Build 4 selected-chain blocks (including a merged parallel parent on block 2)
+        let w1 = make_step(1, [1u8; 32], None, &[]);
+        let w2 = make_step(1, [2u8; 32], Some((w1.block_hash, w1.link_new, w1.depth_new)), &[side_branch]);
+        let w3 = make_step(1, [3u8; 32], Some((w2.block_hash, w2.link_new, w2.depth_new)), &[]);
+        let w4 = make_step(1, [4u8; 32], Some((w3.block_hash, w3.link_new, w3.depth_new)), &[]);
+
+        let n1 = prover.prove_step(&w1).expect("prove w1");
+        let n2 = prover.prove_step(&w2).expect("prove w2");
+        let n3 = prover.prove_step(&w3).expect("prove w3");
+        let n4 = prover.prove_step(&w4).expect("prove w4");
+
+        let leaf_size = bincode::serialize(&n1.proof).unwrap().len();
+        n1.verify().expect("verify leaf n1");
+
+        // Fold 2 blocks -> O(1) intermediate root
+        let root_2 = compose_two_chain_nodes(&n1, &n2).expect("fold 2");
+        root_2.verify().expect("verify root_2");
+        let size_2 = bincode::serialize(&root_2.proof).unwrap().len();
+
+        // Fold 4 blocks -> O(1) final root
+        let root_4 = fold_chain_nodes(vec![n1, n2, n3, n4]).expect("fold 4");
+        root_4.verify().expect("verify root_4");
+        let size_4 = bincode::serialize(&root_4.proof).unwrap().len();
+
+        assert_eq!(root_4.statement.link_start, None);
+        assert_eq!(root_4.statement.depth_start, 0);
+        assert_eq!(root_4.statement.link_end, w4.link_new);
+        assert_eq!(root_4.statement.block_hash_end, w4.block_hash);
+        assert_eq!(root_4.statement.depth_end, 4);
+        assert_eq!(root_4.statement.step_count, 4);
+
+        // O(1) constant proof size: 4-block root stays within constant band (not 2x growth)
+        let diff = size_2.abs_diff(size_4);
+        assert!(
+            diff <= 16 * 1024 && size_4 < size_2 + 16 * 1024,
+            "folded root proof size must stay O(1): size_2={size_2}, size_4={size_4}"
+        );
+        println!("O(1) chain recursion OK: leaf={} B, 2-block root={} B, 4-block root={} B", leaf_size, size_2, size_4);
+
+        // Tampering with link_end must fail verification
+        let mut tampered = root_4;
+        tampered.statement.link_end[0] ^= 1;
+        assert!(tampered.verify().is_err());
+    }
+
+    #[test]
+    fn noncanonical_selected_parent_limb_is_rejected() {
+        let prover = ChainStepProver::new().expect("ChainStepProver::new");
+
+        // Goldilocks modulus itself: hi=0xffff_ffff, lo=1.
+        // Reconstructing this pair in the field aliases to zero.
+        const GOLDILOCKS_P: u64 = 0xffff_ffff_0000_0001;
+
+        let mut bad_parent = [0u8; 32];
+        bad_parent[..8].copy_from_slice(&GOLDILOCKS_P.to_le_bytes());
+
+        let block_hash = [0x42u8; 32];
+        let link_new = sahyadri_smt::hash_chain_link(1, &block_hash, &[bad_parent]);
+
+        let witness = ChainStepWitness {
+            order_tag: 1,
+            block_hash,
+            block_hash_prev: Some([0x24u8; 32]),
+            link_prev: Some(bad_parent),
+            link_new,
+            depth_prev: 1,
+            depth_new: 2,
+            other_parent_links: Vec::new(),
+        };
+
+        assert!(prover.prove_step(&witness).is_err(), "non-canonical selected-parent Goldilocks limb must be rejected");
+    }
+
+    #[test]
+    fn duplicate_and_unsorted_parents_rejected() {
+        let prover = ChainStepProver::new().expect("ChainStepProver::new");
+        let w1 = make_step(1, [1u8; 32], None, &[]);
+        // Duplicate parent (same as link_prev) must be rejected
+        let dup = make_step(1, [2u8; 32], Some((w1.block_hash, w1.link_new, w1.depth_new)), &[w1.link_new]);
+        assert!(prover.prove_step(&dup).is_err());
+
+        // 3 distinct parents (tests multi-pair strict ordering in-circuit)
+        let s1 = sahyadri_smt::hash_chain_link(1, &[0xAAu8; 32], &[]);
+        let s2 = sahyadri_smt::hash_chain_link(1, &[0x55u8; 32], &[]);
+        let multi = make_step(1, [3u8; 32], Some((w1.block_hash, w1.link_new, w1.depth_new)), &[s1, s2]);
+        let node = prover.prove_step(&multi).expect("3-parent step proves");
+        node.verify().expect("3-parent step verifies");
+    }
+
+    #[test]
+    fn reports_root_verifier_pin_across_chain_lengths() {
+        let prover = ChainStepProver::new().expect("ChainStepProver::new");
+
+        let mut first_pin: Option<Vec<u8>> = None;
+
+        // Odd/even lengths and an additional recursion layer.
+        for len in [3usize, 4, 5] {
+            let mut nodes = Vec::with_capacity(len);
+            let mut previous: Option<([u8; 32], [u8; 32], u32)> = None;
+
+            for index in 0..len {
+                let block_hash = [(index + 1) as u8; 32];
+                let witness = make_step(1, block_hash, previous, &[]);
+
+                previous = Some((witness.block_hash, witness.link_new, witness.depth_new));
+
+                nodes.push(prover.prove_step(&witness).expect("prove selected-chain step"));
+            }
+
+            let root = fold_chain_nodes(nodes).expect("fold selected-chain nodes");
+            root.verify().expect("verify folded root");
+
+            let pin = root.export_verifier_artifact().expect("export root verifier");
+
+            let same_as_first = first_pin.as_ref().map(|first| first == &pin).unwrap_or(true);
+
+            println!("O1_PIN_CHECK: chain_steps={} verifier_bytes={} same_as_first={}", len, pin.len(), same_as_first);
+
+            if first_pin.is_none() {
+                first_pin = Some(pin);
+            }
+        }
+    }
+
+    #[test]
+    fn wire_roundtrip_pinned_verifier_and_odd_fold() {
+        let prover = ChainStepProver::new().expect("ChainStepProver::new");
+        let w1 = make_step(1, [11u8; 32], None, &[]);
+        let w2 = make_step(1, [22u8; 32], Some((w1.block_hash, w1.link_new, w1.depth_new)), &[]);
+        let w3 = make_step(1, [33u8; 32], Some((w2.block_hash, w2.link_new, w2.depth_new)), &[]);
+
+        let n1 = prover.prove_step(&w1).expect("prove w1");
+        let n2 = prover.prove_step(&w2).expect("prove w2");
+        let n3 = prover.prove_step(&w3).expect("prove w3");
+
+        let leaf_pin = n1.export_verifier_artifact().expect("leaf verifier pin");
+
+        // Odd 3-block fold: (n1+n2) then ((n1+n2)+n3)
+        let root_3 = fold_chain_nodes(vec![n1, n2, n3]).expect("fold 3");
+        assert_eq!(root_3.statement.step_count, 3);
+        assert_eq!(root_3.statement.depth_end, 3);
+        assert_eq!(root_3.statement.link_end, w3.link_new);
+        assert_eq!(root_3.statement.block_hash_end, w3.block_hash);
+
+        let root_pin = root_3.export_verifier_artifact().expect("root verifier pin");
+        let wire = root_3.to_wire().expect("to_wire");
+        let wire_bytes = wire.to_bytes();
+        let decoded = ChainProofWire::from_bytes(&wire_bytes).expect("from_bytes");
+
+        // Valid verification against pinned root verifier
+        decoded.verify_against_pinned(&root_pin).expect("pinned root verify");
+
+        // Wrong pin (e.g., leaf verifier pin instead of root pin) must be rejected
+        assert!(decoded.verify_against_pinned(&leaf_pin).is_err());
+
+        // Candidate verifier mismatch against pin must be rejected before dispatch
+        assert!(decoded.verify_with_candidate_verifier(&leaf_pin, &root_pin).is_err());
+
+        // Tampered statement must fail pinned verification
+        let mut tampered = decoded.clone();
+        tampered.statement.step_count = 4;
+        assert!(tampered.verify_against_pinned(&root_pin).is_err());
+
+        let mut wrong_tip = decoded.clone();
+        wrong_tip.statement.block_hash_end[0] ^= 1;
+        assert!(wrong_tip.verify_against_pinned(&root_pin).is_err());
+
+        println!("Pinned wire O(1) proof OK: wire={} B, verifier_pin={} B", wire_bytes.len(), root_pin.len());
+    }
+    #[test]
+    fn archive_restart_append_checks_pins_and_continuity() {
+        let prover = ChainStepProver::new().expect("ChainStepProver::new");
+        let first_witness = make_step(1, [0x51; 32], None, &[]);
+        let second_witness =
+            make_step(1, [0x52; 32], Some((first_witness.block_hash, first_witness.link_new, first_witness.depth_new)), &[]);
+
+        let first_leaf = prover.prove_step(&first_witness).expect("prove first leaf");
+        let second_leaf = prover.prove_step(&second_witness).expect("prove second leaf");
+
+        // Reload the persisted root before appending, as a restarted node would.
+        let first_archive = ChainProofArchive::from_node(&first_leaf).expect("archive first leaf");
+        let persisted = first_archive.to_bytes().expect("serialize first archive");
+        let restored = ChainProofArchive::from_bytes(&persisted).expect("restore first archive");
+        restored.verify_self_consistency().expect("restored root is self-consistent");
+
+        let previous_pin = restored.verifier_artifact.clone();
+        let leaf_pin = second_leaf.export_verifier_artifact().expect("export leaf verifier");
+
+        // A mismatched previous-root pin must be rejected before recursive proving.
+        let mut wrong_previous_pin = previous_pin.clone();
+        wrong_previous_pin[0] ^= 0x01;
+        assert!(restored.append_segment(&second_leaf, &wrong_previous_pin, &leaf_pin).is_err());
+
+        // A mismatched leaf pin must also be rejected before recursive proving.
+        let mut wrong_leaf_pin = leaf_pin.clone();
+        wrong_leaf_pin[0] ^= 0x01;
+        assert!(restored.append_segment(&second_leaf, &previous_pin, &wrong_leaf_pin).is_err());
+
+        let appended = restored.append_segment(&second_leaf, &previous_pin, &leaf_pin).expect("append after archive reload");
+        appended.verify_self_consistency().expect("verify appended root");
+        assert_eq!(appended.wire.statement.step_count, 2);
+        assert_eq!(appended.wire.statement.block_hash_start, first_leaf.statement.block_hash_start);
+        assert_eq!(appended.wire.statement.block_hash_end, second_witness.block_hash);
+        assert_eq!(appended.wire.statement.link_end, second_witness.link_new);
+        assert_eq!(appended.wire.statement.depth_end, 2);
+
+        // A statement from another selected-parent path must be rejected by
+        // the continuity preflight before the recursive aggregation is built.
+        let mut discontinuous_statement = second_leaf.statement.clone();
+        discontinuous_statement.block_hash_start = Some([0x77; 32]);
+        assert!(check_statement_contiguous(&restored.wire.statement, &discontinuous_statement,).is_err());
+    }
+    #[test]
+    fn archive_incremental_three_steps_survive_two_restarts() {
+        let prover = ChainStepProver::new().expect("ChainStepProver::new");
+        let w1 = make_step(1, [0x61; 32], None, &[]);
+        let w2 = make_step(1, [0x62; 32], Some((w1.block_hash, w1.link_new, w1.depth_new)), &[]);
+        let w3 = make_step(1, [0x63; 32], Some((w2.block_hash, w2.link_new, w2.depth_new)), &[]);
+
+        let n1 = prover.prove_step(&w1).expect("prove first leaf");
+        let n2 = prover.prove_step(&w2).expect("prove second leaf");
+        let n3 = prover.prove_step(&w3).expect("prove third leaf");
+
+        let mut archive = ChainProofArchive::from_node(&n1).expect("archive genesis leaf");
+        let n2_pin = n2.export_verifier_artifact().expect("second leaf pin");
+        let persisted_1 = archive.to_bytes().expect("persist first root");
+        let restored_1 = ChainProofArchive::from_bytes(&persisted_1).expect("reload first root");
+        archive = restored_1.append_segment(&n2, &restored_1.verifier_artifact, &n2_pin).expect("append second step after restart");
+        archive.verify_self_consistency().expect("verify two-step root");
+
+        let persisted_2 = archive.to_bytes().expect("persist two-step root");
+        let restored_2 = ChainProofArchive::from_bytes(&persisted_2).expect("reload two-step root");
+        let n3_pin = n3.export_verifier_artifact().expect("third leaf pin");
+        let final_archive =
+            restored_2.append_segment(&n3, &restored_2.verifier_artifact, &n3_pin).expect("append third step after second restart");
+        final_archive.verify_self_consistency().expect("verify three-step root");
+        assert_eq!(final_archive.wire.statement.step_count, 3);
+        assert_eq!(final_archive.wire.statement.block_hash_start, None);
+        assert_eq!(final_archive.wire.statement.block_hash_end, w3.block_hash);
+        assert_eq!(final_archive.wire.statement.link_end, w3.link_new);
+        assert_eq!(final_archive.wire.statement.depth_end, 3);
+    }
+
+    /// Full production-height V32 proof-generation test.
+    /// Run manually after reviewing CPU/runtime cost.
+    #[test]
+    #[ignore = "CPU-heavy full V32 recursive proof-generation test"]
+    fn frontier_archive_v2_produces_fixed_height_v32_root() {
+        let prover = ChainStepProver::new().expect("initialize V32 chain prover");
+        let witness = make_step(1, [0xB7; 32], None, &[]);
+        let leaf = prover.prove_step(&witness).expect("prove genesis leaf");
+
+        let mut frontier = ChainProofFrontierArchive::new();
+        frontier.append_node(&leaf).expect("append genesis leaf");
+
+        let root = frontier.finalize_fixed_height(&prover).expect("construct fixed-height V32 root");
+        root.verify_self_consistency().expect("verify fixed-height V32 root");
+
+        assert_eq!(root.wire.statement.step_count, 1);
+        assert_eq!(root.wire.statement.depth_start, 0);
+        assert_eq!(root.wire.statement.depth_end, 1);
+        assert_eq!(root.wire.statement.block_hash_end, witness.block_hash);
+        assert_eq!(root.wire.statement.link_end, witness.link_new);
+
+        println!(
+            "V32_ROOT: proof_bytes={} verifier_bytes={} steps={}",
+            root.wire.proof_artifact.len(),
+            root.verifier_artifact.len(),
+            root.wire.statement.step_count,
+        );
+    }
+
+    #[test]
+    fn frontier_archive_v2_empty_roundtrip_and_shape_validation() {
+        let archive = ChainProofFrontierArchive::new();
+        let bytes = archive.to_bytes().expect("serialize empty frontier archive");
+
+        assert!(is_chain_proof_frontier_archive(&bytes));
+
+        let restored = ChainProofFrontierArchive::from_bytes(&bytes).expect("restore empty frontier archive");
+
+        assert_eq!(restored.step_count(), 0);
+        assert_eq!(restored.occupied_slots(), 0);
+        restored.validate_envelope().expect("validate empty frontier");
+
+        let mut malformed = restored;
+        malformed.slots.pop();
+        assert!(malformed.validate_envelope().is_err());
+    }
+
+    #[test]
+    fn frontier_archive_v2_rejects_wrong_slot_segment_size() {
+        let witness = make_step(1, [0xA1; 32], None, &[]);
+        let statement = RecursiveChainStatement::from_witness(&witness);
+
+        // Structural-only fixture: proof bytes are intentionally not valid.
+        let fake_archive = ChainProofArchive {
+            format_version: CHAIN_PROOF_ARCHIVE_VERSION,
+            wire: ChainProofWire { statement, proof_artifact: vec![1] },
+            verifier_artifact: vec![1],
+        };
+
+        let mut archive = ChainProofFrontierArchive::new();
+        archive.step_count = 1;
+        archive.slots[1] = Some(fake_archive);
+
+        assert!(archive.validate_envelope().is_err());
+    }
+
+    /// Recursive restart test; run manually when validating native proof import.
+    #[test]
+    #[ignore = "CPU-heavy recursive frontier archive restart test"]
+    fn frontier_archive_v2_restores_and_appends_after_restart() {
+        let prover = ChainStepProver::new().expect("initialize chain prover");
+
+        let w1 = make_step(1, [0x71; 32], None, &[]);
+        let w2 = make_step(1, [0x72; 32], Some((w1.block_hash, w1.link_new, w1.depth_new)), &[]);
+
+        let n1 = prover.prove_step(&w1).expect("prove first leaf");
+        let n2 = prover.prove_step(&w2).expect("prove second leaf");
+
+        let mut frontier = ChainProofFrontierArchive::new();
+        frontier.append_node(&n1).expect("append first leaf");
+
+        let persisted = frontier.to_bytes().expect("serialize first frontier");
+        let mut restored = ChainProofFrontierArchive::from_bytes(&persisted).expect("restore first frontier");
+
+        restored.verify_self_consistency().expect("verify restored frontier slots");
+
+        restored.append_node(&n2).expect("append second leaf after restart");
+        restored.verify_self_consistency().expect("verify merged frontier after restart");
+
+        assert_eq!(restored.step_count(), 2);
+        assert_eq!(restored.occupied_slots(), 1);
+
+        let tip = restored.tip_statement().expect("frontier tip");
+        assert_eq!(tip.block_hash_end, w2.block_hash);
+        assert_eq!(tip.link_end, w2.link_new);
+        assert_eq!(tip.depth_end, 2);
+    }
+}

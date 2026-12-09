@@ -25,9 +25,7 @@
 //! the synthetic `build_trace` in `fri_verifier_v2_scale.rs` to this one.
 
 use p3_recursion::frost_gkr::blake3_bridge::RAW_WIDTH;
-use sahyadri_fri_binius::{
-    FriParams, FriProver, FriProof,
-};
+use sahyadri_fri_binius::{FriParams, FriProof, FriProver};
 
 // Local F = BF128 since that matches the FRI proof field.
 type B = p3_binary_field::BinaryField128;
@@ -39,7 +37,11 @@ fn block(n: u128) -> B {
 /// Sample FRI params small enough to fit in a unit test but representative
 /// of shape (4 rounds, 8 queries, no grinding).
 fn params() -> FriParams {
-    FriParams { log_inv_rate: 2, num_queries: 8, pow_bits: 0 }
+    FriParams {
+        log_inv_rate: 2,
+        num_queries: 8,
+        pow_bits: 0,
+    }
 }
 
 fn sample_evals() -> Vec<B> {
@@ -66,7 +68,10 @@ fn real_fri_proof_shape() {
     println!("  trace rows   = queries * rounds = {}", rows);
     println!("  trace width  = 10 (FriVerifierAirV2)");
     println!("  total cells  = {}", rows * 10);
-    println!("  arity        = {}", (rows * 10).next_power_of_two().trailing_zeros());
+    println!(
+        "  arity        = {}",
+        (rows * 10).next_power_of_two().trailing_zeros()
+    );
 
     // Sanity: shape must match what build_trace_from_proof would iterate.
     assert!(num_rounds >= 2);

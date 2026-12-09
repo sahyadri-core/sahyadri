@@ -1,4 +1,3 @@
-use super::sahyadri_consensus::mergeset::unordered_mergeset_without_selected_parent;
 use crate::model::{
     services::reachability::ReachabilityService,
     stores::{children::ChildrenStore, relations::RelationsStore},
@@ -216,4 +215,42 @@ mod tests {
             BlockHashSet::from_iter([])
         );
     }
+}
+
+// Generic DAG reachability helper; independent of GHOSTDAG ordering.
+pub(crate) fn unordered_mergeset_without_selected_parent<
+    S: crate::model::stores::relations::RelationsStoreReader + ?Sized,
+    U: crate::model::services::reachability::ReachabilityService + ?Sized,
+>(
+    relations: &S,
+    reachability: &U,
+    selected_parent: sahyadri_hashes::Hash,
+    parents: &[sahyadri_hashes::Hash],
+) -> sahyadri_consensus_core::BlockHashSet {
+    let mut queue: std::collections::VecDeque<_> = parents.iter().copied().filter(|p| p != &selected_parent).collect();
+    let mut mergeset: sahyadri_consensus_core::BlockHashSet = queue.iter().copied().collect();
+    use sahyadri_consensus_core::HashMapCustomHasher;
+    let mut past = sahyadri_consensus_core::BlockHashSet::new();
+
+    while let Some(current) = queue.pop_front() {
+        let current_parents = relations.get_parents(current).unwrap();
+
+        // For each parent of the current block we check whether it is in the past of the selected parent. If not,
+        // we add it to the resulting merge-set and queue it for further processing.
+        for parent in current_parents.iter() {
+            if mergeset.contains(parent) || past.contains(parent) {
+                continue;
+            }
+
+            if reachability.is_dag_ancestor_of(*parent, selected_parent) {
+                past.insert(*parent);
+                continue;
+            }
+
+            mergeset.insert(*parent);
+            queue.push_back(*parent);
+        }
+    }
+
+    mergeset
 }

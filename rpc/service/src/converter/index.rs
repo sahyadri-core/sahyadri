@@ -3,9 +3,7 @@ use sahyadri_consensus_core::config::Config;
 use sahyadri_index_core::indexed_registry::RegistryUnitSetByScriptPublicKey;
 use sahyadri_index_core::notification::{self as index_notify, Notification as IndexNotification};
 use sahyadri_notify::converter::Converter;
-use sahyadri_rpc_core::{
-    Notification, RpcRegistryByAddressesEntry, RegistryChangedNotification, registry_set_into_rpc,
-};
+use sahyadri_rpc_core::{Notification, RegistryChangedNotification, RpcRegistryByAddressesEntry, registry_set_into_rpc};
 use std::sync::Arc;
 
 /// Conversion of consensus_core to rpc_core structures.
@@ -25,10 +23,7 @@ impl IndexConverter {
         Self { config }
     }
 
-    pub fn get_registry_by_addresses_entries(
-        &self,
-        item: &RegistryUnitSetByScriptPublicKey,
-    ) -> Vec<RpcRegistryByAddressesEntry> {
+    pub fn get_registry_by_addresses_entries(&self, item: &RegistryUnitSetByScriptPublicKey) -> Vec<RpcRegistryByAddressesEntry> {
         registry_set_into_rpc(item, Some(self.config.prefix()))
     }
 

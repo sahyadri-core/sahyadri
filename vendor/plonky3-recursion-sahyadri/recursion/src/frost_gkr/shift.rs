@@ -30,18 +30,18 @@
 //! return the evaluation of the corresponding multilinear extension.
 //! They are used by the verifier and by prover sanity tests.
 
-use alloc::vec;
-use alloc::vec::Vec;
-use crate::frost_gkr::core::mle::eq::eq_ind_partial_eval;
-use crate::frost_gkr::core::tower::Block128;
 use crate::frost_gkr::core::TowerField;
+use crate::frost_gkr::core::mle::eq::eq_ind_partial_eval;
 use crate::frost_gkr::core::native::permutation::{
     F_ROUNDS, MDS_FULL, MDS_PARTIAL, N_ROUNDS, P_ROUNDS, ROUND_CONSTANTS, STATE_SIZE,
 };
+use crate::frost_gkr::core::tower::Block128;
+use alloc::vec;
+use alloc::vec::Vec;
 
 use crate::frost_gkr::sequence::N_PERMUTATIONS;
 use crate::frost_gkr::unified_mle::{
-    sigma_at, N_LANE_VARS, N_ROUND_VARS, N_SLOT_VARS, N_UNIFIED_CELLS, N_UNIFIED_VARS,
+    N_LANE_VARS, N_ROUND_VARS, N_SLOT_VARS, N_UNIFIED_CELLS, N_UNIFIED_VARS, sigma_at,
 };
 
 const ELEM_BITS: usize = N_LANE_VARS; // 2
@@ -291,4 +291,3 @@ fn inner_product_with_eq_tensor(tab: &[Block128], point: &[Block128]) -> Block12
     }
     acc
 }
-

@@ -1,7 +1,7 @@
 //! Account Transaction WASM bindings - Sighash only
 
-use wasm_bindgen::prelude::*;
 use sahyadri_consensus_client::Transaction;
+use wasm_bindgen::prelude::*;
 
 /// Compute the sighash for an account transaction
 #[wasm_bindgen(js_name = "computeAccountTxSighash")]

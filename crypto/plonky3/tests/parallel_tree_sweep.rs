@@ -4,16 +4,16 @@
 //! memory per call, so it uses a bounded thread pool. Levels 2+ are lighter
 //! and use the default global pool.
 
-use rayon::prelude::*;
 use p3_goldilocks::Goldilocks;
 use p3_uni_stark::Proof;
+use rayon::prelude::*;
 
+use p3_recursion::recursion::RecursionOutput;
 use sahyadri_plonky3::aggregate::{aggregate_pair, verify_root_proof, RecursionConfig};
 use sahyadri_plonky3::aggregate_cross::aggregate_two_batches;
 use sahyadri_plonky3::config::SahyadriStarkConfig;
-use sahyadri_plonky3::sahyadrix_pow::blake3_block::{Blake3BlockAir, blake3_compress_native};
-use sahyadri_plonky3::sahyadrix_pow::blake3_prover::{prove_blake3_block, pack_public_inputs};
-use p3_recursion::recursion::RecursionOutput;
+use sahyadri_plonky3::sahyadrix_pow::blake3_block::{blake3_compress_native, Blake3BlockAir};
+use sahyadri_plonky3::sahyadrix_pow::blake3_prover::{pack_public_inputs, prove_blake3_block};
 
 fn run_tree(n: usize, level1_threads: usize) {
     assert!(n.is_power_of_two(), "N must be power of two");
@@ -44,21 +44,13 @@ fn run_tree(n: usize, level1_threads: usize) {
     // Level 1: aggregate_pair with bounded pool (memory bound)
     let t1 = std::time::Instant::now();
     let air = Blake3BlockAir;
-    let level1_pool = rayon::ThreadPoolBuilder::new()
-        .num_threads(level1_threads)
-        .build()
-        .expect("thread pool");
+    let level1_pool = rayon::ThreadPoolBuilder::new().num_threads(level1_threads).build().expect("thread pool");
     let mut level: Vec<RecursionOutput<RecursionConfig>> = level1_pool.install(|| {
         (0..n / 2)
             .into_par_iter()
             .map(|k| {
                 let i = 2 * k;
-                aggregate_pair(
-                    &proofs[i].0, &proofs[i].1,
-                    &proofs[i + 1].0, &proofs[i + 1].1,
-                    &air,
-                )
-                .expect("aggregate_pair failed")
+                aggregate_pair(&proofs[i].0, &proofs[i].1, &proofs[i + 1].0, &proofs[i + 1].1, &air).expect("aggregate_pair failed")
             })
             .collect()
     });
@@ -81,9 +73,7 @@ fn run_tree(n: usize, level1_threads: usize) {
         };
         let next: Vec<RecursionOutput<RecursionConfig>> = pairs
             .into_par_iter()
-            .map(|(left, right)| {
-                aggregate_two_batches(&left, &right).expect("aggregate_two_batches failed")
-            })
+            .map(|(left, right)| aggregate_two_batches(&left, &right).expect("aggregate_two_batches failed"))
             .collect();
         println!("Level {} ({} pairs, parallel): {:?}", lvl, next.len(), t.elapsed());
         level = next;

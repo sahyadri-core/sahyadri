@@ -10,12 +10,8 @@
 
 use crate::aggregate::{aggregate_pair, AggregateError};
 use crate::aggregate_cross::aggregate_two_chain_blobs;
-use crate::sahyadrix_pow::blake3_block::{
-    Blake3BlockAir, blake3_compress_native,
-};
-use crate::sahyadrix_pow::blake3_prover::{
-    prove_blake3_block, pack_public_inputs,
-};
+use crate::sahyadrix_pow::blake3_block::{blake3_compress_native, Blake3BlockAir};
+use crate::sahyadrix_pow::blake3_prover::{pack_public_inputs, prove_blake3_block};
 use crate::smt_stark::chain_blob::ChainProofBlob;
 use rayon::prelude::*;
 
@@ -31,16 +27,9 @@ pub struct Blake3ChainRecursionProof {
 ///
 /// Requires N to be a power of 2 (for clean binary tree).
 /// Each level aggregates pairs: N → N/2 → N/4 → ... → 1.
-pub fn prove_blake3_chain_recursive(
-    cv_init: &[u8; 32],
-    blocks: &[[u8; 64]],
-) -> Result<Blake3ChainRecursionProof, AggregateError> {
+pub fn prove_blake3_chain_recursive(cv_init: &[u8; 32], blocks: &[[u8; 64]]) -> Result<Blake3ChainRecursionProof, AggregateError> {
     assert!(!blocks.is_empty(), "blocks cannot be empty");
-    assert!(
-        blocks.len().is_power_of_two(),
-        "blocks.len() must be power of 2, got {}",
-        blocks.len()
-    );
+    assert!(blocks.len().is_power_of_two(), "blocks.len() must be power of 2, got {}", blocks.len());
 
     // Compute chain natively (for cvs)
     let mut cvs = Vec::with_capacity(blocks.len() + 1);
@@ -86,17 +75,11 @@ pub fn prove_blake3_chain_recursive(
             let mut chain_commitment = [0u8; 32];
             chain_commitment.copy_from_slice(&right_out_cv);
 
-            Ok(ChainProofBlob {
-                proof: rec_output.0,
-                chain_depth: 2,
-                chain_commitment,
-            })
+            Ok(ChainProofBlob { proof: rec_output.0, chain_depth: 2, chain_commitment })
         })
         .collect();
 
-    let level_1: Vec<ChainProofBlob> = level_1_results
-        .into_iter()
-        .collect::<Result<Vec<_>, _>>()?;
+    let level_1: Vec<ChainProofBlob> = level_1_results.into_iter().collect::<Result<Vec<_>, _>>()?;
 
     // Phase 3: Binary tree aggregation of blobs in parallel
     let mut current_level = level_1;
@@ -113,34 +96,19 @@ pub fn prove_blake3_chain_recursive(
             })
             .collect();
 
-        let next_level: Vec<ChainProofBlob> = next_results
-            .into_iter()
-            .collect::<Result<Vec<_>, _>>()?;
+        let next_level: Vec<ChainProofBlob> = next_results.into_iter().collect::<Result<Vec<_>, _>>()?;
 
         current_level = next_level;
     }
 
-    let root = current_level
-        .into_iter()
-        .next()
-        .ok_or_else(|| AggregateError::Config("empty tree".into()))?;
+    let root = current_level.into_iter().next().ok_or_else(|| AggregateError::Config("empty tree".into()))?;
 
-    Ok(Blake3ChainRecursionProof {
-        root,
-        num_blocks: blocks.len(),
-        cv_init: *cv_init,
-        cv_final,
-    })
+    Ok(Blake3ChainRecursionProof { root, num_blocks: blocks.len(), cv_init: *cv_init, cv_final })
 }
 
 /// Verify a Blake3 chain recursion proof (O(1) verify time, size bounded).
-pub fn verify_blake3_chain_recursive(
-    proof: &Blake3ChainRecursionProof,
-) -> Result<(), AggregateError> {
-    proof
-        .root
-        .verify()
-        .map_err(|e| AggregateError::Recursion(format!("root verify: {e}")))
+pub fn verify_blake3_chain_recursive(proof: &Blake3ChainRecursionProof) -> Result<(), AggregateError> {
+    proof.root.verify().map_err(|e| AggregateError::Recursion(format!("root verify: {e}")))
 }
 
 // ═══════════════════════════════════════════════════════════════
@@ -152,17 +120,18 @@ mod tests {
     use super::*;
 
     #[test]
-    #[ignore]  // Slow test — run with --ignored
+    #[ignore] // Slow test — run with --ignored
     fn recursive_4_blocks() {
         let cv_init = [0x11u8; 32];
-        let blocks: Vec<[u8; 64]> = (0..4).map(|i| {
-            let mut b = [0x22u8; 64];
-            b[0] = i as u8;
-            b
-        }).collect();
+        let blocks: Vec<[u8; 64]> = (0..4)
+            .map(|i| {
+                let mut b = [0x22u8; 64];
+                b[0] = i as u8;
+                b
+            })
+            .collect();
 
-        let proof = prove_blake3_chain_recursive(&cv_init, &blocks)
-            .expect("recursion should work");
+        let proof = prove_blake3_chain_recursive(&cv_init, &blocks).expect("recursion should work");
 
         assert_eq!(proof.num_blocks, 4);
         assert_eq!(proof.cv_init, cv_init);
@@ -176,14 +145,15 @@ mod tests {
     #[ignore]
     fn recursive_8_blocks() {
         let cv_init = [0x33u8; 32];
-        let blocks: Vec<[u8; 64]> = (0..8).map(|i| {
-            let mut b = [0x44u8; 64];
-            b[0] = i as u8;
-            b
-        }).collect();
+        let blocks: Vec<[u8; 64]> = (0..8)
+            .map(|i| {
+                let mut b = [0x44u8; 64];
+                b[0] = i as u8;
+                b
+            })
+            .collect();
 
-        let proof = prove_blake3_chain_recursive(&cv_init, &blocks)
-            .expect("recursion should work");
+        let proof = prove_blake3_chain_recursive(&cv_init, &blocks).expect("recursion should work");
 
         verify_blake3_chain_recursive(&proof).expect("root should verify");
 

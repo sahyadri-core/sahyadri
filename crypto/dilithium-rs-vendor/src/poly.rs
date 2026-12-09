@@ -236,17 +236,13 @@ impl Poly {
 
             if eta == 2 {
                 if t0 < 15 {
-                    let t0 = t0
-                        .wrapping_sub((t0.wrapping_mul(205)) >> 10 << 2)
-                        .wrapping_sub((t0.wrapping_mul(205)) >> 10);
+                    let t0 = t0.wrapping_sub((t0.wrapping_mul(205)) >> 10 << 2).wrapping_sub((t0.wrapping_mul(205)) >> 10);
                     // t0 = t0 mod 5, then center: eta - t0
                     a[ctr] = 2 - (t0 % 5) as i32;
                     ctr += 1;
                 }
                 if t1 < 15 && ctr < len {
-                    let t1 = t1
-                        .wrapping_sub((t1.wrapping_mul(205)) >> 10 << 2)
-                        .wrapping_sub((t1.wrapping_mul(205)) >> 10);
+                    let t1 = t1.wrapping_sub((t1.wrapping_mul(205)) >> 10 << 2).wrapping_sub((t1.wrapping_mul(205)) >> 10);
                     a[ctr] = 2 - (t1 % 5) as i32;
                     ctr += 1;
                 }
@@ -400,14 +396,10 @@ impl Poly {
     /// Unpack t1 polynomial (10-bit coefficients).
     pub fn polyt1_unpack(r: &mut Poly, a: &[u8]) {
         for i in 0..(N / 4) {
-            r.coeffs[4 * i + 0] =
-                ((a[5 * i + 0] as u32 | ((a[5 * i + 1] as u32) << 8)) & 0x3FF) as i32;
-            r.coeffs[4 * i + 1] =
-                (((a[5 * i + 1] as u32 >> 2) | ((a[5 * i + 2] as u32) << 6)) & 0x3FF) as i32;
-            r.coeffs[4 * i + 2] =
-                (((a[5 * i + 2] as u32 >> 4) | ((a[5 * i + 3] as u32) << 4)) & 0x3FF) as i32;
-            r.coeffs[4 * i + 3] =
-                ((a[5 * i + 3] as u32 >> 6) | ((a[5 * i + 4] as u32) << 2)) as i32;
+            r.coeffs[4 * i + 0] = ((a[5 * i + 0] as u32 | ((a[5 * i + 1] as u32) << 8)) & 0x3FF) as i32;
+            r.coeffs[4 * i + 1] = (((a[5 * i + 1] as u32 >> 2) | ((a[5 * i + 2] as u32) << 6)) & 0x3FF) as i32;
+            r.coeffs[4 * i + 2] = (((a[5 * i + 2] as u32 >> 4) | ((a[5 * i + 3] as u32) << 4)) & 0x3FF) as i32;
+            r.coeffs[4 * i + 3] = ((a[5 * i + 3] as u32 >> 6) | ((a[5 * i + 4] as u32) << 2)) as i32;
         }
     }
 
@@ -624,11 +616,7 @@ mod tests {
 
     #[test]
     fn test_polyeta_pack_unpack_roundtrip() {
-        for mode in [
-            DilithiumMode::Dilithium2,
-            DilithiumMode::Dilithium3,
-            DilithiumMode::Dilithium5,
-        ] {
+        for mode in [DilithiumMode::Dilithium2, DilithiumMode::Dilithium3, DilithiumMode::Dilithium5] {
             let eta = mode.eta();
             let mut a = Poly::zero();
             for i in 0..N {
@@ -638,21 +626,13 @@ mod tests {
             Poly::polyeta_pack(mode, &mut buf, &a);
             let mut b = Poly::zero();
             Poly::polyeta_unpack(mode, &mut b, &buf);
-            assert_eq!(
-                a.coeffs, b.coeffs,
-                "polyeta roundtrip failed for {:?}",
-                mode
-            );
+            assert_eq!(a.coeffs, b.coeffs, "polyeta roundtrip failed for {:?}", mode);
         }
     }
 
     #[test]
     fn test_polyz_pack_unpack_roundtrip() {
-        for mode in [
-            DilithiumMode::Dilithium2,
-            DilithiumMode::Dilithium3,
-            DilithiumMode::Dilithium5,
-        ] {
+        for mode in [DilithiumMode::Dilithium2, DilithiumMode::Dilithium3, DilithiumMode::Dilithium5] {
             let gamma1 = mode.gamma1();
             let mut a = Poly::zero();
             for i in 0..N {

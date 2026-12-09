@@ -48,7 +48,6 @@ pub const WIDTH: usize = COL_MERKLE_PARENT_BASE + MERKLE_DEPTH; // 18
 pub const FINAL_POLY_LEN: usize = 4;
 pub const NUM_PUBLIC: usize = FINAL_POLY_LEN;
 
-
 /// FRI-half constraints, offset-parametric. Used by `BinaryVerifierAir`
 /// (col_off=0, pub_off=0), `BinaryVerifierBusAir` (same), and
 /// `BinaryAggregationAir` (col_off=0/18, pub_off=0/4).
@@ -92,8 +91,10 @@ pub fn eval_fri_half<AB: AirBuilder<F = BinaryField128>>(
 
     let public = b.public_values();
     let fp: [AB::Expr; FINAL_POLY_LEN] = [
-        public[pub_off + 0].into(), public[pub_off + 1].into(),
-        public[pub_off + 2].into(), public[pub_off + 3].into(),
+        public[pub_off + 0].into(),
+        public[pub_off + 1].into(),
+        public[pub_off + 2].into(),
+        public[pub_off + 3].into(),
     ];
     let selected = s[0].clone() * fp[0].clone()
         + s[1].clone() * fp[1].clone()
@@ -105,8 +106,12 @@ pub fn eval_fri_half<AB: AirBuilder<F = BinaryField128>>(
 pub struct BinaryVerifierAir;
 
 impl<F> BaseAir<F> for BinaryVerifierAir {
-    fn width(&self) -> usize { WIDTH }
-    fn num_public_values(&self) -> usize { NUM_PUBLIC }
+    fn width(&self) -> usize {
+        WIDTH
+    }
+    fn num_public_values(&self) -> usize {
+        NUM_PUBLIC
+    }
 }
 
 impl<AB: AirBuilder<F = BinaryField128>> Air<AB> for BinaryVerifierAir {
@@ -151,8 +156,10 @@ impl<AB: AirBuilder<F = BinaryField128>> Air<AB> for BinaryVerifierAir {
         // Final-poly binding on last row
         let public = b.public_values();
         let fp: [AB::Expr; FINAL_POLY_LEN] = [
-            public[0].into(), public[1].into(),
-            public[2].into(), public[3].into(),
+            public[0].into(),
+            public[1].into(),
+            public[2].into(),
+            public[3].into(),
         ];
         let selected = s[0].clone() * fp[0].clone()
             + s[1].clone() * fp[1].clone()
@@ -166,13 +173,15 @@ impl<AB: AirBuilder<F = BinaryField128>> Air<AB> for BinaryVerifierAir {
 pub struct BinaryVerifierBusAir;
 
 impl<F> BaseAir<F> for BinaryVerifierBusAir {
-    fn width(&self) -> usize { WIDTH }
-    fn num_public_values(&self) -> usize { NUM_PUBLIC }
+    fn width(&self) -> usize {
+        WIDTH
+    }
+    fn num_public_values(&self) -> usize {
+        NUM_PUBLIC
+    }
 }
 
-impl<AB: AirBuilder<F = BinaryField128> + BusInteractionBuilder> Air<AB>
-    for BinaryVerifierBusAir
-{
+impl<AB: AirBuilder<F = BinaryField128> + BusInteractionBuilder> Air<AB> for BinaryVerifierBusAir {
     fn eval(&self, b: &mut AB) {
         eval_fri_half(b, 0, 0);
 
@@ -210,7 +219,9 @@ mod tests {
 
     type F = BinaryField128;
 
-    fn blk(n: u128) -> F { F::from_le_bytes(n.to_le_bytes()) }
+    fn blk(n: u128) -> F {
+        F::from_le_bytes(n.to_le_bytes())
+    }
 
     fn valid_row(pair0: u128, pair1: u128, alpha: u128) -> [F; WIDTH] {
         let p0 = blk(pair0);

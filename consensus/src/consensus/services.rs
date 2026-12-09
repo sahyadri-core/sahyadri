@@ -4,38 +4,35 @@ use crate::{
     model::{
         services::{reachability::MTReachabilityService, relations::MTRelationsService, statuses::MTStatusesService},
         stores::{
-            DB, block_window_cache::BlockWindowCacheStore, daa::DbDaaStore, depth::DbDepthStore, headers::DbHeadersStore,
-            headers_selected_tip::DbHeadersSelectedTipStore, past_pruning_points::DbPastPruningPointsStore, pruning::DbPruningStore,
-            pruning_samples::DbPruningSamplesStore, reachability::DbReachabilityStore, relations::DbRelationsStore,
-            sahyadri_consensus::DbSahyadriConsensusStore, selected_chain::DbSelectedChainStore, statuses::DbStatusesStore,
+            DB, headers::DbHeadersStore, headers_selected_tip::DbHeadersSelectedTipStore,
+            past_pruning_points::DbPastPruningPointsStore, pruning::DbPruningStore, pruning_samples::DbPruningSamplesStore,
+            reachability::DbReachabilityStore, relations::DbRelationsStore, selected_chain::DbSelectedChainStore,
+            statuses::DbStatusesStore,
         },
     },
     processes::{
-        block_depth::BlockDepthManager, coinbase::CoinbaseManager, parents_builder::ParentsManager, pruning::PruningPointManager,
-        pruning_proof::PruningProofManager, sahyadri_consensus::protocol::SahyadriConsensusManager, sync::SyncManager,
-        transaction_validator::TransactionValidator, traversal_manager::DagTraversalManager, window::SampledWindowManager,
+        ashwa::daa::{AshwaDaaEngine, AshwaDaaParams, DbAshwaDaaReader},
+        block_depth::BlockDepthManager,
+        coinbase::CoinbaseManager,
+        parents_builder::ParentsManager,
+        pruning::PruningPointManager,
+        pruning_proof::PruningProofManager,
+        sync::SyncManager,
+        transaction_validator::TransactionValidator,
+        traversal_manager::DagTraversalManager,
     },
 };
 use sahyadri_consensus_core::mass::MassCalculator;
 use sahyadri_txscript::caches::TxScriptCacheCounters;
 use std::sync::{Arc, atomic::AtomicBool};
 
-pub type DbSahyadriConsensusManager = SahyadriConsensusManager<
-    DbSahyadriConsensusStore,
-    MTRelationsService<DbRelationsStore>,
-    MTReachabilityService<DbReachabilityStore>,
-    DbHeadersStore,
->;
-
-pub type DbDagTraversalManager =
-    DagTraversalManager<DbSahyadriConsensusStore, DbReachabilityStore, MTRelationsService<DbRelationsStore>>;
-
-pub type DbWindowManager = SampledWindowManager<DbSahyadriConsensusStore, BlockWindowCacheStore, DbHeadersStore, DbDaaStore>;
+pub type DbDagTraversalManager = DagTraversalManager<DbReachabilityStore, MTRelationsService<DbRelationsStore>>;
 
 pub type DbSyncManager = SyncManager<
-    MTRelationsService<DbRelationsStore>,
     DbReachabilityStore,
-    DbSahyadriConsensusStore,
+    crate::model::stores::ashwa_consensus::DbAshwaConsensusStore,
+    crate::model::stores::ashwa_ordered_mergeset::DbAshwaOrderedMergesetStore,
+    crate::model::stores::ashwa_metrics::DbAshwaMetricsStore,
     DbSelectedChainStore,
     DbHeadersSelectedTipStore,
     DbPruningStore,
@@ -43,14 +40,14 @@ pub type DbSyncManager = SyncManager<
 >;
 
 pub type DbPruningPointManager = PruningPointManager<
-    DbSahyadriConsensusStore,
-    DbReachabilityStore,
+    crate::model::stores::ashwa_consensus::DbAshwaConsensusStore,
+    crate::model::stores::ashwa_metrics::DbAshwaMetricsStore,
     DbHeadersStore,
     DbPastPruningPointsStore,
     DbHeadersSelectedTipStore,
     DbPruningSamplesStore,
 >;
-pub type DbBlockDepthManager = BlockDepthManager<DbDepthStore, DbReachabilityStore, DbSahyadriConsensusStore, DbHeadersStore>;
+pub type DbBlockDepthManager = BlockDepthManager;
 pub type DbParentsManager = ParentsManager<DbHeadersStore, DbReachabilityStore, MTRelationsService<DbRelationsStore>>;
 
 pub struct ConsensusServices {
@@ -61,9 +58,9 @@ pub struct ConsensusServices {
     pub statuses_service: MTStatusesService<DbStatusesStore>,
     pub relations_service: MTRelationsService<DbRelationsStore>,
     pub reachability_service: MTReachabilityService<DbReachabilityStore>,
-    pub window_manager: DbWindowManager,
+    /// Ashwa DAA engine used by production DAA, difficulty, PMT and hashrate paths.
+    pub ashwa_daa_engine: AshwaDaaEngine,
     pub dag_traversal_manager: DbDagTraversalManager,
-    pub sahyadri_consensus_manager: DbSahyadriConsensusManager,
     pub coinbase_manager: CoinbaseManager,
     pub pruning_point_manager: DbPruningPointManager,
     pub pruning_proof_manager: Arc<PruningProofManager>,
@@ -87,46 +84,19 @@ impl ConsensusServices {
         let statuses_service = MTStatusesService::new(storage.statuses_store.clone());
         let relations_service = MTRelationsService::new(storage.relations_store.clone());
         let reachability_service = MTReachabilityService::new(storage.reachability_store.clone());
-        let dag_traversal_manager = DagTraversalManager::new(
-            params.genesis.hash,
-            storage.sahyadri_consensus_store.clone(),
-            relations_service.clone(),
-            reachability_service.clone(),
-        );
-        let window_manager = SampledWindowManager::new(
-            &params.genesis,
-            storage.sahyadri_consensus_store.clone(),
+        let dag_traversal_manager = DagTraversalManager::new(relations_service.clone(), reachability_service.clone());
+        let ashwa_daa_reader = Arc::new(DbAshwaDaaReader::new(
+            storage.ashwa_consensus_store.clone(),
+            storage.ashwa_ordered_mergeset_store.clone(),
+            storage.ashwa_metrics_store.clone(),
             storage.headers_store.clone(),
-            storage.daa_excluded_store.clone(),
-            storage.block_window_cache_for_difficulty.clone(),
-            storage.block_window_cache_for_past_median_time.clone(),
-            params.max_difficulty_target,
-            params.target_time_per_block(),
-            params.difficulty_window_size,
-            params.min_difficulty_window_size.min(params.difficulty_window_size),
-            params.difficulty_sample_rate,
-            params.past_median_time_window_size,
-            params.past_median_time_sample_rate,
-            params.net.network_type(),  // gated on Testnet only
-        );
-        let depth_manager = BlockDepthManager::new(
-            params.merge_depth(),
-            params.finality_depth(),
-            params.genesis.hash,
-            storage.depth_store.clone(),
-            reachability_service.clone(),
-            storage.sahyadri_consensus_store.clone(),
-            storage.headers_store.clone(),
-        );
-        let sahyadri_consensus_manager = SahyadriConsensusManager::new(
-            params.genesis.hash,
-            params.sahyadri_consensus_k(),
-            storage.sahyadri_consensus_store.clone(),
-            relations_service.clone(),
-            storage.headers_store.clone(),
-            reachability_service.clone(),
-        );
+        ));
 
+        // Bounded shadow cache. 256 distinct (block, genesis, window, rate)
+        // combinations are retained; entries are immutable per block.
+        let ashwa_daa_engine = AshwaDaaEngine::new(ashwa_daa_reader, 256);
+
+        let depth_manager = BlockDepthManager::new(params.merge_depth(), params.finality_depth(), params.genesis.hash);
         let coinbase_manager = CoinbaseManager::new(
             params.coinbase_payload_script_public_key_max_len,
             params.max_coinbase_payload_len,
@@ -149,17 +119,17 @@ impl ConsensusServices {
             params.max_script_public_key_len,
             params.coinbase_payload_script_public_key_max_len,
             params.coinbase_maturity(),
-            params.sahyadri_consensus_k(),
             tx_script_cache_counters,
             storage.account_store.clone(),
+            params.net.to_prefixed(),
         );
 
         let pruning_point_manager = PruningPointManager::new(
             params.pruning_depth(),
             params.finality_depth(),
             params.genesis.hash,
-            reachability_service.clone(),
-            storage.sahyadri_consensus_store.clone(),
+            storage.ashwa_consensus_store.clone(),
+            storage.ashwa_metrics_store.clone(),
             storage.headers_store.clone(),
             storage.past_pruning_points_store.clone(),
             storage.headers_selected_tip_store.clone(),
@@ -179,14 +149,18 @@ impl ConsensusServices {
             &storage,
             parents_manager.clone(),
             reachability_service.clone(),
-            sahyadri_consensus_manager.clone(),
             dag_traversal_manager.clone(),
-            window_manager.clone(),
+            ashwa_daa_engine.clone(),
+            AshwaDaaParams {
+                genesis_hash: params.genesis.hash,
+                window_size: params.difficulty_window_size,
+                sample_rate: params.difficulty_sample_rate,
+            },
             params.max_block_level,
             params.genesis.hash,
             params.pruning_proof_m,
             params.anticone_finalization_depth(),
-            params.sahyadri_consensus_k(),
+            params.sahyadri_consensus_k() as usize, // bounded Ashwa chain-parent context depth
             params.skip_proof_of_work,
             is_consensus_exiting,
         ));
@@ -194,8 +168,9 @@ impl ConsensusServices {
         let sync_manager = SyncManager::new(
             params.mergeset_size_limit(),
             reachability_service.clone(),
-            dag_traversal_manager.clone(),
-            storage.sahyadri_consensus_store.clone(),
+            storage.ashwa_consensus_store.clone(),
+            storage.ashwa_ordered_mergeset_store.clone(),
+            storage.ashwa_metrics_store.clone(),
             storage.selected_chain_store.clone(),
             storage.headers_selected_tip_store.clone(),
             storage.pruning_point_store.clone(),
@@ -207,9 +182,8 @@ impl ConsensusServices {
             statuses_service,
             relations_service,
             reachability_service,
-            window_manager,
+            ashwa_daa_engine,
             dag_traversal_manager,
-            sahyadri_consensus_manager,
             coinbase_manager,
             pruning_point_manager,
             pruning_proof_manager,

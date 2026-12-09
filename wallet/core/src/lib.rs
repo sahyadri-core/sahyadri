@@ -86,14 +86,15 @@ mod imports;
 pub mod message;
 pub mod metrics;
 pub mod prelude;
+pub mod registry_unit;
 pub mod result;
 pub mod rpc;
 pub mod serializer;
 pub mod settings;
+pub mod shamir_backup;
 pub mod storage;
 pub mod tx;
 pub mod utils;
-pub mod registry_unit;
 pub mod wallet;
 
 #[cfg(any(feature = "wasm32-sdk", feature = "wasm32-core"))]

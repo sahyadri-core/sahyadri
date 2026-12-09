@@ -7,7 +7,7 @@ use p3_matrix::dense::RowMajorMatrix;
 use p3_uni_stark::{prove, verify, Proof};
 
 use crate::config::{build_stark_config, SahyadriStarkConfig, F};
-use crate::sahyadrix_pow::blake3_block::{Blake3BlockAir, build_blake3_block_trace};
+use crate::sahyadrix_pow::blake3_block::{build_blake3_block_trace, Blake3BlockAir};
 
 #[cfg(test)]
 use crate::sahyadrix_pow::blake3_block::blake3_compress_native;
@@ -19,27 +19,32 @@ use crate::sahyadrix_pow::blake3_block::blake3_compress_native;
 const TOTAL_COLS: usize = 1685;
 const PUBLIC_INPUTS_LEN: usize = 144;
 
-pub fn pack_public_inputs(
-    cv: &[u8; 32],
-    block: &[u8; 64],
-    counter: u64,
-    block_len: u32,
-    flags: u32,
-    output: &[u8; 32],
-) -> Vec<F> {
+pub fn pack_public_inputs(cv: &[u8; 32], block: &[u8; 64], counter: u64, block_len: u32, flags: u32, output: &[u8; 32]) -> Vec<F> {
     let mut pi = Vec::with_capacity(PUBLIC_INPUTS_LEN);
     // cv (32 bytes)
-    for &b in cv { pi.push(F::new(b as u64)); }
+    for &b in cv {
+        pi.push(F::new(b as u64));
+    }
     // block (64 bytes)
-    for &b in block { pi.push(F::new(b as u64)); }
+    for &b in block {
+        pi.push(F::new(b as u64));
+    }
     // counter (8 bytes LE)
-    for i in 0..8 { pi.push(F::new(((counter >> (i * 8)) & 0xFF) as u64)); }
+    for i in 0..8 {
+        pi.push(F::new(((counter >> (i * 8)) & 0xFF) as u64));
+    }
     // block_len (4 bytes LE)
-    for i in 0..4 { pi.push(F::new(((block_len >> (i * 8)) & 0xFF) as u64)); }
+    for i in 0..4 {
+        pi.push(F::new(((block_len >> (i * 8)) & 0xFF) as u64));
+    }
     // flags (4 bytes LE)
-    for i in 0..4 { pi.push(F::new(((flags >> (i * 8)) & 0xFF) as u64)); }
+    for i in 0..4 {
+        pi.push(F::new(((flags >> (i * 8)) & 0xFF) as u64));
+    }
     // output (32 bytes)
-    for &b in output { pi.push(F::new(b as u64)); }
+    for &b in output {
+        pi.push(F::new(b as u64));
+    }
     assert_eq!(pi.len(), PUBLIC_INPUTS_LEN);
     pi
 }
@@ -63,13 +68,13 @@ pub fn prove_blake3_block(
     let mut trace_flat = build_blake3_block_trace(cv, block, counter, block_len, flags, output);
     // STARK requires power-of-2 rows. Our trace has 58 rows; pad to 64.
     let current_rows = trace_flat.len() / TOTAL_COLS;
-    let target_rows = current_rows.next_power_of_two();  // 58 -> 64
+    let target_rows = current_rows.next_power_of_two(); // 58 -> 64
     if target_rows > current_rows {
         let padding_rows = target_rows - current_rows;
         // Zero-filled padding rows with is_padding=1 flag (col 1684)
         for _ in 0..padding_rows {
             let mut pad_row = vec![F::new(0u64); TOTAL_COLS];
-            pad_row[1684] = F::new(1u64);  // COL_IS_PADDING = 1
+            pad_row[1684] = F::new(1u64); // COL_IS_PADDING = 1
             trace_flat.extend_from_slice(&pad_row);
         }
     }

@@ -250,6 +250,12 @@ message DaaBlock {
 message DaaBlockV4 {
   BlockHeader header = 1;
   SahyadriConsensusData sahyadri_consensusData = 2;
+  AshwaConsensusData ashwa_consensusData = 3;
+}
+
+// Ashwa metadata is optional. An absent chainParent means the DAG root.
+message AshwaConsensusData {
+  Hash chainParent = 1;
 }
 
 // TODO: remove once v5 is obsolete

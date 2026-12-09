@@ -26,9 +26,9 @@
 use alloc::{vec, vec::Vec};
 use core::fmt;
 
-use zeroize::Zeroizing;
 #[cfg(feature = "getrandom")]
 use zeroize::Zeroize;
+use zeroize::Zeroizing;
 
 pub use crate::params::DilithiumMode;
 use crate::params::*;
@@ -76,10 +76,7 @@ impl std::error::Error for DilithiumError {}
 pub struct DilithiumKeyPair {
     #[cfg_attr(
         feature = "serde",
-        serde(
-            serialize_with = "serde_zeroizing::serialize",
-            deserialize_with = "serde_zeroizing::deserialize"
-        )
+        serde(serialize_with = "serde_zeroizing::serialize", deserialize_with = "serde_zeroizing::deserialize")
     )]
     privkey: Zeroizing<Vec<u8>>,
     pubkey: Vec<u8>,
@@ -134,11 +131,7 @@ impl DilithiumKeyPair {
     #[must_use]
     pub fn generate_deterministic(mode: DilithiumMode, seed: &[u8; SEEDBYTES]) -> Self {
         let (pk, sk) = sign::keypair(mode, seed);
-        DilithiumKeyPair {
-            privkey: Zeroizing::new(sk),
-            pubkey: pk,
-            mode,
-        }
+        DilithiumKeyPair { privkey: Zeroizing::new(sk), pubkey: pk, mode }
     }
 
     /// Sign a message using pure ML-DSA (FIPS 204 §6.1 ML-DSA.Sign).
@@ -171,11 +164,7 @@ impl DilithiumKeyPair {
     /// Context string `ctx` is optional (max 255 bytes).
     /// Requires the `std` or `getrandom` feature for randomized signing.
     #[cfg(feature = "getrandom")]
-    pub fn sign_prehash(
-        &self,
-        msg: &[u8],
-        ctx: &[u8],
-    ) -> Result<DilithiumSignature, DilithiumError> {
+    pub fn sign_prehash(&self, msg: &[u8], ctx: &[u8]) -> Result<DilithiumSignature, DilithiumError> {
         if ctx.len() > 255 {
             return Err(DilithiumError::BadArgument);
         }
@@ -195,12 +184,7 @@ impl DilithiumKeyPair {
     }
 
     /// Sign deterministically (for testing / reproducibility).
-    pub fn sign_deterministic(
-        &self,
-        msg: &[u8],
-        ctx: &[u8],
-        rnd: &[u8; RNDBYTES],
-    ) -> Result<DilithiumSignature, DilithiumError> {
+    pub fn sign_deterministic(&self, msg: &[u8], ctx: &[u8], rnd: &[u8; RNDBYTES]) -> Result<DilithiumSignature, DilithiumError> {
         if ctx.len() > 255 {
             return Err(DilithiumError::BadArgument);
         }
@@ -212,13 +196,7 @@ impl DilithiumKeyPair {
 
     /// Verify a pure ML-DSA signature (FIPS 204 §6.1 ML-DSA.Verify).
     #[must_use]
-    pub fn verify(
-        pk: &[u8],
-        sig: &DilithiumSignature,
-        msg: &[u8],
-        ctx: &[u8],
-        mode: DilithiumMode,
-    ) -> bool {
+    pub fn verify(pk: &[u8], sig: &DilithiumSignature, msg: &[u8], ctx: &[u8], mode: DilithiumMode) -> bool {
         if pk.len() != mode.public_key_bytes() {
             return false;
         }
@@ -230,13 +208,7 @@ impl DilithiumKeyPair {
 
     /// Verify a HashML-DSA signature (FIPS 204 §6.2 HashML-DSA.Verify).
     #[must_use]
-    pub fn verify_prehash(
-        pk: &[u8],
-        sig: &DilithiumSignature,
-        msg: &[u8],
-        ctx: &[u8],
-        mode: DilithiumMode,
-    ) -> bool {
+    pub fn verify_prehash(pk: &[u8], sig: &DilithiumSignature, msg: &[u8], ctx: &[u8], mode: DilithiumMode) -> bool {
         if pk.len() != mode.public_key_bytes() {
             return false;
         }
@@ -270,11 +242,7 @@ impl DilithiumKeyPair {
     /// 1. Key sizes match the expected values for the given mode.
     /// 2. The public key embedded in the secret key is consistent.
     /// 3. The secret key's `tr = H(pk)` field is consistent.
-    pub fn from_keys(
-        privkey: &[u8],
-        pubkey: &[u8],
-        mode: DilithiumMode,
-    ) -> Result<Self, DilithiumError> {
+    pub fn from_keys(privkey: &[u8], pubkey: &[u8], mode: DilithiumMode) -> Result<Self, DilithiumError> {
         // Check sizes
         if privkey.len() != mode.secret_key_bytes() {
             return Err(DilithiumError::FormatError);
@@ -301,11 +269,7 @@ impl DilithiumKeyPair {
             return Err(DilithiumError::InvalidKey);
         }
 
-        Ok(DilithiumKeyPair {
-            privkey: Zeroizing::new(privkey.to_vec()),
-            pubkey: pubkey.to_vec(),
-            mode,
-        })
+        Ok(DilithiumKeyPair { privkey: Zeroizing::new(privkey.to_vec()), pubkey: pubkey.to_vec(), mode })
     }
 
     // ── Serialization ──────────────────────────────────────────────
@@ -377,9 +341,7 @@ impl DilithiumSignature {
     /// Create from a byte slice (copies).
     #[must_use]
     pub fn from_slice(data: &[u8]) -> Self {
-        Self {
-            data: data.to_vec(),
-        }
+        Self { data: data.to_vec() }
     }
 
     /// Signature length in bytes.

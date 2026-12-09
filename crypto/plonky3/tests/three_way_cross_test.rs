@@ -26,14 +26,15 @@ fn make_mv_proofs(n: usize) -> Vec<Proof<DilithiumStarkConfig>> {
         batch.add_and_verify(msg.as_bytes(), sig.as_bytes(), &pk_bytes).unwrap();
     }
     let batch_proof = generate_stark_proof(&mut batch).expect("prove");
-    let sig_proofs: Vec<DilithiumSigProof> =
-        bincode::deserialize(&batch_proof.proof_bytes).unwrap();
+    let sig_proofs: Vec<DilithiumSigProof> = bincode::deserialize(&batch_proof.proof_bytes).unwrap();
     sig_proofs.into_iter().map(|sp| bincode::deserialize(&sp.mv_proof).unwrap()).collect()
 }
 
 fn make_p2_input(seed: u64) -> [F; 8] {
     let mut out = [F::ZERO; 8];
-    for i in 0..8 { out[i] = F::from_u64(seed + i as u64); }
+    for i in 0..8 {
+        out[i] = F::from_u64(seed + i as u64);
+    }
     out
 }
 
@@ -49,12 +50,10 @@ fn three_way_cross_aggregate() {
     println!("  Done in {:.2}s", t.elapsed().as_secs_f64());
 
     // SMT side
-    let smt_p1 = prove_smt_state(&config, &SmtTraceInput {
-        siblings: vec![], key: [0x11u8; 32], value: [0xAAu8; 32], is_absent: false,
-    });
-    let smt_p2 = prove_smt_state(&config, &SmtTraceInput {
-        siblings: vec![], key: [0x22u8; 32], value: [0xBBu8; 32], is_absent: false,
-    });
+    let smt_p1 =
+        prove_smt_state(&config, &SmtTraceInput { siblings: vec![], key: [0x11u8; 32], value: [0xAAu8; 32], is_absent: false });
+    let smt_p2 =
+        prove_smt_state(&config, &SmtTraceInput { siblings: vec![], key: [0x22u8; 32], value: [0xBBu8; 32], is_absent: false });
     let smt_pv1 = smt_p1.public.to_vec();
     let smt_pv2 = smt_p2.public.to_vec();
 
@@ -72,11 +71,18 @@ fn three_way_cross_aggregate() {
     println!("3-way cross-aggregating...");
     let t = std::time::Instant::now();
     let final_proof = aggregate_cross_three(
-        mv_proofs, vec![vec![]; 2], &MatrixVecAir,
-        vec![smt_p1.proof, smt_p2.proof], vec![smt_pv1, smt_pv2], &SmtAir,
-        vec![p2_p1.proof, p2_p2.proof], vec![p2_pv1, p2_pv2], &Poseidon2BoundAir::new(),
+        mv_proofs,
+        vec![vec![]; 2],
+        &MatrixVecAir,
+        vec![smt_p1.proof, smt_p2.proof],
+        vec![smt_pv1, smt_pv2],
+        &SmtAir,
+        vec![p2_p1.proof, p2_p2.proof],
+        vec![p2_pv1, p2_pv2],
+        &Poseidon2BoundAir::new(),
         4,
-    ).expect("aggregate_cross_three failed");
+    )
+    .expect("aggregate_cross_three failed");
     println!("  Done in {:.2}s", t.elapsed().as_secs_f64());
 
     println!("Verifying...");

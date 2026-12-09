@@ -1,36 +1,26 @@
-use std::{collections::VecDeque, sync::Arc};
+use std::collections::VecDeque;
 
 use crate::model::{
     services::reachability::{MTReachabilityService, ReachabilityService},
-    stores::{
-        reachability::ReachabilityStoreReader, relations::RelationsStoreReader, sahyadri_consensus::SahyadriConsensusStoreReader,
-    },
+    stores::{reachability::ReachabilityStoreReader, relations::RelationsStoreReader},
 };
 use itertools::Itertools;
 use sahyadri_consensus_core::{
     BlockHashSet, ChainPath,
-    blockhash::BlockHashExtensions,
     errors::traversal::{TraversalError, TraversalResult},
 };
 use sahyadri_core::trace;
 use sahyadri_hashes::Hash;
 
 #[derive(Clone)]
-pub struct DagTraversalManager<T: SahyadriConsensusStoreReader, U: ReachabilityStoreReader, V: RelationsStoreReader> {
-    genesis_hash: Hash,
-    sahyadri_consensus_store: Arc<T>,
+pub struct DagTraversalManager<U: ReachabilityStoreReader, V: RelationsStoreReader> {
     relations_store: V,
     reachability_service: MTReachabilityService<U>,
 }
 
-impl<T: SahyadriConsensusStoreReader, U: ReachabilityStoreReader, V: RelationsStoreReader> DagTraversalManager<T, U, V> {
-    pub fn new(
-        genesis_hash: Hash,
-        sahyadri_consensus_store: Arc<T>,
-        relations_store: V,
-        reachability_service: MTReachabilityService<U>,
-    ) -> Self {
-        Self { genesis_hash, sahyadri_consensus_store, relations_store, reachability_service }
+impl<U: ReachabilityStoreReader, V: RelationsStoreReader> DagTraversalManager<U, V> {
+    pub fn new(relations_store: V, reachability_service: MTReachabilityService<U>) -> Self {
+        Self { relations_store, reachability_service }
     }
 
     pub fn calculate_chain_path(&self, from: Hash, to: Hash, chain_path_added_limit: Option<usize>) -> ChainPath {
@@ -135,26 +125,5 @@ impl<T: SahyadriConsensusStoreReader, U: ReachabilityStoreReader, V: RelationsSt
         }
 
         Ok(output)
-    }
-
-    pub fn lowest_chain_block_above_or_equal_to_blue_score(&self, high: Hash, blue_score: u64) -> Hash {
-        let high_gd = self.sahyadri_consensus_store.get_compact_data(high).unwrap();
-        assert!(high_gd.blue_score >= blue_score);
-
-        let mut current = high;
-        let mut current_gd = high_gd;
-
-        while current != self.genesis_hash {
-            assert!(!current.is_origin(), "there's no such known block");
-            let selected_parent_gd = self.sahyadri_consensus_store.get_compact_data(current_gd.selected_parent).unwrap();
-            if selected_parent_gd.blue_score < blue_score {
-                break;
-            }
-
-            current = current_gd.selected_parent;
-            current_gd = selected_parent_gd;
-        }
-
-        current
     }
 }

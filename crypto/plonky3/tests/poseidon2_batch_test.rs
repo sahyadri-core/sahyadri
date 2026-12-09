@@ -4,9 +4,7 @@ use p3_field::PrimeCharacteristicRing;
 use p3_goldilocks::Goldilocks;
 
 use sahyadri_plonky3::config::build_stark_config;
-use sahyadri_plonky3::smt_stark::poseidon2_batch::{
-    prove_poseidon2_batch, verify_poseidon2_batch,
-};
+use sahyadri_plonky3::smt_stark::poseidon2_batch::{prove_poseidon2_batch, verify_poseidon2_batch};
 
 type F = Goldilocks;
 

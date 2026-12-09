@@ -19,12 +19,11 @@ use p3_air::{Air, AirBuilder, BaseAir, WindowAccess};
 use p3_binary_field::BinaryField128;
 use p3_binary_pcs::{BinaryPcs, BinaryPcsConfig, BinaryPcsParams, GroupedCodewordMmcs};
 use p3_field::{Field, PrimeCharacteristicRing};
-use p3_matrix::dense::RowMajorMatrix;
 use p3_matrix::Matrix;
+use p3_matrix::dense::RowMajorMatrix;
 use p3_multi_stark::config::MultiStarkConfig;
 use p3_multi_stark::{
-    prove, setup, verify, ProverInstance, ProverInstances,
-    VerifierInstance, VerifierInstances,
+    ProverInstance, ProverInstances, VerifierInstance, VerifierInstances, prove, setup, verify,
 };
 use p3_poseidon2b::poseidon2b_permutation;
 use p3_sumcheck::layout::{Layout, SuffixProver, Table};
@@ -40,7 +39,9 @@ type M = GroupedCodewordMmcs<InnerMmcs>;
 type ME = GroupedCodewordMmcs<InnerMmcs>;
 type Ch = blake3::LevelChallenger<F>;
 
-fn blk(n: u128) -> F { F::from_le_bytes(n.to_le_bytes()) }
+fn blk(n: u128) -> F {
+    F::from_le_bytes(n.to_le_bytes())
+}
 
 // Column layout (extends Session A's 32 with 2 commit columns)
 pub const A_FOLD_LO: usize = 0;
@@ -89,7 +90,9 @@ fn compute_lagrange_coeffs() -> [[F; 5]; 5] {
         let mut deg = 0;
         let mut denom = F::ONE;
         for j in 0..5 {
-            if i == j { continue; }
+            if i == j {
+                continue;
+            }
             let xj = blk(j as u128);
             let xi = blk(i as u128);
             denom = denom * (xi + xj);
@@ -97,8 +100,12 @@ fn compute_lagrange_coeffs() -> [[F; 5]; 5] {
             for k in 0..=deg + 1 {
                 if k < 5 {
                     let mut v = F::ZERO;
-                    if k >= 1 { v = v + poly[k - 1]; }
-                    if k <= deg { v = v + xj * poly[k]; }
+                    if k >= 1 {
+                        v = v + poly[k - 1];
+                    }
+                    if k <= deg {
+                        v = v + xj * poly[k];
+                    }
                     new_poly[k] = v;
                 }
             }
@@ -106,7 +113,9 @@ fn compute_lagrange_coeffs() -> [[F; 5]; 5] {
             deg += 1;
         }
         let denom_inv = denom.try_inverse().expect("distinct");
-        for k in 0..5 { result[i][k] = poly[k] * denom_inv; }
+        for k in 0..5 {
+            result[i][k] = poly[k] * denom_inv;
+        }
     }
     result
 }
@@ -117,7 +126,9 @@ fn lagrange_eval_native(h: [F; 5], alpha: F) -> F {
     let mut alpha_pow = F::ONE;
     for k in 0..5 {
         let mut ck = F::ZERO;
-        for i in 0..5 { ck = ck + h[i] * coeffs[i][k]; }
+        for i in 0..5 {
+            ck = ck + h[i] * coeffs[i][k];
+        }
         result = result + ck * alpha_pow;
         alpha_pow = alpha_pow * alpha;
     }
@@ -126,8 +137,13 @@ fn lagrange_eval_native(h: [F; 5], alpha: F) -> F {
 
 fn sumcheck_interp<AB: AirBuilder<F = BinaryField128>>(
     b: &mut AB,
-    e0: AB::Expr, e1: AB::Expr, e2: AB::Expr, e3: AB::Expr,
-    run_in: AB::Expr, chal: AB::Expr, run_out: AB::Expr,
+    e0: AB::Expr,
+    e1: AB::Expr,
+    e2: AB::Expr,
+    e3: AB::Expr,
+    run_in: AB::Expr,
+    chal: AB::Expr,
+    run_out: AB::Expr,
 ) {
     let h: [AB::Expr; 5] = [e0.clone(), run_in.clone() + e0, e1, e2, e3];
     let lagrange = compute_lagrange_coeffs();
@@ -160,8 +176,12 @@ fn commit_hash(left: F, right: F) -> F {
 pub struct ComposeAir;
 
 impl<Fb> BaseAir<Fb> for ComposeAir {
-    fn width(&self) -> usize { WIDTH }
-    fn num_public_values(&self) -> usize { NUM_PUBLIC }
+    fn width(&self) -> usize {
+        WIDTH
+    }
+    fn num_public_values(&self) -> usize {
+        NUM_PUBLIC
+    }
 }
 
 impl<AB: AirBuilder<F = BinaryField128>> Air<AB> for ComposeAir {
@@ -247,7 +267,7 @@ impl<AB: AirBuilder<F = BinaryField128>> Air<AB> for ComposeAir {
 
 #[derive(Clone)]
 struct Node {
-    fold_state: (F, F, F, F),  // lo, hi, beta, next
+    fold_state: (F, F, F, F),        // lo, hi, beta, next
     sc_state: (F, F, F, F, F, F, F), // e0,e1,e2,e3,rin,rout,chal
     commit: F,
 }
@@ -312,7 +332,9 @@ fn build_compose_trace(left: &Node, right: &Node) -> RowMajorMatrix<F> {
         values[r * WIDTH + A_SC_RUN_IN] = rin;
         values[r * WIDTH + A_SC_RUN_OUT] = rout;
         values[r * WIDTH + A_SC_CHAL] = chal;
-        if r == 2 { values[r * WIDTH + A_SC_IS_LAST] = F::ONE; }
+        if r == 2 {
+            values[r * WIDTH + A_SC_IS_LAST] = F::ONE;
+        }
         prev_out = rout;
     }
     values[3 * WIDTH + A_SC_IS_LAST] = F::ONE;
@@ -351,7 +373,9 @@ fn build_compose_trace(left: &Node, right: &Node) -> RowMajorMatrix<F> {
         values[r * WIDTH + B_SC_RUN_IN] = rin;
         values[r * WIDTH + B_SC_RUN_OUT] = rout;
         values[r * WIDTH + B_SC_CHAL] = chal;
-        if r == 6 { values[r * WIDTH + B_SC_IS_LAST] = F::ONE; }
+        if r == 6 {
+            values[r * WIDTH + B_SC_IS_LAST] = F::ONE;
+        }
         prev_out = rout;
     }
 
@@ -368,26 +392,46 @@ fn build_compose_trace(left: &Node, right: &Node) -> RowMajorMatrix<F> {
     RowMajorMatrix::new(values, WIDTH)
 }
 
-struct Cfg { pcs: BinaryPcs<F, E, M, ME> }
+struct Cfg {
+    pcs: BinaryPcs<F, E, M, ME>,
+}
 impl MultiStarkConfig for Cfg {
-    type Val = F; type Challenge = E; type Challenger = Ch;
+    type Val = F;
+    type Challenge = E;
+    type Challenger = Ch;
     type Pcs = BinaryPcs<F, E, M, ME>;
-    fn pcs(&self) -> &Self::Pcs { &self.pcs }
-    fn min_num_variables(&self) -> usize { 1 }
+    fn pcs(&self) -> &Self::Pcs {
+        &self.pcs
+    }
+    fn min_num_variables(&self) -> usize {
+        1
+    }
     fn build_witness(&self, tables: Vec<Table<F>>) -> p3_sumcheck::layout::Witness<F> {
         SuffixProver::<F, E>::new_witness(tables, 0)
     }
-    fn committed_table<'a>(&self, data: &'a p3_binary_pcs::BinaryPcsProverData<F, E, M>, index: usize) -> &'a Table<F> {
+    fn committed_table<'a>(
+        &self,
+        data: &'a p3_binary_pcs::BinaryPcsProverData<F, E, M>,
+        index: usize,
+    ) -> &'a Table<F> {
         data.table(index)
     }
 }
 
-fn make_ch() -> Ch { Ch::from_hasher(vec![], blake3::byte_hash()) }
+fn make_ch() -> Ch {
+    Ch::from_hasher(vec![], blake3::byte_hash())
+}
 
 fn build_pcs(arity: usize) -> BinaryPcs<F, E, M, ME> {
     let cfg = BinaryPcsConfig::try_new::<F, E>(
-        arity, BinaryPcsParams { log_inv_rate: 2, pow_bits: 0, security_level: 40 },
-    ).unwrap();
+        arity,
+        BinaryPcsParams {
+            log_inv_rate: 2,
+            pow_bits: 0,
+            security_level: 40,
+        },
+    )
+    .unwrap();
     let mmcs = Poseidon2bMmcs::new();
     let round = Poseidon2bMmcs::new();
     BinaryPcs::new(cfg, M::new(mmcs, 8), ME::for_folding(round, &cfg)).unwrap()
@@ -396,8 +440,12 @@ fn build_pcs(arity: usize) -> BinaryPcs<F, E, M, ME> {
 fn compose_pair(left: &Node, right: &Node) -> (Node, usize, f64) {
     let start = Instant::now();
     let trace = build_compose_trace(left, right);
-    let arity = (trace.height() * trace.width()).next_power_of_two().trailing_zeros() as usize;
-    let config = Cfg { pcs: build_pcs(arity) };
+    let arity = (trace.height() * trace.width())
+        .next_power_of_two()
+        .trailing_zeros() as usize;
+    let config = Cfg {
+        pcs: build_pcs(arity),
+    };
     let air = ComposeAir;
     let mut ch_s = make_ch();
     let (pk, vk) = setup(&config, &[&air], &mut ch_s).unwrap();
@@ -408,14 +456,26 @@ fn compose_pair(left: &Node, right: &Node) -> (Node, usize, f64) {
     let log_h = trace.height().trailing_zeros() as usize;
     let verif = VerifierInstance::new(&air, &vk, log_h, &[]);
     let mut ch_v = make_ch();
-    verify(&config, VerifierInstances::new(vec![verif]), &proof, 0, &mut ch_v).unwrap();
+    verify(
+        &config,
+        VerifierInstances::new(vec![verif]),
+        &proof,
+        0,
+        &mut ch_v,
+    )
+    .unwrap();
 
     let new_commit = commit_hash(left.commit, right.commit);
     let new_fold = (
         left.fold_state.3,
         right.fold_state.3,
         commit_hash(left.fold_state.2, right.fold_state.2),
-        fold(left.fold_state.3, right.fold_state.3, commit_hash(left.fold_state.2, right.fold_state.2), blk(0)),
+        fold(
+            left.fold_state.3,
+            right.fold_state.3,
+            commit_hash(left.fold_state.2, right.fold_state.2),
+            blk(0),
+        ),
     );
     // CRITICAL: new_sc.5 (rout) MUST satisfy sumcheck_interp(rin, chal, evals).
     // Trace row 0 will use these values; interpolation is verified.
@@ -427,11 +487,15 @@ fn compose_pair(left: &Node, right: &Node) -> (Node, usize, f64) {
         let rin = commit_hash(left.sc_state.5, right.sc_state.5);
         let chal = commit_hash(left.sc_state.5, right.sc_state.6);
         let h: [F; 5] = [e0, rin + e0, e1, e2, e3];
-        let rout = lagrange_eval_native(h, chal);  // CONSISTENT with trace
+        let rout = lagrange_eval_native(h, chal); // CONSISTENT with trace
         (e0, e1, e2, e3, rin, rout, chal)
     };
 
-    let node = Node { fold_state: new_fold, sc_state: new_sc, commit: new_commit };
+    let node = Node {
+        fold_state: new_fold,
+        sc_state: new_sc,
+        commit: new_commit,
+    };
     let ms = start.elapsed().as_secs_f64() * 1000.0;
     (node, size, ms)
 }
@@ -460,9 +524,13 @@ fn s2_eight_leaf_tree() {
         }
         level = next;
         depth += 1;
-        println!("Level {}: {} nodes, {:?}, avg {:.0}ms/compose",
-            depth, level.len(), level_start.elapsed(),
-            times.iter().rev().take(level.len()).sum::<f64>() / level.len().max(1) as f64);
+        println!(
+            "Level {}: {} nodes, {:?}, avg {:.0}ms/compose",
+            depth,
+            level.len(),
+            level_start.elapsed(),
+            times.iter().rev().take(level.len()).sum::<f64>() / level.len().max(1) as f64
+        );
     }
 
     let root = &level[0];
@@ -470,15 +538,22 @@ fn s2_eight_leaf_tree() {
     println!("Depth: {} (8 → 4 → 2 → 1)", depth);
     println!("Total compositions: {}", sizes.len());
     println!("Total time: {:?}", total_start.elapsed());
-    println!("Avg per compose: {:.0}ms", times.iter().sum::<f64>() / times.len() as f64);
+    println!(
+        "Avg per compose: {:.0}ms",
+        times.iter().sum::<f64>() / times.len() as f64
+    );
     println!("Proof size (per node): {}B", sizes[0]);
     println!("Root commit: {:?}", root.commit);
     println!("\nProjection to 4444 leaves:");
-    println!("  4443 compositions × {:.0}ms = {:.1}s sequential",
+    println!(
+        "  4443 compositions × {:.0}ms = {:.1}s sequential",
         times.iter().sum::<f64>() / times.len() as f64,
-        4443.0 * times.iter().sum::<f64>() / times.len() as f64 / 1000.0);
-    println!("  16-core parallel: ~{:.1}s",
-        4443.0 * times.iter().sum::<f64>() / times.len() as f64 / 1000.0 / 16.0);
+        4443.0 * times.iter().sum::<f64>() / times.len() as f64 / 1000.0
+    );
+    println!(
+        "  16-core parallel: ~{:.1}s",
+        4443.0 * times.iter().sum::<f64>() / times.len() as f64 / 1000.0 / 16.0
+    );
 
     assert_eq!(depth, 3, "8 leaves = 3 levels");
     assert_eq!(sizes[0], 832, "size_of_val struct header stays 832B");

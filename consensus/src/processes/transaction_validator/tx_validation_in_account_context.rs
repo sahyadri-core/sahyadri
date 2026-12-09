@@ -3,9 +3,9 @@ use super::{
     errors::{TxResult, TxRuleError},
 };
 use crate::model::stores::account_store::AccountStoreReader;
+use sahyadri_consensus_core::tx::{FlashTransaction, StarkFlashTransaction};
 use sahyadri_consensus_core::tx::{ScriptPublicKey, VerifiableTransaction};
 use sahyadri_dilithium::{DilithiumKeyPair, DilithiumSignature, PUBKEY_SIZE, SAHYADRI_MODE, SIG_SIZE};
-use sahyadri_consensus_core::tx::FlashTransaction;
 
 /// Convert sender pubkey (1952 bytes) to P2PKH script.
 /// Matches SDK's pubkeyToAddress: sha3(pubkey)[..20] with 0x14/0xac wrapper.
@@ -38,9 +38,7 @@ pub(crate) const MAX_GAS_KANA: u64 = 1_000_000_000;
 /// Pure fee/overflow rules for account txs. Returns `(total_out, total_required)`.
 /// Order matters (errors are consensus-visible): outputs overflow, then gas bounds, then out+gas overflow.
 pub(crate) fn check_gas_and_required(mut outputs: impl Iterator<Item = u64>, gas: u64) -> TxResult<(u64, u64)> {
-    let total_out: u64 = outputs
-        .try_fold(0u64, |acc, v| acc.checked_add(v))
-        .ok_or(TxRuleError::OutputsValueOverflow)?;
+    let total_out: u64 = outputs.try_fold(0u64, |acc, v| acc.checked_add(v)).ok_or(TxRuleError::OutputsValueOverflow)?;
     if gas < MIN_FEE_KANA {
         return Err(TxRuleError::ZeroFee);
     }
@@ -140,11 +138,101 @@ impl TransactionValidator {
     /// 3. Replay (bounded `recent_flashes` lookup)
     /// 4. Signature (ML-DSA-65 — CPU heavy)
     /// 5. Balance (state read + compare)
-    pub fn validate_flash_transaction(
+    /// Validate a pure signatureless StarkFlashTransaction.
+    /// Check order (cheap -> expensive):
+    /// 1. Expiry DAA score
+    /// 2. Minimum fee
+    /// 3. Non-empty STARK auth proof
+    /// 4. Account lookup & bounded replay window
+    /// 5. Balance sufficiency
+    /// 6. Plonky3 STARK preimage & tx-binding verification (last)
+    pub fn validate_stark_flash_transaction(&self, tx: &StarkFlashTransaction, current_daa_score: u64) -> TxResult<()> {
+        if current_daa_score > tx.expiry_daa_score {
+            return Err(TxRuleError::Message(format!(
+                "StarkFlashTx expired: current_daa={} > expiry={}",
+                current_daa_score, tx.expiry_daa_score
+            )));
+        }
+
+        const FLASH_MIN_FEE_KANA: u64 = 1000;
+        if tx.fee < FLASH_MIN_FEE_KANA {
+            return Err(TxRuleError::ZeroFee);
+        }
+
+        if tx.auth_proof.is_empty() {
+            return Err(TxRuleError::Message("StarkFlashTx missing STARK auth proof".into()));
+        }
+
+        let sender_spk = crate::pipeline::virtual_processor::flash_tx::stark_addr_to_spk(&tx.sender_addr);
+        let account_state = self.account_store.get(&sender_spk).map_err(|_| TxRuleError::Unknown)?;
+
+        let flash_id = tx.flash_id();
+        if account_state.is_flash_replay(&flash_id) {
+            return Err(TxRuleError::Message(format!("StarkFlashTx replay detected: {:?}", flash_id)));
+        }
+
+        let total_required = tx.amount.checked_add(tx.fee).ok_or(TxRuleError::InputAmountOverflow)?;
+        if account_state.balance < total_required {
+            return Err(TxRuleError::SpendTooHigh(tx.amount, account_state.balance));
+        }
+
+        let auth_proof: sahyadri_plonky3::signatureless_auth::SignaturelessAuthProof =
+            sahyadri_plonky3::signatureless_auth::decode_signatureless_auth_proof(&tx.auth_proof)
+                .map_err(|e| TxRuleError::Message(format!("StarkFlashTx invalid proof encoding: {}", e)))?;
+
+        let tx_hash = tx.tx_hash(self.stark_flash_network_domain.as_bytes());
+        sahyadri_plonky3::signatureless_auth::verify_signatureless_auth(&tx.sender_addr, &tx_hash, &auth_proof)
+            .map_err(|e| TxRuleError::Message(format!("StarkFlashTx verification FAILED: {}", e)))?;
+
+        Ok(())
+    }
+
+    /// Deterministic filter for StarkFlashTransactions in block validation.
+    pub fn filter_stark_flash_deterministic(
         &self,
-        tx: &FlashTransaction,
-        current_daa_score: u64,
-    ) -> TxResult<()> {
+        txs: &[StarkFlashTransaction],
+        block_daa_score: u64,
+    ) -> TxResult<Vec<StarkFlashTransaction>> {
+        use std::collections::HashSet;
+
+        if txs.is_empty() {
+            return Ok(Vec::new());
+        }
+
+        const FLASH_MIN_FEE_KANA: u64 = 1000;
+        let mut seen: HashSet<sahyadri_hashes::Hash> = HashSet::new();
+        let mut eligible = Vec::with_capacity(txs.len());
+
+        for tx in txs {
+            let id = tx.flash_id();
+            if !seen.insert(id) {
+                continue;
+            }
+            if block_daa_score > tx.expiry_daa_score {
+                continue;
+            }
+            if tx.fee < FLASH_MIN_FEE_KANA {
+                return Err(TxRuleError::ZeroFee);
+            }
+            if tx.auth_proof.is_empty() {
+                return Err(TxRuleError::Message("StarkFlashTx missing STARK auth proof".into()));
+            }
+
+            let auth_proof: sahyadri_plonky3::signatureless_auth::SignaturelessAuthProof =
+                sahyadri_plonky3::signatureless_auth::decode_signatureless_auth_proof(&tx.auth_proof)
+                    .map_err(|e| TxRuleError::Message(format!("StarkFlashTx invalid proof encoding: {}", e)))?;
+
+            let tx_hash = tx.tx_hash(self.stark_flash_network_domain.as_bytes());
+            sahyadri_plonky3::signatureless_auth::verify_signatureless_auth(&tx.sender_addr, &tx_hash, &auth_proof)
+                .map_err(|e| TxRuleError::Message(format!("StarkFlashTx verification FAILED: {}", e)))?;
+
+            eligible.push(tx.clone());
+        }
+
+        Ok(eligible)
+    }
+
+    pub fn validate_flash_transaction(&self, tx: &FlashTransaction, current_daa_score: u64) -> TxResult<()> {
         // ── 1. Expiry (cheapest) ──
         if current_daa_score > tx.expiry_daa_score {
             return Err(TxRuleError::Message(format!(
@@ -161,18 +249,12 @@ impl TransactionValidator {
 
         // ── 3. Load sender account ──
         let sender_spk = pubkey_to_p2pkh_spk(&tx.pubkey);
-        let account_state = self
-            .account_store
-            .get(&sender_spk)
-            .map_err(|_| TxRuleError::Unknown)?;
+        let account_state = self.account_store.get(&sender_spk).map_err(|_| TxRuleError::Unknown)?;
 
         // ── 4. Replay check (bounded window) ──
         let flash_id = tx.flash_id();
         if account_state.is_flash_replay(&flash_id) {
-            return Err(TxRuleError::Message(format!(
-                "FlashTx replay detected: {:?}",
-                flash_id
-            )));
+            return Err(TxRuleError::Message(format!("FlashTx replay detected: {:?}", flash_id)));
         }
 
         // ── 5. Signature verification (expensive, last before balance) ──
@@ -180,23 +262,18 @@ impl TransactionValidator {
         let sighash = tx.sighash(b"sahyadri");
         let is_valid = DilithiumKeyPair::verify(&tx.pubkey, &sig, &sighash, b"", SAHYADRI_MODE);
         if !is_valid {
-            return Err(TxRuleError::Message(
-                "FlashTx ML-DSA-65 signature verification FAILED".into(),
-            ));
+            return Err(TxRuleError::Message("FlashTx ML-DSA-65 signature verification FAILED".into()));
         }
 
         // ── 6. Balance check ──
-        let total_required = tx
-            .amount
-            .checked_add(tx.fee)
-            .ok_or(TxRuleError::InputAmountOverflow)?;
+        let total_required = tx.amount.checked_add(tx.fee).ok_or(TxRuleError::InputAmountOverflow)?;
         if account_state.balance < total_required {
             return Err(TxRuleError::SpendTooHigh(tx.amount, account_state.balance));
         }
 
         Ok(())
     }
-    
+
     /// deterministic flash filter for
     /// verify_block_state and commit_virtual_state. Identical inputs (block
     /// header + parent root) MUST produce identical outputs across nodes —
@@ -227,8 +304,7 @@ impl TransactionValidator {
         const FLASH_MIN_FEE_KANA: u64 = 1000;
 
         let mut seen: HashSet<sahyadri_hashes::Hash> = HashSet::new();
-        let mut eligible: Vec<sahyadri_consensus_core::tx::FlashTransaction> =
-            Vec::with_capacity(txs.len());
+        let mut eligible: Vec<sahyadri_consensus_core::tx::FlashTransaction> = Vec::with_capacity(txs.len());
 
         for tx in txs {
             let id = tx.flash_id();
@@ -249,9 +325,7 @@ impl TransactionValidator {
             let sighash = tx.sighash(b"sahyadri");
             let is_valid = DilithiumKeyPair::verify(&tx.pubkey, &sig, &sighash, b"", SAHYADRI_MODE);
             if !is_valid {
-                return Err(TxRuleError::Message(
-                    "FlashTx ML-DSA-65 signature verification FAILED".into(),
-                ));
+                return Err(TxRuleError::Message("FlashTx ML-DSA-65 signature verification FAILED".into()));
             }
 
             eligible.push(tx.clone());
@@ -306,17 +380,16 @@ impl TransactionValidator {
             if block_daa_score > tx.expiry_daa_score {
                 log::debug!(
                     "SAHYADRI: flash tx expired (block_daa={} > expiry={}), skipping: {:?}",
-                    block_daa_score, tx.expiry_daa_score, id
+                    block_daa_score,
+                    tx.expiry_daa_score,
+                    id
                 );
                 continue;
             }
 
             // (c) already applied by a parallel block in the same mergeset
             let sender_spk = pubkey_to_p2pkh_spk(&tx.pubkey);
-            let account = self
-                .account_store
-                .get(&sender_spk)
-                .map_err(|_| TxRuleError::Unknown)?;
+            let account = self.account_store.get(&sender_spk).map_err(|_| TxRuleError::Unknown)?;
             if account.is_flash_replay(&id) {
                 log::debug!("SAHYADRI: flash tx already applied by parallel block, skipping: {:?}", id);
                 continue;
@@ -391,10 +464,7 @@ mod gas_rules_tests {
     #[test]
     fn outputs_sum_overflow_rejected() {
         assert!(matches!(run(&[u64::MAX, 1], MIN_FEE_KANA), Err(TxRuleError::OutputsValueOverflow)));
-        assert!(matches!(
-            run(&[u64::MAX / 2 + 1, u64::MAX / 2 + 1], MIN_FEE_KANA),
-            Err(TxRuleError::OutputsValueOverflow)
-        ));
+        assert!(matches!(run(&[u64::MAX / 2 + 1, u64::MAX / 2 + 1], MIN_FEE_KANA), Err(TxRuleError::OutputsValueOverflow)));
     }
 
     #[test]

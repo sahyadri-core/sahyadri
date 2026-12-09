@@ -7,13 +7,13 @@
 use crate::encryption::sha256_hash;
 use crate::events::Events;
 use crate::imports::*;
+use crate::registry_unit::{
+    Maturity, NetworkParams, OutgoingTransaction, PendingRegistryUnitRef, RegistryUnitContextBinding, RegistryUnitId,
+    RegistryUnitProcessor, RegistryUnitRef, RegistryUnitRefExtension,
+};
 use crate::result::Result;
 use crate::storage::TransactionRecord;
 use crate::tx::PendingTransaction;
-use crate::registry_unit::{
-    Maturity, NetworkParams, OutgoingTransaction, PendingRegistryUnitRef, RegistryUnitContextBinding, RegistryUnitId, RegistryUnitRef,
-    RegistryUnitRefExtension, RegistryUnitProcessor,
-};
 use sahyadri_consensus_client::RegistryUnit;
 use sahyadri_hashes::Hash;
 use sorted_insert::SortedInsertBinaryByKey;
@@ -141,7 +141,11 @@ impl Inner {
         Self { id: binding.id(), binding, context: Mutex::new(Context::default()), processor: processor.clone() }
     }
 
-    pub fn new_with_mature_entries(processor: &RegistryUnitProcessor, binding: RegistryUnitContextBinding, mature: Vec<RegistryUnitRef>) -> Self {
+    pub fn new_with_mature_entries(
+        processor: &RegistryUnitProcessor,
+        binding: RegistryUnitContextBinding,
+        mature: Vec<RegistryUnitRef>,
+    ) -> Self {
         let context = Context::new_with_mature(mature);
         Self { id: binding.id(), binding, context: Mutex::new(context), processor: processor.clone() }
     }
@@ -396,7 +400,8 @@ impl RegistryUnitContext {
 
     /// This function handles `Pending` to `Mature` transformation.
     pub async fn promote(&self, registry_units: Vec<RegistryUnitRef>) -> Result<()> {
-        let transactions = HashMap::group_from(registry_units.iter().map(|registry_unit| (registry_unit.transaction_id(), registry_unit.clone())));
+        let transactions =
+            HashMap::group_from(registry_units.iter().map(|registry_unit| (registry_unit.transaction_id(), registry_unit.clone())));
 
         for (txid, registry_units) in transactions.into_iter() {
             for registry_unit_entry in registry_units.iter() {
@@ -422,7 +427,8 @@ impl RegistryUnitContext {
 
     /// This function handles `Stasis` to `Pending` transformation.
     pub async fn revive(&self, registry_units: Vec<RegistryUnitRef>) -> Result<()> {
-        let transactions = HashMap::group_from(registry_units.into_iter().map(|registry_unit| (registry_unit.transaction_id(), registry_unit)));
+        let transactions =
+            HashMap::group_from(registry_units.into_iter().map(|registry_unit| (registry_unit.transaction_id(), registry_unit)));
 
         for (txid, registry_units) in transactions.into_iter() {
             for registry_unit_entry in registry_units.iter() {
@@ -462,16 +468,18 @@ impl RegistryUnitContext {
                     match registry_unit_entry.maturity(params, current_daa_score) {
                         Maturity::Stasis => {
                             context.stasis.insert(registry_unit_entry.id().clone(), registry_unit_entry.clone());
-                            self.processor()
-                                .stasis()
-                                .insert(registry_unit_entry.id().clone(), PendingRegistryUnitRef::new(registry_unit_entry, self.clone()));
+                            self.processor().stasis().insert(
+                                registry_unit_entry.id().clone(),
+                                PendingRegistryUnitRef::new(registry_unit_entry, self.clone()),
+                            );
                         }
                         Maturity::Pending => {
                             pending.push(registry_unit_entry.clone());
                             context.pending.insert(registry_unit_entry.id().clone(), registry_unit_entry.clone());
-                            self.processor()
-                                .pending()
-                                .insert(registry_unit_entry.id().clone(), PendingRegistryUnitRef::new(registry_unit_entry, self.clone()));
+                            self.processor().pending().insert(
+                                registry_unit_entry.id().clone(),
+                                PendingRegistryUnitRef::new(registry_unit_entry, self.clone()),
+                            );
                         }
                         Maturity::Confirmed => {
                             mature.push(registry_unit_entry.clone());
@@ -556,7 +564,8 @@ impl RegistryUnitContext {
             return Ok(());
         }
 
-        let registry_units = HashMap::group_from(registry_units.into_iter().map(|registry_unit| (registry_unit.transaction_id(), registry_unit)));
+        let registry_units =
+            HashMap::group_from(registry_units.into_iter().map(|registry_unit| (registry_unit.transaction_id(), registry_unit)));
         for (txid, registry_units) in registry_units.into_iter() {
             // get outgoing transaction from the processor in case the transaction
             // originates from a different [`Account`] represented by a different [`RegistryUnitContext`].
@@ -584,15 +593,18 @@ impl RegistryUnitContext {
 
         let mut accepted_outgoing_transactions = AHashSet::new();
 
-        let added = HashMap::group_from(registry_units.into_iter().map(|registry_unit| (registry_unit.transaction_id(), registry_unit)));
+        let added =
+            HashMap::group_from(registry_units.into_iter().map(|registry_unit| (registry_unit.transaction_id(), registry_unit)));
         for (txid, registry_units) in added.into_iter() {
             // get outgoing transaction from the processor in case the transaction
             // originates from a different [`Account`] represented by a different [`RegistryUnitContext`].
             let outgoing_transaction = self.processor().outgoing().get(&txid);
 
             let force_maturity_if_outgoing = outgoing_transaction.is_some();
-            let is_coinbase_stasis =
-                registry_units.first().map(|registry_unit| matches!(registry_unit.maturity(params, current_daa_score), Maturity::Stasis)).unwrap_or_default();
+            let is_coinbase_stasis = registry_units
+                .first()
+                .map(|registry_unit| matches!(registry_unit.maturity(params, current_daa_score), Maturity::Stasis))
+                .unwrap_or_default();
             let is_batch = outgoing_transaction.as_ref().map_or_else(|| false, |tx| tx.is_batch());
             if !is_batch {
                 for registry_unit in registry_units.iter() {
@@ -613,8 +625,12 @@ impl RegistryUnitContext {
                     let record = TransactionRecord::new_change(self, &outgoing_transaction, Some(current_daa_score), &registry_units)?;
                     self.processor().notify(Events::Maturity { record }).await?;
                 } else {
-                    let record =
-                        TransactionRecord::new_transfer_incoming(self, &outgoing_transaction, Some(current_daa_score), &registry_units)?;
+                    let record = TransactionRecord::new_transfer_incoming(
+                        self,
+                        &outgoing_transaction,
+                        Some(current_daa_score),
+                        &registry_units,
+                    )?;
                     self.processor().notify(Events::Maturity { record }).await?;
                 }
             } else if !is_coinbase_stasis {
@@ -631,7 +647,11 @@ impl RegistryUnitContext {
         Ok(())
     }
 
-    pub(crate) async fn handle_registry_unit_removed(&self, registry_units: Vec<RegistryUnitRef>, current_daa_score: u64) -> Result<()> {
+    pub(crate) async fn handle_registry_unit_removed(
+        &self,
+        registry_units: Vec<RegistryUnitRef>,
+        current_daa_score: u64,
+    ) -> Result<()> {
         // remove REGISTRY_UNITs from account set
 
         let outgoing_transactions = self.processor().outgoing();
@@ -651,8 +671,12 @@ impl RegistryUnitContext {
                 let record = TransactionRecord::new_batch(self, &accepted_outgoing_transaction, Some(current_daa_score))?;
                 self.processor().notify(Events::Maturity { record }).await?;
             } else if accepted_outgoing_transaction.destination_context().is_some() {
-                let record =
-                    TransactionRecord::new_transfer_outgoing(self, &accepted_outgoing_transaction, Some(current_daa_score), &registry_units)?;
+                let record = TransactionRecord::new_transfer_outgoing(
+                    self,
+                    &accepted_outgoing_transaction,
+                    Some(current_daa_score),
+                    &registry_units,
+                )?;
                 self.processor().notify(Events::Maturity { record }).await?;
             } else {
                 let record = TransactionRecord::new_outgoing(self, &accepted_outgoing_transaction, Some(current_daa_score))?;
@@ -757,7 +781,11 @@ impl RegistryUnitContext {
         Ok(())
     }
 
-    pub async fn get_registry_units(&self, addresses: Option<Vec<Address>>, min_amount_kana: Option<u64>) -> Result<Vec<RegistryUnit>> {
+    pub async fn get_registry_units(
+        &self,
+        addresses: Option<Vec<Address>>,
+        min_amount_kana: Option<u64>,
+    ) -> Result<Vec<RegistryUnit>> {
         let registry_units = &self.context().mature;
         let mut amount = 0;
         if let Some(addresses) = &addresses {

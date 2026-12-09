@@ -23,3 +23,7 @@ sahyadri-b.sh
 wasm/pkg/
 paper/draft.md
 paper/*.md
+perf.data*
+target_bisect/
+*.bak*
+.backup-*/

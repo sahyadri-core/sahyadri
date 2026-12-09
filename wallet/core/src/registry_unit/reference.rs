@@ -3,7 +3,7 @@
 //!
 
 use crate::imports::*;
-pub use sahyadri_consensus_client::{TryIntoRegistryUnitRefs, RegistryUnitRef};
+pub use sahyadri_consensus_client::{RegistryUnitRef, TryIntoRegistryUnitRefs};
 
 pub enum Maturity {
     /// Coinbase REGISTRY_UNIT that has not reached stasis period.

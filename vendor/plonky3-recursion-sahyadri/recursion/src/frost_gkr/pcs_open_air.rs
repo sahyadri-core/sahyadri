@@ -31,8 +31,12 @@ const COL_PATH: usize = COL_LEAF + 1;
 pub struct PcsOpenAir;
 
 impl<F> BaseAir<F> for PcsOpenAir {
-    fn width(&self) -> usize { WIDTH }
-    fn num_public_values(&self) -> usize { N_PUBLIC }
+    fn width(&self) -> usize {
+        WIDTH
+    }
+    fn num_public_values(&self) -> usize {
+        N_PUBLIC
+    }
 }
 
 impl<AB: AirBuilder<F = BinaryField128>> Air<AB> for PcsOpenAir {
@@ -41,8 +45,7 @@ impl<AB: AirBuilder<F = BinaryField128>> Air<AB> for PcsOpenAir {
             let main = b.main();
             main.current_slice().iter().map(|v| (*v).into()).collect()
         };
-        let public: Vec<AB::Expr> =
-            b.public_values().iter().map(|v| (*v).into()).collect();
+        let public: Vec<AB::Expr> = b.public_values().iter().map(|v| (*v).into()).collect();
 
         // Public inputs match witness columns
         b.assert_eq(cur[COL_COMMITMENT].clone(), public[0].clone());
@@ -66,7 +69,7 @@ impl<AB: AirBuilder<F = BinaryField128>> Air<AB> for PcsOpenAir {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use p3_air::{check_constraints, BaseAir};
+    use p3_air::{BaseAir, check_constraints};
     use p3_matrix::dense::RowMajorMatrix;
 
     fn fe(v: u128) -> BinaryField128 {
@@ -101,7 +104,10 @@ mod tests {
 
     #[test]
     fn width_matches() {
-        assert_eq!(<PcsOpenAir as BaseAir<BinaryField128>>::width(&PcsOpenAir), WIDTH);
+        assert_eq!(
+            <PcsOpenAir as BaseAir<BinaryField128>>::width(&PcsOpenAir),
+            WIDTH
+        );
     }
 
     #[test]

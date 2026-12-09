@@ -59,7 +59,7 @@ pub type RegistryUnitId = RegistryRefInner;
 /// @category Wallet SDK
 #[derive(Clone, Debug, Serialize, Deserialize, CastFromJs)]
 #[serde(rename_all = "camelCase")]
-#[wasm_bindgen(inspectable)]
+#[wasm_bindgen]
 pub struct RegistryUnit {
     #[wasm_bindgen(getter_with_clone)]
     pub address: Option<Address>,
@@ -140,7 +140,7 @@ impl From<&RegistryUnit> for cctx::RegistryUnit {
 ///
 /// @category Wallet SDK
 #[derive(Clone, Debug, Serialize, Deserialize, CastFromJs)]
-#[wasm_bindgen(inspectable)]
+#[wasm_bindgen]
 pub struct RegistryUnitRef {
     #[wasm_bindgen(skip)]
     pub registry_unit: Arc<RegistryUnit>,
@@ -336,9 +336,7 @@ impl RegistryUnitEntries {
     pub fn set_items_from_js_array(&mut self, js_value: &JsValue) {
         let items = Array::from(js_value)
             .iter()
-            .map(|js_value| {
-                RegistryUnitRef::try_owned_from(&js_value).unwrap_or_else(|err| panic!("invalid RegistryUnitRef: {err}"))
-            })
+            .map(|js_value| RegistryUnitRef::try_owned_from(&js_value).unwrap_or_else(|err| panic!("invalid RegistryUnitRef: {err}")))
             .collect::<Vec<_>>();
         self.0 = Arc::new(items);
     }
@@ -386,7 +384,11 @@ impl TryFrom<Vec<Option<RegistryUnit>>> for RegistryUnitEntries {
     fn try_from(value: Vec<Option<RegistryUnit>>) -> std::result::Result<Self, Self::Error> {
         let mut list = vec![];
         for entry in value.into_iter() {
-            list.push(entry.ok_or(Error::Custom("Unable to cast `Vec<Option<RegistryUnit>>` into `RegistryUnitEntries`.".to_string()))?.into());
+            list.push(
+                entry
+                    .ok_or(Error::Custom("Unable to cast `Vec<Option<RegistryUnit>>` into `RegistryUnitEntries`.".to_string()))?
+                    .into(),
+            );
         }
 
         Ok(Self(Arc::new(list)))
@@ -426,7 +428,9 @@ impl TryCastFromJs for RegistryUnitRef {
 
                 let registry_unit_entry = if !registry_unit_entry.is_undefined() {
                     let amount = registry_unit_entry.get_u64("amount").map_err(|_| {
-                        Error::custom("Supplied object does not contain `registry_unitEntry.amount` property (or it is not a numerical value)")
+                        Error::custom(
+                            "Supplied object does not contain `registry_unitEntry.amount` property (or it is not a numerical value)",
+                        )
                     })?;
                     let script_public_key = ScriptPublicKey::try_owned_from(registry_unit_entry.get_value("scriptPublicKey")?)
                         .map_err(|_|Error::custom("Supplied object does not contain `registry_unitEntry.scriptPublicKey` property (or it is not a hex string or a ScriptPublicKey class)"))?;

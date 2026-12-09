@@ -1,7 +1,7 @@
 //! Conversion functions for REGISTRY_UNIT related types.
 
-use crate::RpcRegistryUnit;
 use crate::RpcRegistryByAddressesEntry;
+use crate::RpcRegistryUnit;
 use sahyadri_addresses::Prefix;
 use sahyadri_index_core::indexed_registry::RegistryUnitSetByScriptPublicKey;
 use sahyadri_txscript::extract_script_pub_key_address;
@@ -19,7 +19,12 @@ pub fn registry_set_into_rpc(item: &RegistryUnitSetByScriptPublicKey, prefix: Op
                 .map(|(outpoint, entry)| RpcRegistryByAddressesEntry {
                     address: address.clone(),
                     outpoint: (*outpoint).into(),
-                    registry_unit_entry: RpcRegistryUnit::new(entry.amount, script_public_key.clone(), entry.block_daa_score, entry.is_coinbase),
+                    registry_unit_entry: RpcRegistryUnit::new(
+                        entry.amount,
+                        script_public_key.clone(),
+                        entry.block_daa_score,
+                        entry.is_coinbase,
+                    ),
                 })
                 .collect::<Vec<_>>()
         })

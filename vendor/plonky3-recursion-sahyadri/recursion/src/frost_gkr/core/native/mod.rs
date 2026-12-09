@@ -4,6 +4,6 @@ pub mod domain;
 pub mod permutation;
 pub mod sponge;
 
-pub use domain::{capacity_iv, DomainTag, TAG_FROST_GKR};
-pub use permutation::{sbox_x7, Poseidon2bPermutation};
+pub use domain::{DomainTag, TAG_FROST_GKR, capacity_iv};
+pub use permutation::{Poseidon2bPermutation, sbox_x7};
 pub use sponge::Poseidon2bSponge;

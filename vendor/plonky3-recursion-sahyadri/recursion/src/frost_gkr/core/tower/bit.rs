@@ -3,9 +3,11 @@
 // Copyright (C) 2026 Andrei Kochergin and Oumuamua Labs.
 // Modifications Copyright (C) 2026 Ignotus Nemo.
 
-use crate::frost_gkr::core::{CanonicalDeserialize, CanonicalSerialize, SerializationError, TowerField};
-use serde::{Deserialize, Serialize};
+use crate::frost_gkr::core::{
+    CanonicalDeserialize, CanonicalSerialize, SerializationError, TowerField,
+};
 use core::ops::{Add, AddAssign, Mul, MulAssign, Sub, SubAssign};
+use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Default, Copy, Clone, Eq, PartialEq, Serialize, Deserialize)]
 #[repr(transparent)]
@@ -131,4 +133,3 @@ impl From<u128> for Bit {
         Self((val & 1) as u8)
     }
 }
-

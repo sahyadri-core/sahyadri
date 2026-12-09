@@ -9,15 +9,15 @@ use alloc::vec;
 use alloc::vec::Vec;
 
 use p3_binary_field::BinaryField128;
-use p3_matrix::dense::RowMajorMatrix;
 use p3_matrix::Matrix;
+use p3_matrix::dense::RowMajorMatrix;
 use p3_poseidon2b::generate_poseidon2b_trace;
 use p3_poseidon2b::trace::{N_STATES, STATE_OFFSET};
 
 type F = BinaryField128;
 
 pub struct Poseidon2bFinalHash {
-    pub public: Vec<F>,    // input || output (8 elements)
+    pub public: Vec<F>, // input || output (8 elements)
     pub trace: RowMajorMatrix<F>,
 }
 

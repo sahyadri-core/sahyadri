@@ -30,7 +30,6 @@ impl ChainProofBlob {
     }
 
     pub fn verify(&self) -> Result<(), String> {
-        crate::aggregate::verify_batch_stark_proof(&self.proof)
-            .map_err(|e| format!("verify: {e}"))
+        crate::aggregate::verify_batch_stark_proof(&self.proof).map_err(|e| format!("verify: {e}"))
     }
 }

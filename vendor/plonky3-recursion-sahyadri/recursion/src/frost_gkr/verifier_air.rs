@@ -50,9 +50,7 @@ impl<AB: AirBuilder<F = BinaryField128>> Air<AB> for FrostGkrVerifierAir {
 
         let rho = |i: usize| -> AB::Expr { cur[COL_RHO + i].clone() };
         let claim = |i: usize| -> AB::Expr { cur[COL_CLAIM + i].clone() };
-        let coef = |i: usize, j: usize| -> AB::Expr {
-            cur[COL_COEFS + i * N_COEFS + j].clone()
-        };
+        let coef = |i: usize, j: usize| -> AB::Expr { cur[COL_COEFS + i * N_COEFS + j].clone() };
 
         // Constraint: rho[i] equals public rho[i]
         for i in 0..N_ROUNDS {
@@ -97,14 +95,17 @@ impl<AB: AirBuilder<F = BinaryField128>> Air<AB> for FrostGkrVerifierAir {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use p3_air::{check_constraints, BaseAir};
+    use p3_air::{BaseAir, check_constraints};
     use p3_matrix::dense::RowMajorMatrix;
 
     fn fe(v: u128) -> BinaryField128 {
         BinaryField128::from_le_bytes(v.to_le_bytes())
     }
 
-    fn build_constant_poly_trace() -> (RowMajorMatrix<BinaryField128>, alloc::vec::Vec<BinaryField128>) {
+    fn build_constant_poly_trace() -> (
+        RowMajorMatrix<BinaryField128>,
+        alloc::vec::Vec<BinaryField128>,
+    ) {
         // Trivial valid proof: round poly = 2 (constant).
         // P(0)+P(1) = 2+2 = 4, so claim_i = 4 for all i.
         // P(rho) = 2 for all rho, so claim_{i+1} = 2.
@@ -139,13 +140,18 @@ mod tests {
 
     #[test]
     fn width_matches() {
-        assert_eq!(<FrostGkrVerifierAir as BaseAir<BinaryField128>>::width(&FrostGkrVerifierAir), WIDTH_PADDED);
+        assert_eq!(
+            <FrostGkrVerifierAir as BaseAir<BinaryField128>>::width(&FrostGkrVerifierAir),
+            WIDTH_PADDED
+        );
     }
 
     #[test]
     fn public_inputs_match() {
         assert_eq!(
-            <FrostGkrVerifierAir as BaseAir<BinaryField128>>::num_public_values(&FrostGkrVerifierAir),
+            <FrostGkrVerifierAir as BaseAir<BinaryField128>>::num_public_values(
+                &FrostGkrVerifierAir
+            ),
             N_ROUNDS + 1
         );
     }

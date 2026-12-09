@@ -37,12 +37,12 @@ use super::sumcheck_verifier_air::SC_ROUND;
 
 pub const BLAKE3_TRACE_COLS: usize = 11536;
 
-pub const B3_CHAINING_VALUE_OFFSET: usize = 0;    // 8 words * 32 bits
-pub const B3_BLOCK_OFFSET: usize = 256;           // 16 words * 32 bits
-pub const B3_COUNTER_LOW_OFFSET: usize = 768;     // 32 bits
-pub const B3_COUNTER_HIGH_OFFSET: usize = 800;    // 32 bits
-pub const B3_BLOCK_LEN_OFFSET: usize = 832;       // 32 bits
-pub const B3_FLAGS_OFFSET: usize = 864;           // 32 bits
+pub const B3_CHAINING_VALUE_OFFSET: usize = 0; // 8 words * 32 bits
+pub const B3_BLOCK_OFFSET: usize = 256; // 16 words * 32 bits
+pub const B3_COUNTER_LOW_OFFSET: usize = 768; // 32 bits
+pub const B3_COUNTER_HIGH_OFFSET: usize = 800; // 32 bits
+pub const B3_BLOCK_LEN_OFFSET: usize = 832; // 32 bits
+pub const B3_FLAGS_OFFSET: usize = 864; // 32 bits
 
 pub const COL_H0: usize = BLAKE3_TRACE_COLS;
 pub const COL_H_INF: usize = BLAKE3_TRACE_COLS + 1;
@@ -56,21 +56,24 @@ pub const NUM_PUBLIC: usize = 0;
 // ============================================================================
 
 const IV_U32: [u32; 8] = [
-    0x6A09E667, 0xBB67AE85, 0x3C6EF372, 0xA54FF53A,
-    0x510E527F, 0x9B05688C, 0x1F83D9AB, 0x5BE0CD19,
+    0x6A09E667, 0xBB67AE85, 0x3C6EF372, 0xA54FF53A, 0x510E527F, 0x9B05688C, 0x1F83D9AB, 0x5BE0CD19,
 ];
 
-const BLOCK_LEN_CONST: u32 = 42;          // 10 (ROUND_POLY) + 16 (h0) + 16 (h_inf)
-const FLAGS_CONST: u32 = 0x0B;            // CHUNK_START | CHUNK_END | ROOT
+const BLOCK_LEN_CONST: u32 = 42; // 10 (ROUND_POLY) + 16 (h0) + 16 (h_inf)
+const FLAGS_CONST: u32 = 0x0B; // CHUNK_START | CHUNK_END | ROOT
 const ROUND_POLY_CONST: &[u8; 10] = b"round_poly";
-const PADDING_START: usize = 42;          // first byte of zero padding
+const PADDING_START: usize = 42; // first byte of zero padding
 const BLOCK_BYTES: usize = 64;
 
 pub struct Blake3TranscriptAir;
 
 impl<F> BaseAir<F> for Blake3TranscriptAir {
-    fn width(&self) -> usize { WIDTH }
-    fn num_public_values(&self) -> usize { NUM_PUBLIC }
+    fn width(&self) -> usize {
+        WIDTH
+    }
+    fn num_public_values(&self) -> usize {
+        NUM_PUBLIC
+    }
 }
 
 /// Assert `is_first * (cur + c) == 0` for a constant bit `c` (0 or 1).
@@ -108,7 +111,12 @@ impl<AB: AirBuilder<F = BinaryField128>> Air<AB> for Blake3TranscriptAir {
         for i in 0..8 {
             for j in 0..32 {
                 let bit = (IV_U32[i] >> j) & 1 == 1;
-                assert_first_row_bit(b, is_first.clone(), B3_CHAINING_VALUE_OFFSET + i * 32 + j, bit);
+                assert_first_row_bit(
+                    b,
+                    is_first.clone(),
+                    B3_CHAINING_VALUE_OFFSET + i * 32 + j,
+                    bit,
+                );
             }
         }
 
@@ -176,8 +184,12 @@ impl<AB: AirBuilder<F = BinaryField128>> Air<AB> for Blake3TranscriptAir {
 pub struct Blake3TranscriptBusAir;
 
 impl<F> BaseAir<F> for Blake3TranscriptBusAir {
-    fn width(&self) -> usize { WIDTH }
-    fn num_public_values(&self) -> usize { NUM_PUBLIC }
+    fn width(&self) -> usize {
+        WIDTH
+    }
+    fn num_public_values(&self) -> usize {
+        NUM_PUBLIC
+    }
 }
 
 impl<AB: AirBuilder<F = BinaryField128> + BusInteractionBuilder> Air<AB>
@@ -211,8 +223,8 @@ mod tests {
     use super::*;
     use p3_air::check_constraints;
     use p3_blake3_air::{Blake3CompressionInput, generate_binary_trace_rows};
-    use p3_matrix::dense::RowMajorMatrix;
     use p3_matrix::Matrix;
+    use p3_matrix::dense::RowMajorMatrix;
 
     type F = BinaryField128;
 
@@ -245,8 +257,10 @@ mod tests {
         let blake3 = generate_binary_trace_rows::<F>(vec![input], 0);
         let num_rows = blake3.height();
         let blake3_width = blake3.width();
-        assert_eq!(blake3_width, BLAKE3_TRACE_COLS,
-            "Blake3 trace width must be exactly BLAKE3_TRACE_COLS");
+        assert_eq!(
+            blake3_width, BLAKE3_TRACE_COLS,
+            "Blake3 trace width must be exactly BLAKE3_TRACE_COLS"
+        );
 
         let mut values = vec![F::ZERO; num_rows * WIDTH];
         for r in 0..num_rows {
@@ -378,15 +392,19 @@ mod tests {
 // - 11540..11668  : h0 bits[0..128]     [NEW]
 // - 11668..11796  : h_inf bits[0..128]  [NEW]
 
-pub const COL_H0_BITS_BASE: usize = WIDTH;           // 11540
-pub const COL_HINF_BITS_BASE: usize = WIDTH + 128;   // 11668
-pub const WIDTH_WITH_BITS: usize = WIDTH + 256;      // 11796
+pub const COL_H0_BITS_BASE: usize = WIDTH; // 11540
+pub const COL_HINF_BITS_BASE: usize = WIDTH + 128; // 11668
+pub const WIDTH_WITH_BITS: usize = WIDTH + 256; // 11796
 
 pub struct Blake3TranscriptAirWithBits;
 
 impl<F> BaseAir<F> for Blake3TranscriptAirWithBits {
-    fn width(&self) -> usize { WIDTH_WITH_BITS }
-    fn num_public_values(&self) -> usize { NUM_PUBLIC }
+    fn width(&self) -> usize {
+        WIDTH_WITH_BITS
+    }
+    fn num_public_values(&self) -> usize {
+        NUM_PUBLIC
+    }
 }
 
 impl<AB: AirBuilder<F = BinaryField128>> Air<AB> for Blake3TranscriptAirWithBits {
@@ -403,9 +421,8 @@ impl<AB: AirBuilder<F = BinaryField128>> Air<AB> for Blake3TranscriptAirWithBits
             let cur = main.current_slice();
             let h0: AB::Expr = cur[COL_H0].into();
             let h_inf: AB::Expr = cur[COL_H_INF].into();
-            let h0_bits: Vec<AB::Expr> = (0..128)
-                .map(|i| cur[COL_H0_BITS_BASE + i].into())
-                .collect();
+            let h0_bits: Vec<AB::Expr> =
+                (0..128).map(|i| cur[COL_H0_BITS_BASE + i].into()).collect();
             let h_inf_bits: Vec<AB::Expr> = (0..128)
                 .map(|i| cur[COL_HINF_BITS_BASE + i].into())
                 .collect();
@@ -417,19 +434,32 @@ impl<AB: AirBuilder<F = BinaryField128>> Air<AB> for Blake3TranscriptAirWithBits
             let block_hinf_bits: Vec<AB::Expr> = (0..128)
                 .map(|i| cur[B3_BLOCK_OFFSET + 208 + i].into())
                 .collect();
-            (h0, h_inf, h0_bits, h_inf_bits, block_h0_bits, block_hinf_bits)
+            (
+                h0,
+                h_inf,
+                h0_bits,
+                h_inf_bits,
+                block_h0_bits,
+                block_hinf_bits,
+            )
         };
 
         // C_A: h0_bits booleanity
         for i in 0..128 {
             let bit = &h0_bits[i];
-            b.assert_eq(is_first.clone() * (bit.clone() * bit.clone() + bit.clone()), zero);
+            b.assert_eq(
+                is_first.clone() * (bit.clone() * bit.clone() + bit.clone()),
+                zero,
+            );
         }
 
         // C_B: h_inf_bits booleanity
         for i in 0..128 {
             let bit = &h_inf_bits[i];
-            b.assert_eq(is_first.clone() * (bit.clone() * bit.clone() + bit.clone()), zero);
+            b.assert_eq(
+                is_first.clone() * (bit.clone() * bit.clone() + bit.clone()),
+                zero,
+            );
         }
 
         // C_C: block bits 10..26 == h0_bits (byte-aligned binding)
@@ -484,8 +514,14 @@ mod tests_with_bits {
     #[test]
     fn width_and_public_match_base() {
         let air = Blake3TranscriptAirWithBits;
-        assert_eq!(<Blake3TranscriptAirWithBits as BaseAir<F>>::width(&air), WIDTH_WITH_BITS);
-        assert_eq!(<Blake3TranscriptAirWithBits as BaseAir<F>>::num_public_values(&air), NUM_PUBLIC);
+        assert_eq!(
+            <Blake3TranscriptAirWithBits as BaseAir<F>>::width(&air),
+            WIDTH_WITH_BITS
+        );
+        assert_eq!(
+            <Blake3TranscriptAirWithBits as BaseAir<F>>::num_public_values(&air),
+            NUM_PUBLIC
+        );
         assert_eq!(WIDTH_WITH_BITS, 11796);
     }
 
@@ -511,7 +547,6 @@ mod tests_with_bits {
     }
 }
 
-
 // ═══════════════════════════════════════════════════════════════════
 // S8 Phase 3: Full valid-trace test with real Blake3 compression
 // ═══════════════════════════════════════════════════════════════════
@@ -529,8 +564,8 @@ mod tests_phase3_full {
     use p3_air::check_constraints;
     use p3_blake3_air::{Blake3CompressionInput, generate_binary_trace_rows};
     use p3_field::PrimeCharacteristicRing;
-    use p3_matrix::dense::RowMajorMatrix;
     use p3_matrix::Matrix;
+    use p3_matrix::dense::RowMajorMatrix;
 
     type F = BinaryField128;
 
@@ -630,7 +665,11 @@ mod tests_phase3_full {
         let mut trace = build_full_trace(test_h0(), test_hinf(), test_alpha());
         // Flip one h0 bit on row 0
         let idx = COL_H0_BITS_BASE + 0;
-        trace.values[idx] = if trace.values[idx] == F::ONE { F::ZERO } else { F::ONE };
+        trace.values[idx] = if trace.values[idx] == F::ONE {
+            F::ZERO
+        } else {
+            F::ONE
+        };
         expect_reject(
             || check_constraints(&Blake3TranscriptAirWithBits, &trace, &[]),
             "tampered h0_bits must fail C_C/C_E",
@@ -642,7 +681,11 @@ mod tests_phase3_full {
     fn tampered_hinf_bits_rejected() {
         let mut trace = build_full_trace(test_h0(), test_hinf(), test_alpha());
         let idx = COL_HINF_BITS_BASE + 5;
-        trace.values[idx] = if trace.values[idx] == F::ONE { F::ZERO } else { F::ONE };
+        trace.values[idx] = if trace.values[idx] == F::ONE {
+            F::ZERO
+        } else {
+            F::ONE
+        };
         expect_reject(
             || check_constraints(&Blake3TranscriptAirWithBits, &trace, &[]),
             "tampered h_inf_bits must fail C_D/C_F",
@@ -672,7 +715,6 @@ mod tests_phase3_full {
         println!("PASS: tampered COL_H_INF rejected");
     }
 }
-
 
 // ═══════════════════════════════════════════════════════════════════
 // S8 Phase 4: Blake3TranscriptAirWithAlpha
@@ -708,8 +750,12 @@ const B3_LAST_ROUND_START: usize =
 pub struct Blake3TranscriptAirWithAlpha;
 
 impl<F> BaseAir<F> for Blake3TranscriptAirWithAlpha {
-    fn width(&self) -> usize { WIDTH_WITH_ALPHA }
-    fn num_public_values(&self) -> usize { NUM_PUBLIC }
+    fn width(&self) -> usize {
+        WIDTH_WITH_ALPHA
+    }
+    fn num_public_values(&self) -> usize {
+        NUM_PUBLIC
+    }
 }
 
 impl<AB: AirBuilder<F = BinaryField128>> Air<AB> for Blake3TranscriptAirWithAlpha {
@@ -770,13 +816,13 @@ impl<AB: AirBuilder<F = BinaryField128>> Air<AB> for Blake3TranscriptAirWithAlph
 #[cfg(test)]
 mod tests_phase4_alpha {
     use super::*;
-    use p3_air::check_constraints;
-    use p3_blake3_air::{Blake3CompressionInput, generate_binary_trace_rows};
-    use p3_blake3_air::{Blake3BinaryCols, NUM_BLAKE3_BINARY_COLS};
-    use p3_field::PrimeCharacteristicRing;
-    use p3_matrix::dense::RowMajorMatrix;
-    use p3_matrix::Matrix;
     use core::borrow::Borrow;
+    use p3_air::check_constraints;
+    use p3_blake3_air::{Blake3BinaryCols, NUM_BLAKE3_BINARY_COLS};
+    use p3_blake3_air::{Blake3CompressionInput, generate_binary_trace_rows};
+    use p3_field::PrimeCharacteristicRing;
+    use p3_matrix::Matrix;
+    use p3_matrix::dense::RowMajorMatrix;
 
     type F = BinaryField128;
 
@@ -848,8 +894,12 @@ mod tests_phase4_alpha {
         RowMajorMatrix::new(values, WIDTH_WITH_ALPHA)
     }
 
-    fn test_h0() -> F { F::from_le_bytes(0x0123456789ABCDEF_FEDCBA9876543210u128.to_le_bytes()) }
-    fn test_hinf() -> F { F::from_le_bytes(0xFEDCBA9876543210_0123456789ABCDEFu128.to_le_bytes()) }
+    fn test_h0() -> F {
+        F::from_le_bytes(0x0123456789ABCDEF_FEDCBA9876543210u128.to_le_bytes())
+    }
+    fn test_hinf() -> F {
+        F::from_le_bytes(0xFEDCBA9876543210_0123456789ABCDEFu128.to_le_bytes())
+    }
 
     fn expect_reject<F2: FnOnce()>(f: F2, msg: &str) {
         let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(f));
@@ -884,7 +934,11 @@ mod tests_phase4_alpha {
     fn tampered_alpha_bit_rejected() {
         let mut trace = build_phase4_trace(test_h0(), test_hinf());
         let idx = COL_ALPHA_BITS_BASE + 10;
-        trace.values[idx] = if trace.values[idx] == F::ONE { F::ZERO } else { F::ONE };
+        trace.values[idx] = if trace.values[idx] == F::ONE {
+            F::ZERO
+        } else {
+            F::ONE
+        };
         expect_reject(
             || check_constraints(&Blake3TranscriptAirWithAlpha, &trace, &[]),
             "tampered alpha_bit must fail C_G or C_J",
@@ -898,7 +952,11 @@ mod tests_phase4_alpha {
         let g_a = LAST_G_FOR_A[0];
         let g_base = B3_LAST_ROUND_START + g_a * G_SIZE;
         let col = g_base + G_D1_OFFSET + 0;
-        trace.values[col] = if trace.values[col] == F::ONE { F::ZERO } else { F::ONE };
+        trace.values[col] = if trace.values[col] == F::ONE {
+            F::ZERO
+        } else {
+            F::ONE
+        };
         expect_reject(
             || check_constraints(&Blake3TranscriptAirWithAlpha, &trace, &[]),
             "tampered G-column must fail C_G",

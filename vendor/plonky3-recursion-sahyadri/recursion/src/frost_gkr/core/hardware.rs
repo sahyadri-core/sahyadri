@@ -9,9 +9,9 @@
 //! We convert from the tower basis into a standard polynomial basis modulo
 //! x^128 + x^7 + x^2 + x + 1 (GCM polynomial), use CLMUL, and convert back.
 
-use crate::frost_gkr::core::tower::Block128;
-use crate::frost_gkr::core::field::SerializationError;
 use crate::frost_gkr::core::TowerField;
+use crate::frost_gkr::core::field::SerializationError;
+use crate::frost_gkr::core::tower::Block128;
 use crate::frost_gkr::core::{CanonicalDeserialize, CanonicalSerialize};
 use core::ops::{Add, AddAssign, Mul, MulAssign, Sub, SubAssign};
 
@@ -293,6 +293,7 @@ mod conversion_matrix {
 }
 
 #[inline(always)]
+#[allow(dead_code)]
 fn apply_matrix(matrix: &[u128; 128], v: u128) -> u128 {
     let table = matrix_nibble_table(matrix);
     let mut res = 0u128;
@@ -307,6 +308,7 @@ fn apply_matrix(matrix: &[u128; 128], v: u128) -> u128 {
 }
 
 #[inline]
+#[allow(dead_code)]
 fn matrix_nibble_table(matrix: &[u128; 128]) -> &'static [u128; 32 * 16] {
     // Uses std's OnceLock when the std feature is available; otherwise falls
     // back to a plain static for single-threaded init.
@@ -333,6 +335,7 @@ fn matrix_nibble_table(matrix: &[u128; 128]) -> &'static [u128; 32 * 16] {
     FALLBACK.get_or_init(|| build_nibble_table(matrix))
 }
 
+#[allow(dead_code)]
 fn build_nibble_table(matrix: &[u128; 128]) -> [u128; 32 * 16] {
     let mut table = [0u128; 32 * 16];
     for chunk in 0..32 {
@@ -375,8 +378,6 @@ impl Flat<Block128> {
         self.0
     }
 }
-
-
 
 // ---- Core GF(2^128) CLMUL Math ----
 
@@ -571,7 +572,7 @@ mod soft_clmul {
     pub fn clmul_64x64(a: u64, b: u64) -> u128 {
         let mut res = 0u128;
         let mut b = b as u128;
-        let mut a = a as u128;
+        let a = a as u128;
         while b != 0 {
             let lsb = b & (!b + 1);
             res ^= a * lsb;
@@ -607,7 +608,7 @@ impl Add for Flat<Block128> {
     type Output = Self;
     #[inline(always)]
     fn add(self, r: Self) -> Self {
-        Self(Block128(self.0 .0 ^ r.0 .0))
+        Self(Block128(self.0.0 ^ r.0.0))
     }
 }
 
@@ -623,8 +624,8 @@ impl Mul for Flat<Block128> {
     type Output = Self;
     #[inline(always)]
     fn mul(self, r: Self) -> Self {
-        let a = self.0 .0;
-        let b = r.0 .0;
+        let a = self.0.0;
+        let b = r.0.0;
 
         #[cfg(target_arch = "x86_64")]
         let res = unsafe { x86_64_clmul::clmul_block128(a, b) };
@@ -698,7 +699,7 @@ impl TowerField for Flat<Block128> {
     fn invert(&self) -> Self {
         #[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
         {
-            let tower_bits = apply_matrix(&conversion_matrix::FLAT_TO_TOWER, self.0 .0);
+            let tower_bits = apply_matrix(&conversion_matrix::FLAT_TO_TOWER, self.0.0);
             let tower_inv = Block128(tower_bits).invert();
             let flat_inv_bits = apply_matrix(&conversion_matrix::TOWER_TO_FLAT, tower_inv.0);
             Self(Block128(flat_inv_bits))
@@ -706,7 +707,7 @@ impl TowerField for Flat<Block128> {
 
         #[cfg(not(any(target_arch = "x86_64", target_arch = "aarch64")))]
         {
-            Self(Block128(self.0 .0).invert())
+            Self(Block128(self.0.0).invert())
         }
     }
 
@@ -722,7 +723,7 @@ impl HardwareField for Flat<Block128> {
         {
             Self(Block128(apply_matrix(
                 &conversion_matrix::TOWER_TO_FLAT,
-                self.0 .0,
+                self.0.0,
             )))
         }
         #[cfg(not(any(target_arch = "x86_64", target_arch = "aarch64")))]
@@ -737,7 +738,7 @@ impl HardwareField for Flat<Block128> {
         {
             Self(Block128(apply_matrix(
                 &conversion_matrix::FLAT_TO_TOWER,
-                self.0 .0,
+                self.0.0,
             )))
         }
         #[cfg(not(any(target_arch = "x86_64", target_arch = "aarch64")))]
@@ -757,4 +758,3 @@ impl HardwareField for Block128 {
         Flat(*self).to_tower().inner()
     }
 }
-

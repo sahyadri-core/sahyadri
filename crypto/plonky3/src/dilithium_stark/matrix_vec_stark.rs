@@ -137,6 +137,132 @@ where
     }
 }
 
+// ── Ranged variant ────────────────────────────────────────────────
+//
+// Adds bit-decomposition range checks to MatrixVecAir:
+//   a, s, q   : 23-bit values
+//   prod, acc : 23-bit values AND strictly < Q (via two helper columns)
+// With these, a*s = q*Q + prod has the unique solution prod = (a*s) mod Q.
+// NOT yet done: binding a/s to the public key / signature, public inputs,
+// and out_idx / coeff_idx progression.
+
+/// Bit width of every range check (Q < 2^23).
+pub const RANGED_BITS: usize = 23;
+const OFF_A: usize = 9;
+const OFF_S: usize = OFF_A + RANGED_BITS;
+const OFF_Q: usize = OFF_S + RANGED_BITS;
+const OFF_PROD: usize = OFF_Q + RANGED_BITS;
+const OFF_ACC: usize = OFF_PROD + RANGED_BITS + 2;
+/// Total trace width of the ranged variant.
+pub const RANGED_WIDTH: usize = OFF_ACC + RANGED_BITS + 2;
+
+pub(crate) fn ranged_row(r: &[u32; 9]) -> Vec<F> {
+    let mut row: Vec<F> = r.iter().map(|&v| F::from_u64(v as u64)).collect();
+    for (col, strict) in [(3usize, false), (4, false), (5, false), (6, true), (8, true)] {
+        let v = r[col];
+        for i in 0..RANGED_BITS as u32 {
+            row.push(F::from_u64(((v >> i) & 1) as u64));
+        }
+        if strict {
+            let h1 = (13u32..18).fold(1u32, |acc, i| acc * ((v >> i) & 1));
+            let h2 = (18u32..23).fold(1u32, |acc, i| acc * ((v >> i) & 1));
+            row.push(F::from_u64(h1 as u64));
+            row.push(F::from_u64(h2 as u64));
+        }
+    }
+    row
+}
+
+/// Same rows as `build_matrix_vec_trace`, plus the range-check columns.
+pub fn build_matrix_vec_ranged_trace(a_matrix: &[[[u32; N]; L]; K], s_vec: &[[u32; N]; L]) -> Vec<Vec<F>> {
+    let mut raw: Vec<[u32; 9]> = Vec::with_capacity(MATRIX_VEC_TRACE_ROWS);
+    for i in 0..K {
+        for k in 0..N {
+            let mut acc: u32 = 0;
+            for j in 0..L {
+                let a_val = a_matrix[i][j][k];
+                let s_val = s_vec[j][k];
+                let prev_acc = acc;
+                let prod_u64 = (a_val as u64) * (s_val as u64);
+                let quotient = (prod_u64 / (Q as u64)) as u32;
+                let product = (prod_u64 % (Q as u64)) as u32;
+                let sum = (prev_acc as u64) + (product as u64);
+                let new_acc = if sum >= Q as u64 { (sum - Q as u64) as u32 } else { sum as u32 };
+                raw.push([i as u32, k as u32, j as u32, a_val, s_val, quotient, product, prev_acc, new_acc]);
+                acc = new_acc;
+            }
+        }
+    }
+    let padded_h = raw.len().next_power_of_two();
+    if padded_h > raw.len() {
+        let fa = raw.last().unwrap()[8];
+        raw.resize(padded_h, [(K - 1) as u32, (N - 1) as u32, (L - 1) as u32, 0, 0, 0, 0, fa, fa]);
+    }
+    raw.iter().map(ranged_row).collect()
+}
+
+fn constrain_bits<AB: p3_air::AirBuilder<F = F>>(builder: &mut AB, local: &[AB::Var], offset: usize, value_col: usize, strict: bool) {
+    let bit = |i: usize| -> AB::Expr { local[offset + i].clone().into() };
+    let one = AB::Expr::ONE;
+    let mut recomposed = AB::Expr::ZERO;
+    let mut low13 = AB::Expr::ZERO;
+    let mut pow = F::ONE;
+    for i in 0..RANGED_BITS {
+        let b = bit(i);
+        builder.assert_zero(b.clone() * (b.clone() - one.clone()));
+        let term = b * pow;
+        if i < 13 {
+            low13 = low13 + term.clone();
+        }
+        recomposed = recomposed + term;
+        pow = pow + pow;
+    }
+    let value: AB::Expr = local[value_col].clone().into();
+    builder.assert_zero(value - recomposed);
+
+    if strict {
+        // v < Q = 2^23 - 2^13 + 1  <=>  NOT (bits 13..22 all one AND low 13 bits != 0)
+        let h1: AB::Expr = local[offset + RANGED_BITS].clone().into();
+        let h2: AB::Expr = local[offset + RANGED_BITS + 1].clone().into();
+        let mut p1 = bit(13);
+        for i in 14..18 {
+            p1 = p1 * bit(i);
+        }
+        let mut p2 = bit(18);
+        for i in 19..23 {
+            p2 = p2 * bit(i);
+        }
+        builder.assert_zero(h1.clone() - p1);
+        builder.assert_zero(h2.clone() - p2);
+        builder.assert_zero(h1 * h2 * low13);
+    }
+}
+
+/// MatrixVecAir plus range checks on a, s, q, prod, acc.
+pub struct MatrixVecRangedAir;
+
+impl<Fld> BaseAir<Fld> for MatrixVecRangedAir {
+    fn width(&self) -> usize {
+        RANGED_WIDTH
+    }
+}
+
+impl<AB> Air<AB> for MatrixVecRangedAir
+where
+    AB: p3_air::AirBuilder<F = F>,
+{
+    fn eval(&self, builder: &mut AB) {
+        <MatrixVecAir as Air<AB>>::eval(&MatrixVecAir, builder);
+        let main = builder.main();
+        let local = main.current_slice();
+        constrain_bits(builder, local, OFF_A, 3, false);
+        constrain_bits(builder, local, OFF_S, 4, false);
+        constrain_bits(builder, local, OFF_Q, 5, false);
+        constrain_bits(builder, local, OFF_PROD, 6, true);
+        constrain_bits(builder, local, OFF_ACC, 8, true);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::super::field_zq::{add_q, mul_q};

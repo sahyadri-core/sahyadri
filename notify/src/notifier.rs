@@ -536,7 +536,7 @@ pub mod test_helpers {
         address::test_helpers::get_3_addresses,
         connection::ChannelConnection,
         notification::test_helpers::{
-            BlockAddedNotification, Data, TestNotification, RegistryChangedNotification, VirtualChainChangedNotification,
+            BlockAddedNotification, Data, RegistryChangedNotification, TestNotification, VirtualChainChangedNotification,
         },
         scope::{BlockAddedScope, RegistryChangedScope, VirtualChainChangedScope},
         subscriber::test_helpers::SubscriptionMessage,
@@ -730,8 +730,9 @@ pub mod test_helpers {
                 mutation: Mutation { command, scope: Scope::RegistryChanged(RegistryChangedScope::new(a(indexes))) },
             })
         };
-        let n =
-            |indexes: &[usize]| TestNotification::RegistryChanged(RegistryChangedNotification { data: 0, addresses: Arc::new(a(indexes)) });
+        let n = |indexes: &[usize]| {
+            TestNotification::RegistryChanged(RegistryChangedNotification { data: 0, addresses: Arc::new(a(indexes)) })
+        };
         let e = |indexes: &[usize]| {
             Some(TestNotification::RegistryChanged(RegistryChangedNotification { data: 0, addresses: Arc::new(a(indexes)) }))
         };

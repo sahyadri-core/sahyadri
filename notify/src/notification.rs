@@ -19,8 +19,11 @@ pub trait Notification: Clone + Debug + Display + Send + Sync + 'static {
         context: &SubscriptionContext,
     ) -> Option<Self>;
 
-    fn apply_registry_changed_subscription(&self, subscription: &RegistryChangedSubscription, context: &SubscriptionContext)
-    -> Option<Self>;
+    fn apply_registry_changed_subscription(
+        &self,
+        subscription: &RegistryChangedSubscription,
+        context: &SubscriptionContext,
+    ) -> Option<Self>;
 
     fn apply_subscription(&self, subscription: &dyn Single, context: &SubscriptionContext) -> Option<Self> {
         match subscription.event_type() {
@@ -28,8 +31,10 @@ pub trait Notification: Clone + Debug + Display + Send + Sync + 'static {
                 subscription.as_any().downcast_ref::<VirtualChainChangedSubscription>().unwrap(),
                 context,
             ),
-            EventType::RegistryChanged => self
-                .apply_registry_changed_subscription(subscription.as_any().downcast_ref::<RegistryChangedSubscription>().unwrap(), context),
+            EventType::RegistryChanged => self.apply_registry_changed_subscription(
+                subscription.as_any().downcast_ref::<RegistryChangedSubscription>().unwrap(),
+                context,
+            ),
             _ => self.apply_overall_subscription(subscription.as_any().downcast_ref::<OverallSubscription>().unwrap(), context),
         }
     }

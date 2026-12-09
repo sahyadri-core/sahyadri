@@ -32,9 +32,7 @@ pub fn keypair(mode: DilithiumMode, random_seed: &[u8; SEEDBYTES]) -> (Vec<u8>, 
     seedbuf.zeroize(); // S1: zeroize keying material
 
     let rho: [u8; SEEDBYTES] = expanded[..SEEDBYTES].try_into().unwrap();
-    let mut rhoprime: [u8; CRHBYTES] = expanded[SEEDBYTES..SEEDBYTES + CRHBYTES]
-        .try_into()
-        .unwrap();
+    let mut rhoprime: [u8; CRHBYTES] = expanded[SEEDBYTES..SEEDBYTES + CRHBYTES].try_into().unwrap();
     let key: [u8; SEEDBYTES] = expanded[SEEDBYTES + CRHBYTES..].try_into().unwrap();
     expanded.zeroize(); // S1: zeroize keying material
 
@@ -83,14 +81,7 @@ pub fn keypair(mode: DilithiumMode, random_seed: &[u8; SEEDBYTES]) -> (Vec<u8>, 
 }
 
 /// Internal signing function with rejection sampling loop.
-pub fn sign_signature_internal(
-    mode: DilithiumMode,
-    sig: &mut [u8],
-    m: &[u8],
-    pre: &[u8],
-    rnd: &[u8; RNDBYTES],
-    sk: &[u8],
-) -> usize {
+pub fn sign_signature_internal(mode: DilithiumMode, sig: &mut [u8], m: &[u8], pre: &[u8], rnd: &[u8; RNDBYTES], sk: &[u8]) -> usize {
     let k = mode.k();
     let l = mode.l();
     let beta = mode.beta();
@@ -105,9 +96,7 @@ pub fn sign_signature_internal(
     let mut t0 = PolyVecK::default();
     let mut s1 = PolyVecL::default();
     let mut s2 = PolyVecK::default();
-    packing::unpack_sk(
-        mode, &mut rho, &mut tr, &mut key, &mut t0, &mut s1, &mut s2, sk,
-    );
+    packing::unpack_sk(mode, &mut rho, &mut tr, &mut key, &mut t0, &mut s1, &mut s2, sk);
 
     // Compute mu = CRH(tr, pre, msg)
     let mut mu = [0u8; CRHBYTES];
@@ -206,14 +195,7 @@ pub fn sign_signature_internal(
 /// Sign a message with context string.
 ///
 /// Returns signature length on success, or 0 on error (context too long).
-pub fn sign_signature(
-    mode: DilithiumMode,
-    sig: &mut [u8],
-    m: &[u8],
-    ctx: &[u8],
-    rnd: &[u8; RNDBYTES],
-    sk: &[u8],
-) -> i32 {
+pub fn sign_signature(mode: DilithiumMode, sig: &mut [u8], m: &[u8], ctx: &[u8], rnd: &[u8; RNDBYTES], sk: &[u8]) -> i32 {
     if ctx.len() > 255 {
         return -1;
     }
@@ -317,14 +299,7 @@ pub fn verify(mode: DilithiumMode, sig: &[u8], m: &[u8], ctx: &[u8], pk: &[u8]) 
 /// HashML-DSA Sign (FIPS 204 §6.2).
 ///
 /// Signs `SHA-512(msg)` instead of `msg` directly, embedding the hash OID.
-pub fn sign_hash(
-    mode: DilithiumMode,
-    sig: &mut [u8],
-    msg: &[u8],
-    ctx: &[u8],
-    rnd: &[u8; RNDBYTES],
-    sk: &[u8],
-) -> i32 {
+pub fn sign_hash(mode: DilithiumMode, sig: &mut [u8], msg: &[u8], ctx: &[u8], rnd: &[u8; RNDBYTES], sk: &[u8]) -> i32 {
     if ctx.len() > 255 {
         return -1;
     }

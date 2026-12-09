@@ -15,9 +15,7 @@ pub struct PolyVecL {
 
 impl Default for PolyVecL {
     fn default() -> Self {
-        Self {
-            vec: core::array::from_fn(|_| Poly::zero()),
-        }
+        Self { vec: core::array::from_fn(|_| Poly::zero()) }
     }
 }
 
@@ -29,9 +27,7 @@ pub struct PolyVecK {
 
 impl Default for PolyVecK {
     fn default() -> Self {
-        Self {
-            vec: core::array::from_fn(|_| Poly::zero()),
-        }
+        Self { vec: core::array::from_fn(|_| Poly::zero()) }
     }
 }
 
@@ -51,12 +47,7 @@ pub fn matrix_expand(mode: DilithiumMode, mat: &mut [PolyVecL], rho: &[u8; SEEDB
 }
 
 /// Matrix-vector multiplication: t = A * v (in NTT domain).
-pub fn matrix_pointwise_montgomery(
-    mode: DilithiumMode,
-    t: &mut PolyVecK,
-    mat: &[PolyVecL],
-    v: &PolyVecL,
-) {
+pub fn matrix_pointwise_montgomery(mode: DilithiumMode, t: &mut PolyVecK, mat: &[PolyVecL], v: &PolyVecL) {
     let k = mode.k();
     for i in 0..k {
         polyvecl_pointwise_acc_montgomery(mode, &mut t.vec[i], &mat[i], v);
@@ -68,12 +59,7 @@ pub fn matrix_pointwise_montgomery(
 // ================================================================
 
 /// Sample short vector with eta-bounded coefficients.
-pub fn polyvecl_uniform_eta(
-    mode: DilithiumMode,
-    v: &mut PolyVecL,
-    seed: &[u8; CRHBYTES],
-    nonce: u16,
-) {
+pub fn polyvecl_uniform_eta(mode: DilithiumMode, v: &mut PolyVecL, seed: &[u8; CRHBYTES], nonce: u16) {
     let l = mode.l();
     for i in 0..l {
         Poly::uniform_eta(mode, &mut v.vec[i], seed, nonce + i as u16);
@@ -81,12 +67,7 @@ pub fn polyvecl_uniform_eta(
 }
 
 /// Sample masking vector with gamma1-bounded coefficients.
-pub fn polyvecl_uniform_gamma1(
-    mode: DilithiumMode,
-    v: &mut PolyVecL,
-    seed: &[u8; CRHBYTES],
-    nonce: u16,
-) {
+pub fn polyvecl_uniform_gamma1(mode: DilithiumMode, v: &mut PolyVecL, seed: &[u8; CRHBYTES], nonce: u16) {
     let l = mode.l();
     for i in 0..l {
         Poly::uniform_gamma1(mode, &mut v.vec[i], seed, nonce + i as u16);
@@ -122,24 +103,14 @@ pub fn polyvecl_invntt_tomont(mode: DilithiumMode, v: &mut PolyVecL) {
 }
 
 /// Pointwise multiply all polynomials in vector by scalar polynomial.
-pub fn polyvecl_pointwise_poly_montgomery(
-    mode: DilithiumMode,
-    r: &mut PolyVecL,
-    a: &Poly,
-    v: &PolyVecL,
-) {
+pub fn polyvecl_pointwise_poly_montgomery(mode: DilithiumMode, r: &mut PolyVecL, a: &Poly, v: &PolyVecL) {
     for i in 0..mode.l() {
         Poly::pointwise_montgomery(&mut r.vec[i], a, &v.vec[i]);
     }
 }
 
 /// Pointwise multiply two vectors and accumulate.
-pub fn polyvecl_pointwise_acc_montgomery(
-    mode: DilithiumMode,
-    w: &mut Poly,
-    u: &PolyVecL,
-    v: &PolyVecL,
-) {
+pub fn polyvecl_pointwise_acc_montgomery(mode: DilithiumMode, w: &mut Poly, u: &PolyVecL, v: &PolyVecL) {
     let l = mode.l();
     let mut t = Poly::zero();
     Poly::pointwise_montgomery(w, &u.vec[0], &v.vec[0]);
@@ -167,12 +138,7 @@ pub fn polyvecl_chknorm(mode: DilithiumMode, v: &PolyVecL, bound: i32) -> bool {
 // ================================================================
 
 /// Sample short vector with eta-bounded coefficients.
-pub fn polyveck_uniform_eta(
-    mode: DilithiumMode,
-    v: &mut PolyVecK,
-    seed: &[u8; CRHBYTES],
-    nonce: u16,
-) {
+pub fn polyveck_uniform_eta(mode: DilithiumMode, v: &mut PolyVecK, seed: &[u8; CRHBYTES], nonce: u16) {
     let k = mode.k();
     for i in 0..k {
         Poly::uniform_eta(mode, &mut v.vec[i], seed, nonce + i as u16);
@@ -229,24 +195,14 @@ pub fn polyveck_invntt_tomont(mode: DilithiumMode, v: &mut PolyVecK) {
 }
 
 /// Pointwise multiply vector by scalar polynomial.
-pub fn polyveck_pointwise_poly_montgomery(
-    mode: DilithiumMode,
-    r: &mut PolyVecK,
-    a: &Poly,
-    v: &PolyVecK,
-) {
+pub fn polyveck_pointwise_poly_montgomery(mode: DilithiumMode, r: &mut PolyVecK, a: &Poly, v: &PolyVecK) {
     for i in 0..mode.k() {
         Poly::pointwise_montgomery(&mut r.vec[i], a, &v.vec[i]);
     }
 }
 
 /// Power-of-2 rounding of all polynomials.
-pub fn polyveck_power2round(
-    mode: DilithiumMode,
-    v1: &mut PolyVecK,
-    v0: &mut PolyVecK,
-    v: &PolyVecK,
-) {
+pub fn polyveck_power2round(mode: DilithiumMode, v1: &mut PolyVecK, v0: &mut PolyVecK, v: &PolyVecK) {
     for i in 0..mode.k() {
         Poly::power2round(&mut v1.vec[i], &mut v0.vec[i], &v.vec[i]);
     }
@@ -260,12 +216,7 @@ pub fn polyveck_decompose(mode: DilithiumMode, v1: &mut PolyVecK, v0: &mut PolyV
 }
 
 /// Make hint for all polynomials. Returns number of ones.
-pub fn polyveck_make_hint(
-    mode: DilithiumMode,
-    h: &mut PolyVecK,
-    v0: &PolyVecK,
-    v1: &PolyVecK,
-) -> usize {
+pub fn polyveck_make_hint(mode: DilithiumMode, h: &mut PolyVecK, v0: &PolyVecK, v1: &PolyVecK) -> usize {
     let mut s = 0;
     for i in 0..mode.k() {
         s += Poly::make_hint(mode, &mut h.vec[i], &v0.vec[i], &v1.vec[i]);

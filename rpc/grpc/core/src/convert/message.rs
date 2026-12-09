@@ -1,4 +1,3 @@
-
 //! Conversions of protowire messages from and to rpc core counterparts.
 //!
 //! Response payloads in protowire do always contain an error field and generally a set of
@@ -683,7 +682,10 @@ from!(RpcResult<&sahyadri_rpc_core::NotifyRegistryChangedResponse>, protowire::S
 from!(item: &sahyadri_rpc_core::NotifyPruningPointRegistryUnitSetOverrideRequest, protowire::NotifyPruningPointRegistryUnitSetOverrideRequestMessage, {
     Self { command: item.command.into() }
 });
-from!(&sahyadri_rpc_core::NotifyPruningPointRegistryUnitSetOverrideRequest, protowire::StopNotifyingPruningPointRegistryUnitSetOverrideRequestMessage);
+from!(
+    &sahyadri_rpc_core::NotifyPruningPointRegistryUnitSetOverrideRequest,
+    protowire::StopNotifyingPruningPointRegistryUnitSetOverrideRequestMessage
+);
 from!(
     RpcResult<&sahyadri_rpc_core::NotifyPruningPointRegistryUnitSetOverrideResponse>,
     protowire::NotifyPruningPointRegistryUnitSetOverrideResponseMessage
@@ -1065,6 +1067,7 @@ from!(item: &sahyadri_rpc_core::RpcSyncWaveMetadata, protowire::RpcSyncWaveMetad
         total_did_states: item.total_did_states,
         chunk_size: item.chunk_size,
         total_chunks: item.total_chunks,
+        chain_proof_wire: item.chain_proof_wire.clone(),
     }
 });
 try_from!(item: &protowire::RpcSyncWaveMetadata, sahyadri_rpc_core::RpcSyncWaveMetadata, {
@@ -1077,6 +1080,7 @@ try_from!(item: &protowire::RpcSyncWaveMetadata, sahyadri_rpc_core::RpcSyncWaveM
         total_did_states: item.total_did_states,
         chunk_size: item.chunk_size,
         total_chunks: item.total_chunks,
+        chain_proof_wire: item.chain_proof_wire.clone(),
     }
 });
 

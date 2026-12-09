@@ -555,10 +555,8 @@ Do you confirm? (y/n)";
     // Load TLS certificate and key if both paths are provided.
     let rpc_tls_config: Option<tonic::transport::ServerTlsConfig> = match (&args.rpc_cert, &args.rpc_key) {
         (Some(cert_path), Some(key_path)) => {
-            let cert = std::fs::read(cert_path)
-                .unwrap_or_else(|e| panic!("RPC cert not readable at {}: {}", cert_path, e));
-            let key = std::fs::read(key_path)
-                .unwrap_or_else(|e| panic!("RPC key not readable at {}: {}", key_path, e));
+            let cert = std::fs::read(cert_path).unwrap_or_else(|e| panic!("RPC cert not readable at {}: {}", cert_path, e));
+            let key = std::fs::read(key_path).unwrap_or_else(|e| panic!("RPC key not readable at {}: {}", key_path, e));
             let identity = tonic::transport::Identity::from_pem(cert, key);
             Some(tonic::transport::ServerTlsConfig::new().identity(identity))
         }
@@ -579,7 +577,10 @@ Do you confirm? (y/n)";
         let addr_str = grpc_server_addr.to_string();
         let is_loopback = addr_str.starts_with("127.") || addr_str.contains("::1") || addr_str.contains("localhost");
         if !is_loopback && rpc_tls_config.is_none() && !args.unsafe_rpc {
-            warn!("gRPC on non-loopback {} without TLS — traffic is plaintext. Use --rpccert/--rpckey or --unsaferpc.", grpc_server_addr);
+            warn!(
+                "gRPC on non-loopback {} without TLS — traffic is plaintext. Use --rpccert/--rpckey or --unsaferpc.",
+                grpc_server_addr
+            );
         }
         if !is_loopback && rpc_auth_credentials.is_none() && !args.unsafe_rpc {
             warn!("gRPC on non-loopback {} without auth — anyone can submit blocks. Use --rpcauth=user:pass.", grpc_server_addr);
@@ -592,7 +593,8 @@ Do you confirm? (y/n)";
 
     let tick_service = Arc::new(TickService::new());
     let (notification_send, notification_recv) = unbounded();
-    let max_tracked_addresses = if args.registry_unitindex && args.max_tracked_addresses > 0 { Some(args.max_tracked_addresses) } else { None };
+    let max_tracked_addresses =
+        if args.registry_unitindex && args.max_tracked_addresses > 0 { Some(args.max_tracked_addresses) } else { None };
     let subscription_context = SubscriptionContext::with_options(max_tracked_addresses);
     let notification_root = Arc::new(ConsensusNotificationRoot::with_context(notification_send, subscription_context.clone()));
     let processing_counters = Arc::new(ProcessingCounters::default());
@@ -786,19 +788,13 @@ Do you confirm? (y/n)";
         let checkpoint_root = match std::env::var("SAHYADRI_CHECKPOINT_ROOT").ok() {
             Some(h) if !h.is_empty() => match h.parse::<Hash>() {
                 Ok(h) => Some(h),
-                Err(e) => panic!(
-                    "SyncWave: invalid SAHYADRI_CHECKPOINT_ROOT '{}': {}",
-                    h, e
-                ),
+                Err(e) => panic!("SyncWave: invalid SAHYADRI_CHECKPOINT_ROOT '{}': {}", h, e),
             },
             _ => None,
         };
 
         // explicit insecure opt-in for local testing.
-        let insecure = matches!(
-            std::env::var("SAHYADRI_SYNC_INSECURE").as_deref(),
-            Ok("1") | Ok("true") | Ok("TRUE") | Ok("yes")
-        );
+        let insecure = matches!(std::env::var("SAHYADRI_SYNC_INSECURE").as_deref(), Ok("1") | Ok("true") | Ok("TRUE") | Ok("yes"));
 
         if !insecure && checkpoint.is_none() {
             log::error!(
@@ -808,20 +804,37 @@ Do you confirm? (y/n)";
             );
         }
 
+        let pinned_chain_verifier = match std::env::var("SAHYADRI_CHAIN_VERIFIER_PIN").ok() {
+            Some(hex_pin) if !hex_pin.is_empty() => match {
+                let s = hex_pin.trim();
+                if s.len() % 2 != 0 {
+                    Err("odd hex length".to_string())
+                } else {
+                    (0..s.len()).step_by(2).map(|i| u8::from_str_radix(&s[i..i + 2], 16).map_err(|e| e.to_string())).collect::<Result<
+                        Vec<u8>,
+                        String,
+                    >>(
+                    )
+                }
+            } {
+                Ok(bytes) => Some(bytes),
+                Err(e) => panic!("SyncWave: invalid SAHYADRI_CHAIN_VERIFIER_PIN hex: {e}"),
+            },
+            _ => None,
+        };
+
         let config = crate::sync_wave_bootstrap::SyncWaveBootstrapConfig {
             peer_url,
             checkpoint_hash: checkpoint,
             checkpoint_root,
+            pinned_chain_verifier,
             timeout_secs: 120,
             insecure,
         };
 
         // GrpcClient relies on tokio's reactor; futures::executor::block_on
         // does not provide one. Use a temporary current-thread tokio runtime.
-        let rt = tokio::runtime::Builder::new_current_thread()
-            .enable_all()
-            .build()
-            .expect("SyncWave: failed to create tokio runtime");
+        let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().expect("SyncWave: failed to create tokio runtime");
 
         // 5-minute deadline. A malicious or slow seed can hang the node
         // indefinitely without this. On timeout, fall back to regular IBD.
@@ -829,7 +842,8 @@ Do you confirm? (y/n)";
             tokio::time::timeout(
                 std::time::Duration::from_secs(300),
                 crate::sync_wave_bootstrap::bootstrap_from_peer(config, &*session),
-            ).await
+            )
+            .await
         });
 
         match result {

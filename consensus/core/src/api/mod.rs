@@ -1,7 +1,7 @@
 use futures_util::future::BoxFuture;
 use sahyadri_muhash::MuHash;
-use std::sync::Arc;
 use serde::{Deserialize, Serialize};
+use std::sync::Arc;
 
 use crate::{
     BlockHashSet, BlueWorkType, ChainPath,
@@ -23,8 +23,8 @@ use crate::{
     pruning::{PruningPointProof, PruningPointTrustedData, PruningPointsList, PruningProofMetadata},
     trusted::{ExternalSahyadriConsensusData, TrustedBlock},
     tx::{
-        MutableTransaction, Transaction, TransactionId, TransactionIndexType, RegistryRef, TransactionQueryResult,
-        TransactionType, RegistryUnit,
+        MutableTransaction, RegistryRef, RegistryUnit, Transaction, TransactionId, TransactionIndexType, TransactionQueryResult,
+        TransactionType,
     },
 };
 
@@ -118,16 +118,9 @@ pub trait ConsensusApi: Send + Sync {
         unimplemented!()
     }
 
-    fn get_chain_proof(
-        &self,
-        block_hash: Hash,
-    ) -> ConsensusResult<Option<ChainProofDto>>;
+    fn get_chain_proof(&self, block_hash: Hash) -> ConsensusResult<Option<ChainProofDto>>;
 
-    fn get_account_proof(
-        &self,
-        _spk: &ScriptPublicKey,
-        _block_hash: Hash,
-    ) -> ConsensusResult<AccountProof> {
+    fn get_account_proof(&self, _spk: &ScriptPublicKey, _block_hash: Hash) -> ConsensusResult<AccountProof> {
         unimplemented!()
     }
 
@@ -135,10 +128,7 @@ pub trait ConsensusApi: Send + Sync {
     ///
     /// Proofs are produced asynchronously after block commit; a freshly
     /// committed block may not have a proof yet — callers should retry.
-    fn get_block_proof(
-        &self,
-        block_hash: Hash,
-    ) -> ConsensusResult<Option<BlockProof>>;
+    fn get_block_proof(&self, block_hash: Hash) -> ConsensusResult<Option<BlockProof>>;
 
     /// Verify an incoming P2P `BlockRootProof` and store it locally.
     ///
@@ -171,6 +161,22 @@ pub trait ConsensusApi: Send + Sync {
         _snapshot: &crate::model::sync_wave::SyncWaveSnapshot,
     ) -> Result<(), crate::model::sync_wave::SyncWaveError> {
         unimplemented!()
+    }
+
+    /// Persist the trust decision established by SyncWave bootstrap.
+    ///
+    /// The caller must first authenticate the checkpoint header and account
+    /// commitment, verify the complete snapshot, and load the snapshot.
+    fn persist_sync_wave_checkpoint(
+        &self,
+        _checkpoint_header: crate::header::Header,
+    ) -> Result<(), crate::model::sync_wave::SyncWaveError> {
+        Err(crate::model::sync_wave::SyncWaveError::Store("SyncWave checkpoint persistence is unsupported by this backend".into()))
+    }
+
+    /// True when an authenticated SyncWave checkpoint is persisted.
+    fn has_trusted_sync_wave_checkpoint(&self) -> bool {
+        false
     }
 
     fn validate_and_insert_block(&self, _block: Block) -> BlockValidationFutures {
@@ -373,11 +379,19 @@ pub trait ConsensusApi: Send + Sync {
         unimplemented!()
     }
 
-    fn append_imported_pruning_point_registry_units(&self, _registry_unitset_chunk: &[(RegistryRef, RegistryUnit)], _current_multiset: &mut MuHash) {
+    fn append_imported_pruning_point_registry_units(
+        &self,
+        _registry_unitset_chunk: &[(RegistryRef, RegistryUnit)],
+        _current_multiset: &mut MuHash,
+    ) {
         unimplemented!()
     }
 
-    fn import_pruning_point_registry_unit_set(&self, _new_pruning_point: Hash, _imported_registry_unit_multiset: MuHash) -> PruningImportResult<()> {
+    fn import_pruning_point_registry_unit_set(
+        &self,
+        _new_pruning_point: Hash,
+        _imported_registry_unit_multiset: MuHash,
+    ) -> PruningImportResult<()> {
         unimplemented!()
     }
 

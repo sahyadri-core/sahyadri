@@ -8,15 +8,15 @@ use p3_field::PrimeCharacteristicRing;
 
 use crate::config::F;
 
-pub mod blake3_block;
-pub mod blake3_prover;
-pub mod blake3_binary_prover;
 pub mod binary_field_config;
+pub mod blake3_binary_prover;
+pub mod blake3_block;
 pub mod blake3_chain;
-pub mod blake3_chain_recursive;
-pub mod blake3_chain_batched;
 pub mod blake3_chain_batch;
+pub mod blake3_chain_batched;
 pub mod blake3_chain_recursion;
+pub mod blake3_chain_recursive;
+pub mod blake3_prover;
 
 // ═══════════════════════════════════════════════════════════════
 // Layout
@@ -54,15 +54,15 @@ pub const COL_XOR_BIT: usize = 69;
 // Poseidon2 columns
 pub const COL_P2_IS_COMPARISON: usize = 77;
 pub const COL_P2_ROUND_INDEX: usize = 78;
-pub const COL_P2_STATE: usize = 79;              // 79..91
-pub const COL_P2_SBOX_OUT: usize = 91;           // 91..103
-pub const COL_P2_AFTER_MDS: usize = 103;         // 103..115
-pub const COL_P2_RC: usize = 115;                // 115..127 (round constants, bound via lookup)
-pub const COL_P2_NEXT_STATE: usize = 127;        // 127..139
+pub const COL_P2_STATE: usize = 79; // 79..91
+pub const COL_P2_SBOX_OUT: usize = 91; // 91..103
+pub const COL_P2_AFTER_MDS: usize = 103; // 103..115
+pub const COL_P2_RC: usize = 115; // 115..127 (round constants, bound via lookup)
+pub const COL_P2_NEXT_STATE: usize = 127; // 127..139
 pub const COL_P2_IS_FULL_ROUND: usize = 139;
 pub const COL_P2_IS_FIRST_P2: usize = 140;
 pub const COL_P2_IS_LAST_P2: usize = 141;
-pub const COL_P2_IS_REAL_ROUND: usize = 142;    // 1 if round < 30, else 0 (padding)
+pub const COL_P2_IS_REAL_ROUND: usize = 142; // 1 if round < 30, else 0 (padding)
 
 pub const NUM_TRACE_COLS: usize = 143;
 
@@ -132,10 +132,10 @@ const ROUND_CONSTANTS: [[u64; 12]; 30] = make_rc();
 fn sbox_goldilocks(x: u64) -> u64 {
     let order = GOLDILOCKS_ORDER as u128;
     // Compute x^7 = x^4 · x^2 · x, reducing after each multiply to avoid u128 overflow
-    let sq = ((x as u128 * x as u128) % order) as u64;        // x^2
-    let q4 = ((sq as u128 * sq as u128) % order) as u64;      // x^4
-    let q6 = ((q4 as u128 * sq as u128) % order) as u64;      // x^6
-    ((q6 as u128 * x as u128) % order) as u64                 // x^7
+    let sq = ((x as u128 * x as u128) % order) as u64; // x^2
+    let q4 = ((sq as u128 * sq as u128) % order) as u64; // x^4
+    let q6 = ((q4 as u128 * sq as u128) % order) as u64; // x^6
+    ((q6 as u128 * x as u128) % order) as u64 // x^7
 }
 
 fn add_mod(a: u64, b: u64) -> u64 {
@@ -154,8 +154,12 @@ fn mul_mod(a: u64, b: u64) -> u64 {
 pub struct SahyadrixPowAir;
 
 impl BaseAir<F> for SahyadrixPowAir {
-    fn width(&self) -> usize { NUM_TRACE_COLS }
-    fn num_public_values(&self) -> usize { NUM_PUBLIC_VALUES }
+    fn width(&self) -> usize {
+        NUM_TRACE_COLS
+    }
+    fn num_public_values(&self) -> usize {
+        NUM_PUBLIC_VALUES
+    }
 }
 
 impl<AB> Air<AB> for SahyadrixPowAir
@@ -191,17 +195,28 @@ where
         builder.assert_zero(is_comparison.clone() * local[COL_BYTE_EQ].clone() * (local[COL_BYTE_EQ].clone() - AB::Expr::ONE));
         builder.assert_zero(is_comparison.clone() * local[COL_BYTE_LT].clone() * (local[COL_BYTE_LT].clone() - AB::Expr::ONE));
         builder.assert_zero(is_comparison.clone() * local[COL_PREFIX_EQ].clone() * (local[COL_PREFIX_EQ].clone() - AB::Expr::ONE));
-        builder.assert_zero(is_comparison.clone() * local[COL_CONTRIBUTION].clone() * (local[COL_CONTRIBUTION].clone() - AB::Expr::ONE));
+        builder
+            .assert_zero(is_comparison.clone() * local[COL_CONTRIBUTION].clone() * (local[COL_CONTRIBUTION].clone() - AB::Expr::ONE));
 
         for j in 0..8 {
-            builder.assert_zero(is_comparison.clone() * local[COL_HASH_BIT + j].clone() * (local[COL_HASH_BIT + j].clone() - AB::Expr::ONE));
-            builder.assert_zero(is_comparison.clone() * local[COL_TARGET_BIT + j].clone() * (local[COL_TARGET_BIT + j].clone() - AB::Expr::ONE));
-            builder.assert_zero(is_comparison.clone() * local[COL_BIT_EQ + j].clone() * (local[COL_BIT_EQ + j].clone() - AB::Expr::ONE));
-            builder.assert_zero(is_comparison.clone() * local[COL_BIT_LT + j].clone() * (local[COL_BIT_LT + j].clone() - AB::Expr::ONE));
-            builder.assert_zero(is_comparison.clone() * local[COL_PREFIX_BIT_EQ + j].clone() * (local[COL_PREFIX_BIT_EQ + j].clone() - AB::Expr::ONE));
+            builder.assert_zero(
+                is_comparison.clone() * local[COL_HASH_BIT + j].clone() * (local[COL_HASH_BIT + j].clone() - AB::Expr::ONE),
+            );
+            builder.assert_zero(
+                is_comparison.clone() * local[COL_TARGET_BIT + j].clone() * (local[COL_TARGET_BIT + j].clone() - AB::Expr::ONE),
+            );
+            builder
+                .assert_zero(is_comparison.clone() * local[COL_BIT_EQ + j].clone() * (local[COL_BIT_EQ + j].clone() - AB::Expr::ONE));
+            builder
+                .assert_zero(is_comparison.clone() * local[COL_BIT_LT + j].clone() * (local[COL_BIT_LT + j].clone() - AB::Expr::ONE));
+            builder.assert_zero(
+                is_comparison.clone() * local[COL_PREFIX_BIT_EQ + j].clone() * (local[COL_PREFIX_BIT_EQ + j].clone() - AB::Expr::ONE),
+            );
             builder.assert_zero(is_comparison.clone() * local[COL_A_BIT + j].clone() * (local[COL_A_BIT + j].clone() - AB::Expr::ONE));
             builder.assert_zero(is_comparison.clone() * local[COL_B_BIT + j].clone() * (local[COL_B_BIT + j].clone() - AB::Expr::ONE));
-            builder.assert_zero(is_comparison.clone() * local[COL_XOR_BIT + j].clone() * (local[COL_XOR_BIT + j].clone() - AB::Expr::ONE));
+            builder.assert_zero(
+                is_comparison.clone() * local[COL_XOR_BIT + j].clone() * (local[COL_XOR_BIT + j].clone() - AB::Expr::ONE),
+            );
         }
 
         let two: AB::Expr = AB::F::new(2u64).into();
@@ -219,8 +234,7 @@ where
         for j in 0..8 {
             let h: AB::Expr = local[COL_HASH_BIT + j].clone().into();
             let t: AB::Expr = local[COL_TARGET_BIT + j].clone().into();
-            let eq_expected = AB::Expr::ONE - h.clone() - t.clone()
-                + AB::Expr::from(AB::F::new(2u64)) * h.clone() * t.clone();
+            let eq_expected = AB::Expr::ONE - h.clone() - t.clone() + AB::Expr::from(AB::F::new(2u64)) * h.clone() * t.clone();
             builder.assert_zero(is_comparison.clone() * (local[COL_BIT_EQ + j].clone() - eq_expected));
             let lt_expected = (AB::Expr::ONE - h) * t;
             builder.assert_zero(is_comparison.clone() * (local[COL_BIT_LT + j].clone() - lt_expected));
@@ -244,10 +258,18 @@ where
 
         builder.assert_zero(is_comparison.clone() * is_first.clone() * (local[COL_PREFIX_EQ].clone() - AB::Expr::ONE));
         let not_last_cmp: AB::Expr = is_comparison.clone() * (AB::Expr::ONE - is_last.clone().into());
-        builder.assert_zero(not_last_cmp.clone() * (next[COL_PREFIX_EQ].clone() - local[COL_PREFIX_EQ].clone() * local[COL_BYTE_EQ].clone()));
-        builder.assert_zero(is_comparison.clone() * (local[COL_CONTRIBUTION].clone() - local[COL_PREFIX_EQ].clone() * local[COL_BYTE_LT].clone()));
-        builder.assert_zero(is_comparison.clone() * is_first.clone() * (local[COL_RUNNING_SUM].clone() - local[COL_CONTRIBUTION].clone()));
-        builder.assert_zero(not_last_cmp.clone() * (next[COL_RUNNING_SUM].clone() - local[COL_RUNNING_SUM].clone() - next[COL_CONTRIBUTION].clone()));
+        builder.assert_zero(
+            not_last_cmp.clone() * (next[COL_PREFIX_EQ].clone() - local[COL_PREFIX_EQ].clone() * local[COL_BYTE_EQ].clone()),
+        );
+        builder.assert_zero(
+            is_comparison.clone() * (local[COL_CONTRIBUTION].clone() - local[COL_PREFIX_EQ].clone() * local[COL_BYTE_LT].clone()),
+        );
+        builder.assert_zero(
+            is_comparison.clone() * is_first.clone() * (local[COL_RUNNING_SUM].clone() - local[COL_CONTRIBUTION].clone()),
+        );
+        builder.assert_zero(
+            not_last_cmp.clone() * (next[COL_RUNNING_SUM].clone() - local[COL_RUNNING_SUM].clone() - next[COL_CONTRIBUTION].clone()),
+        );
         builder.assert_zero(is_comparison.clone() * is_last.clone() * (local[COL_RUNNING_SUM].clone() - pi_less_than.clone()));
 
         // XOR-fold
@@ -330,7 +352,9 @@ where
 
             builder.assert_zero(is_poseidon2.clone() * p2_is_real.clone() * (next_state.clone() - after_mds.clone() - rc.clone()));
             // Padding rounds: next_state = state (identity)
-            builder.assert_zero(is_poseidon2.clone() * (AB::Expr::ONE - p2_is_real.clone()) * (next_state.clone() - local[COL_P2_STATE + i].clone()));
+            builder.assert_zero(
+                is_poseidon2.clone() * (AB::Expr::ONE - p2_is_real.clone()) * (next_state.clone() - local[COL_P2_STATE + i].clone()),
+            );
         }
 
         // Cross-row continuity
@@ -342,7 +366,8 @@ where
 
         // Last poseidon2 row: next_state = perm_out
         for i in 0..12 {
-            builder.assert_zero(is_poseidon2.clone() * p2_last.clone() * (local[COL_P2_NEXT_STATE + i].clone() - pi_perm_out[i].clone()));
+            builder
+                .assert_zero(is_poseidon2.clone() * p2_last.clone() * (local[COL_P2_NEXT_STATE + i].clone() - pi_perm_out[i].clone()));
         }
 
         // Row type
@@ -430,10 +455,7 @@ pub fn build_full_trace(perm_in: &[u64; 12], perm_out: &[u64; 12], target: &[u8;
     for round in 0..POSEIDON2_ROWS {
         // Padding: round 30, 31 (only 30 real rounds)
         let is_real = round < P2_TOTAL_ROUNDS;
-        let is_full = is_real && (
-            (round < P2_FULL_ROUNDS_BEFORE) ||
-            (round >= P2_FULL_ROUNDS_BEFORE + P2_PARTIAL_ROUNDS)
-        );
+        let is_full = is_real && ((round < P2_FULL_ROUNDS_BEFORE) || (round >= P2_FULL_ROUNDS_BEFORE + P2_PARTIAL_ROUNDS));
 
         // S-box
         let mut sboxed = [0u64; 12];
@@ -463,11 +485,7 @@ pub fn build_full_trace(perm_in: &[u64; 12], perm_out: &[u64; 12], target: &[u8;
         // Next state
         let mut next_state = [0u64; 12];
         for i in 0..12 {
-            next_state[i] = if is_real {
-                add_mod(after_mds[i], rc[i])
-            } else {
-                state[i]
-            };
+            next_state[i] = if is_real { add_mod(after_mds[i], rc[i]) } else { state[i] };
         }
 
         let global_row = COMPARISON_ROWS + round;
@@ -495,8 +513,12 @@ pub fn build_full_trace(perm_in: &[u64; 12], perm_out: &[u64; 12], target: &[u8;
 
 pub fn hash_lt_target(hash: &[u8; 32], target: &[u8; 32]) -> bool {
     for i in (0..32).rev() {
-        if hash[i] < target[i] { return true; }
-        if hash[i] > target[i] { return false; }
+        if hash[i] < target[i] {
+            return true;
+        }
+        if hash[i] > target[i] {
+            return false;
+        }
     }
     false
 }
@@ -542,16 +564,27 @@ pub fn build_comparison_trace_v2(perm_out: &[u64; 8], target: &[u8; 32]) -> Vec<
 
 #[cfg(test)]
 mod tests {
-    use p3_field::PrimeField64;
     use super::*;
+    use p3_field::PrimeField64;
 
-    #[test] fn hash_lt_basic() { assert!(hash_lt_target(&[0u8; 32], &[1u8; 32])); }
-    #[test] fn hash_eq_not_lt() { assert!(!hash_lt_target(&[5u8; 32], &[5u8; 32])); }
-    #[test] fn hash_gt_not_lt() { assert!(!hash_lt_target(&[10u8; 32], &[5u8; 32])); }
+    #[test]
+    fn hash_lt_basic() {
+        assert!(hash_lt_target(&[0u8; 32], &[1u8; 32]));
+    }
+    #[test]
+    fn hash_eq_not_lt() {
+        assert!(!hash_lt_target(&[5u8; 32], &[5u8; 32]));
+    }
+    #[test]
+    fn hash_gt_not_lt() {
+        assert!(!hash_lt_target(&[10u8; 32], &[5u8; 32]));
+    }
     #[test]
     fn hash_lt_high_byte() {
-        let mut h = [0u8; 32]; let mut t = [0u8; 32];
-        h[31] = 1; t[31] = 2;
+        let mut h = [0u8; 32];
+        let mut t = [0u8; 32];
+        h[31] = 1;
+        t[31] = 2;
         assert!(hash_lt_target(&h, &t));
     }
     #[test]
@@ -575,14 +608,16 @@ mod tests {
     }
     #[test]
     fn trace_bit_decomposition_correct() {
-        let mut h = [0u8; 32]; h[31] = 0b10110011;
+        let mut h = [0u8; 32];
+        h[31] = 0b10110011;
         let trace = build_comparison_trace(&h, &[0u8; 32]);
         assert_eq!(trace[COL_HASH_BYTE], F::new(179));
     }
     #[test]
     fn xor_fold_derivation_correct() {
         let mut p = [0u64; 8];
-        p[0] = 0x0102030405060708; p[4] = 0xFFEEDDCCBBAA9988;
+        p[0] = 0x0102030405060708;
+        p[4] = 0xFFEEDDCCBBAA9988;
         let h = derive_hash_from_perm_out(&p);
         assert_eq!(h[0], 0x08 ^ 0x88);
         assert_eq!(h[7], 0x01 ^ 0xFF);
@@ -598,7 +633,9 @@ mod tests {
     }
     #[test]
     fn trace_v2_xor_bits_consistent() {
-        let mut p = [0u64; 8]; p[0] = 0xAB; p[4] = 0xCD;
+        let mut p = [0u64; 8];
+        p[0] = 0xAB;
+        p[4] = 0xCD;
         let trace = build_comparison_trace_v2(&p, &[0xFFu8; 32]);
         let off = 31 * NUM_TRACE_COLS;
         assert_eq!(trace[off + COL_A_BYTE], F::new(0xAB));
@@ -642,10 +679,7 @@ mod tests {
             let row = COMPARISON_ROWS + round;
             let next_row = row + 1;
             for i in 0..12 {
-                assert_eq!(
-                    trace[row * NUM_TRACE_COLS + COL_P2_NEXT_STATE + i],
-                    trace[next_row * NUM_TRACE_COLS + COL_P2_STATE + i],
-                );
+                assert_eq!(trace[row * NUM_TRACE_COLS + COL_P2_NEXT_STATE + i], trace[next_row * NUM_TRACE_COLS + COL_P2_STATE + i],);
             }
         }
     }

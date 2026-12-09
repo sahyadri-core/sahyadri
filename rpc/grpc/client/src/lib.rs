@@ -230,8 +230,7 @@ impl GrpcClient {
 }
 
 use sahyadri_rpc_core::{
-    DownloadSyncWaveChunkRequest, DownloadSyncWaveChunkResponse,
-    GetSyncWaveMetadataRequest, GetSyncWaveMetadataResponse,
+    DownloadSyncWaveChunkRequest, DownloadSyncWaveChunkResponse, GetSyncWaveMetadataRequest, GetSyncWaveMetadataResponse,
 };
 
 #[async_trait]
@@ -323,10 +322,7 @@ impl RpcApi for GrpcClient {
         self.submit_account_transaction_call(None, request).await
     }
 
-    async fn submit_flash_transaction(
-        &self,
-        request: SubmitFlashTransactionRequest,
-    ) -> RpcResult<SubmitFlashTransactionResponse> {
+    async fn submit_flash_transaction(&self, request: SubmitFlashTransactionRequest) -> RpcResult<SubmitFlashTransactionResponse> {
         self.submit_flash_transaction_call(None, request).await
     }
 
@@ -357,7 +353,6 @@ impl RpcApi for GrpcClient {
         // TODO: Implement via gRPC call to node
         Err(sahyadri_rpc_core::RpcError::NotImplemented)
     }
-
 
     async fn relay_subscribe_call(
         &self,
@@ -390,7 +385,6 @@ impl RpcApi for GrpcClient {
     ) -> RpcResult<RelayPresenceResponse> {
         Err(sahyadri_rpc_core::RpcError::NotImplemented)
     }
-
 
     async fn get_chain_proof_call(
         &self,

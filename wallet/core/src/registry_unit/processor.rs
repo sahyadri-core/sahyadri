@@ -9,7 +9,7 @@ use crate::imports::*;
 // use futures::pin_mut;
 use sahyadri_notify::{
     listener::ListenerId,
-    scope::{Scope, RegistryChangedScope, VirtualDaaScoreChangedScope},
+    scope::{RegistryChangedScope, Scope, VirtualDaaScoreChangedScope},
 };
 use sahyadri_rpc_core::{
     GetServerInfoResponse, RpcFeeEstimate,
@@ -24,8 +24,8 @@ use workflow_core::channel::{Channel, DuplexChannel, Sender};
 use workflow_core::task::spawn;
 
 use crate::events::Events;
+use crate::registry_unit::{Maturity, OutgoingTransaction, PendingRegistryUnitRef, RegistryUnitContext, RegistryUnitId, SyncMonitor};
 use crate::result::Result;
-use crate::registry_unit::{Maturity, OutgoingTransaction, PendingRegistryUnitRef, SyncMonitor, RegistryUnitContext, RegistryUnitId};
 use crate::wallet::WalletBusMessage;
 use sahyadri_rpc_core::{
     Notification,
@@ -308,8 +308,11 @@ impl RegistryUnitProcessor {
 
         // ------
 
-        let promotions =
-            HashMap::group_from(mature_entries.into_iter().map(|registry_unit| (registry_unit.inner.registry_unit_context.clone(), registry_unit.inner.entry.clone())));
+        let promotions = HashMap::group_from(
+            mature_entries
+                .into_iter()
+                .map(|registry_unit| (registry_unit.inner.registry_unit_context.clone(), registry_unit.inner.entry.clone())),
+        );
         let mut updated_contexts: HashSet<RegistryUnitContext> = HashSet::from_iter(promotions.keys().cloned());
 
         for (context, registry_units) in promotions.into_iter() {
@@ -318,8 +321,11 @@ impl RegistryUnitProcessor {
 
         // ------
 
-        let revivals =
-            HashMap::group_from(revived_entries.into_iter().map(|registry_unit| (registry_unit.inner.registry_unit_context.clone(), registry_unit.inner.entry.clone())));
+        let revivals = HashMap::group_from(
+            revived_entries
+                .into_iter()
+                .map(|registry_unit| (registry_unit.inner.registry_unit_context.clone(), registry_unit.inner.entry.clone())),
+        );
         updated_contexts.extend(revivals.keys().cloned());
 
         for (context, registry_units) in revivals.into_iter() {
@@ -391,15 +397,18 @@ impl RegistryUnitProcessor {
     }
 
     pub async fn handle_registry_unit_changed(&self, registry_units: RegistryChangedNotification) -> Result<()> {
-        let current_daa_score = self.current_daa_score().expect("DAA score expected when handling REGISTRY_UNIT Changed notifications");
+        let current_daa_score =
+            self.current_daa_score().expect("DAA score expected when handling REGISTRY_UNIT Changed notifications");
 
         #[allow(clippy::mutable_key_type)]
         let mut updated_contexts: HashSet<RegistryUnitContext> = HashSet::default();
 
-        let added = (*registry_units.added).clone().into_iter().filter_map(|entry| entry.address.clone().map(|address| (address, entry)));
+        let added =
+            (*registry_units.added).clone().into_iter().filter_map(|entry| entry.address.clone().map(|address| (address, entry)));
         let mut added = HashMap::group_from(added);
 
-        let removed = (*registry_units.removed).clone().into_iter().filter_map(|entry| entry.address.clone().map(|address| (address, entry)));
+        let removed =
+            (*registry_units.removed).clone().into_iter().filter_map(|entry| entry.address.clone().map(|address| (address, entry)));
         let mut removed = HashMap::group_from(removed);
 
         // Create separate lists for entries that appear in both added and removed

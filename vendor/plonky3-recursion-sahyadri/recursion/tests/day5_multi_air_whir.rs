@@ -28,7 +28,9 @@ use p3_recursion::frost_gkr::verifier_air::FrostGkrVerifierAir;
 
 type F = BinaryField128;
 
-fn fe(v: u128) -> F { F::from_le_bytes(v.to_le_bytes()) }
+fn fe(v: u128) -> F {
+    F::from_le_bytes(v.to_le_bytes())
+}
 
 fn protocol() -> ProtocolParameters {
     ProtocolParameters {
@@ -62,8 +64,12 @@ enum VerifierAir {
 }
 
 impl<F2> BaseAir<F2> for VerifierAir {
-    fn width(&self) -> usize { 512 }
-    fn num_public_values(&self) -> usize { 17 }
+    fn width(&self) -> usize {
+        512
+    }
+    fn num_public_values(&self) -> usize {
+        17
+    }
 }
 
 impl<AB: AirBuilder<F = BinaryField128>> Air<AB> for VerifierAir {
@@ -84,9 +90,8 @@ fn prove_three_airs_together() {
     let arity = 20;
 
     let spec = BinaryNativeVerifierSpec {
-        main: BinaryNativeWhirPcsParameters::<F>::new(
-            arity, protocol(), ByteHash::Keccak256, 0,
-        ).expect("pcs parameters"),
+        main: BinaryNativeWhirPcsParameters::<F>::new(arity, protocol(), ByteHash::Keccak256, 0)
+            .expect("pcs parameters"),
         preprocessed: None,
         transcript_hash: ByteHash::Keccak256,
         initial_bytes: b"day5-multi-air".to_vec(),
@@ -104,19 +109,22 @@ fn prove_three_airs_together() {
         vec![log_trace_height, log_trace_height, log_trace_height],
         spec,
         &limits(),
-    ).expect("multi-air setup");
+    )
+    .expect("multi-air setup");
 
     // All three instances have 17 public values (Sumcheck's 17th is padding).
-    let expected: Vec<Vec<F>> = vec![
-        vec![fe(0); 17],
-        vec![fe(0); 17],
-        vec![fe(0); 17],
+    let expected: Vec<Vec<F>> = vec![vec![fe(0); 17], vec![fe(0); 17], vec![fe(0); 17]];
+
+    let traces = vec![
+        trace(width, height),
+        trace(width, height),
+        trace(width, height),
     ];
 
-    let traces = vec![trace(width, height), trace(width, height), trace(width, height)];
-
     let proof = prover.prove(&expected, traces).expect("multi-air prove");
-    let _checked = authority.verify_native(&proof, &expected).expect("multi-air verify");
+    let _checked = authority
+        .verify_native(&proof, &expected)
+        .expect("multi-air verify");
 
     println!("SUCCESS: 3-AIR WHIR proof round-tripped (arity=20)");
 }

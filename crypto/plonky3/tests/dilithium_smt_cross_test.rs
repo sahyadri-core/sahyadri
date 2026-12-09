@@ -22,20 +22,14 @@ fn make_mv_proofs(n: usize) -> Vec<Proof<DilithiumStarkConfig>> {
     for i in 0..n {
         let msg = format!("cross-test-{}", i);
         let sig = sign_message(&msg, &keypair).expect("sign");
-        batch
-            .add_and_verify(msg.as_bytes(), sig.as_bytes(), &pk_bytes)
-            .unwrap_or_else(|e| panic!("add {} failed: {:?}", i, e));
+        batch.add_and_verify(msg.as_bytes(), sig.as_bytes(), &pk_bytes).unwrap_or_else(|e| panic!("add {} failed: {:?}", i, e));
     }
 
     let batch_proof = generate_stark_proof(&mut batch).expect("prove");
-    let sig_proofs: Vec<DilithiumSigProof> =
-        bincode::deserialize(&batch_proof.proof_bytes).expect("deserialize");
+    let sig_proofs: Vec<DilithiumSigProof> = bincode::deserialize(&batch_proof.proof_bytes).expect("deserialize");
     assert_eq!(sig_proofs.len(), n, "expected {n} sig proofs");
 
-    sig_proofs
-        .into_iter()
-        .map(|sp| bincode::deserialize(&sp.mv_proof).expect("deser mv_proof"))
-        .collect()
+    sig_proofs.into_iter().map(|sp| bincode::deserialize(&sp.mv_proof).expect("deser mv_proof")).collect()
 }
 
 #[test]
@@ -50,18 +44,8 @@ fn cross_aggregate_dilithium_and_smt() {
     println!("  Done in {:.2}s", t0.elapsed().as_secs_f64());
 
     // ── SMT side: 2 simple proofs ────────────────────────────
-    let smt_input_1 = SmtTraceInput {
-        siblings: vec![],
-        key: [0x11u8; 32],
-        value: [0xAAu8; 32],
-        is_absent: false,
-    };
-    let smt_input_2 = SmtTraceInput {
-        siblings: vec![],
-        key: [0x22u8; 32],
-        value: [0xBBu8; 32],
-        is_absent: false,
-    };
+    let smt_input_1 = SmtTraceInput { siblings: vec![], key: [0x11u8; 32], value: [0xAAu8; 32], is_absent: false };
+    let smt_input_2 = SmtTraceInput { siblings: vec![], key: [0x22u8; 32], value: [0xBBu8; 32], is_absent: false };
     let smt_proof_1 = prove_smt_state(&config, &smt_input_1);
     let smt_proof_2 = prove_smt_state(&config, &smt_input_2);
 
@@ -73,7 +57,7 @@ fn cross_aggregate_dilithium_and_smt() {
     let t1 = std::time::Instant::now();
     let final_proof = aggregate_cross(
         mv_proofs,
-        vec![vec![]; 2],           // MatrixVecAir has no public inputs
+        vec![vec![]; 2], // MatrixVecAir has no public inputs
         &MatrixVecAir,
         vec![smt_proof_1.proof, smt_proof_2.proof],
         vec![smt_pv_1, smt_pv_2],

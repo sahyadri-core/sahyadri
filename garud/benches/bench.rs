@@ -5,7 +5,7 @@ use sahyadri_consensus_core::{
     Hash,
     constants::TX_VERSION,
     subnets::SUBNETWORK_ID_NATIVE,
-    tx::{ScriptPublicKey, Transaction, TransactionInput, RegistryRef, TransactionOutput},
+    tx::{RegistryRef, ScriptPublicKey, Transaction, TransactionInput, TransactionOutput},
 };
 
 fn constuct_tx() -> Transaction {

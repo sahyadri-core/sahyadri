@@ -427,7 +427,7 @@ impl RpcClient {
         let response = self.inner.client.resolve_did_by_address_call(None, request).await?;
         Ok(serde_wasm_bindgen::to_value(&response)?)
     }
-    
+
     /// Triggers a disconnection on the underlying WebSocket
     /// if the WebSocket is in connected state.
     /// This is intended for debug purposes only.

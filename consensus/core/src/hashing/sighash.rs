@@ -3,7 +3,7 @@ use sahyadri_hashes::{Hash, Hasher, HasherBase, TransactionSigningHash, Transact
 use std::cell::Cell;
 use std::sync::Arc;
 
-use crate::tx::{ScriptPublicKey, Transaction, RegistryRef, TransactionOutput, VerifiableTransaction};
+use crate::tx::{RegistryRef, ScriptPublicKey, Transaction, TransactionOutput, VerifiableTransaction};
 
 use super::{HasherExtensions, sighash_type::SigHashType};
 
@@ -285,7 +285,7 @@ mod tests {
     use crate::{
         hashing::sighash_type::{SIG_HASH_ALL, SIG_HASH_ANY_ONE_CAN_PAY, SIG_HASH_NONE, SIG_HASH_SINGLE},
         subnets::{SUBNETWORK_ID_NATIVE, SubnetworkId},
-        tx::{PopulatedTransaction, Transaction, TransactionId, TransactionInput, RegistryUnit},
+        tx::{PopulatedTransaction, RegistryUnit, Transaction, TransactionId, TransactionInput},
     };
 
     use super::*;

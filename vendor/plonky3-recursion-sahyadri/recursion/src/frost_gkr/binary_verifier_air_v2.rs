@@ -48,8 +48,12 @@ pub const NUM_PUBLIC: usize = 0;
 pub struct BinaryVerifierAirV2;
 
 impl<F> BaseAir<F> for BinaryVerifierAirV2 {
-    fn width(&self) -> usize { WIDTH }
-    fn num_public_values(&self) -> usize { NUM_PUBLIC }
+    fn width(&self) -> usize {
+        WIDTH
+    }
+    fn num_public_values(&self) -> usize {
+        NUM_PUBLIC
+    }
 }
 
 impl<AB: AirBuilder<F = BinaryField128>> Air<AB> for BinaryVerifierAirV2 {
@@ -93,7 +97,9 @@ mod tests {
 
     type F = BinaryField128;
 
-    fn blk(n: u128) -> F { F::from_le_bytes(n.to_le_bytes()) }
+    fn blk(n: u128) -> F {
+        F::from_le_bytes(n.to_le_bytes())
+    }
 
     /// Compute fold_pair result from (lo, hi, beta, x).
     fn fold(lo: F, hi: F, beta: F, x: F) -> F {
@@ -107,10 +113,13 @@ mod tests {
         let mut values = vec![F::ZERO; 4 * WIDTH];
 
         // Row 0: lo=1, hi=2, beta=3, x=0 -> fold = 3*(3+... wait let me compute
-        // f1 = 1+2 = 3, f0 = 1 + 0*3 = 1, next = 3*(1+3) + 1 = 3*2 + 1 = 6+1... 
+        // f1 = 1+2 = 3, f0 = 1 + 0*3 = 1, next = 3*(1+3) + 1 = 3*2 + 1 = 6+1...
         // Hmm char 2, addition is XOR. Let me be careful.
         // Actually easier: use fold() function directly
-        let lo0 = blk(1); let hi0 = blk(2); let beta0 = blk(3); let x0 = blk(0);
+        let lo0 = blk(1);
+        let hi0 = blk(2);
+        let beta0 = blk(3);
+        let x0 = blk(0);
         let next0 = fold(lo0, hi0, beta0, x0);
         values[COL_LO] = lo0;
         values[COL_HI] = hi0;
@@ -119,7 +128,10 @@ mod tests {
         values[COL_NEXT] = next0;
 
         // Row 1
-        let lo1 = blk(10); let hi1 = blk(20); let beta1 = blk(30); let x1 = blk(4);
+        let lo1 = blk(10);
+        let hi1 = blk(20);
+        let beta1 = blk(30);
+        let x1 = blk(4);
         let next1 = fold(lo1, hi1, beta1, x1);
         values[WIDTH + COL_LO] = lo1;
         values[WIDTH + COL_HI] = hi1;
@@ -128,7 +140,10 @@ mod tests {
         values[WIDTH + COL_NEXT] = next1;
 
         // Row 2
-        let lo2 = blk(100); let hi2 = blk(200); let beta2 = blk(7); let x2 = blk(1000);
+        let lo2 = blk(100);
+        let hi2 = blk(200);
+        let beta2 = blk(7);
+        let x2 = blk(1000);
         let next2 = fold(lo2, hi2, beta2, x2);
         values[2 * WIDTH + COL_LO] = lo2;
         values[2 * WIDTH + COL_HI] = hi2;
@@ -137,7 +152,10 @@ mod tests {
         values[2 * WIDTH + COL_NEXT] = next2;
 
         // Row 3 (is_last)
-        let lo3 = blk(1); let hi3 = blk(1); let beta3 = blk(5); let x3 = blk(8);
+        let lo3 = blk(1);
+        let hi3 = blk(1);
+        let beta3 = blk(5);
+        let x3 = blk(8);
         let next3 = fold(lo3, hi3, beta3, x3);
         values[3 * WIDTH + COL_LO] = lo3;
         values[3 * WIDTH + COL_HI] = hi3;

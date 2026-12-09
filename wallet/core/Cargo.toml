@@ -32,6 +32,7 @@ default = ["wasm32-sdk"]
 crate-type = ["cdylib", "lib"]
 
 [dependencies]
+sahyadri-plonky3.workspace = true
 log.workspace = true
 aes.workspace = true
 ahash.workspace = true
@@ -55,6 +56,7 @@ fixedstr.workspace = true
 futures.workspace = true
 heapless.workspace = true
 hmac.workspace = true
+hkdf.workspace = true
 itertools.workspace = true
 js-sys.workspace = true
 sahyadri-addresses.workspace = true
@@ -89,6 +91,8 @@ serde-wasm-bindgen.workspace = true
 serde.workspace = true
 sha1.workspace = true
 sha2.workspace = true
+sha3.workspace = true
+unicode-normalization.workspace = true
 slugify-rs.workspace = true
 sorted-insert.workspace = true
 thiserror.workspace = true

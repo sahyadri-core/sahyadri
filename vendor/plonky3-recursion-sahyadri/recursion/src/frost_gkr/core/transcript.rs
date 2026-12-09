@@ -9,8 +9,8 @@
 //! hash implementation directly. The concrete Poseidon2b-backed channel
 //! lives in `frost_gkr_poseidon2b`, avoiding a dependency cycle.
 
-use alloc::vec::Vec;
 use crate::frost_gkr::core::TowerField;
+use alloc::vec::Vec;
 
 /// Abstract Fiat-Shamir channel: absorb field elements, squeeze challenges.
 ///

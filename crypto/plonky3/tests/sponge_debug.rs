@@ -60,8 +60,7 @@ fn debug_sponge() {
     println!("my sponge out: {:?}", &state[..4]);
 
     let perm2 = make_perm();
-    let hasher: PaddingFreeSponge<Poseidon2Goldilocks<WIDTH>, WIDTH, RATE, RATE> =
-        PaddingFreeSponge::new(perm2);
+    let hasher: PaddingFreeSponge<Poseidon2Goldilocks<WIDTH>, WIDTH, RATE, RATE> = PaddingFreeSponge::new(perm2);
     let input: Vec<F> = chunks.iter().flatten().copied().collect();
     let p3_out: [F; 4] = hasher.hash_iter(input.iter().copied());
     println!("P3 sponge out: {:?}", p3_out);

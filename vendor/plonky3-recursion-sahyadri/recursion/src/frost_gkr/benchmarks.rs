@@ -8,10 +8,14 @@ mod tests {
     use super::super::core::channel::Poseidon2bChannel;
     use super::super::core::native::permutation::STATE_SIZE;
     use super::super::core::tower::Block128;
-    use super::super::e3_scale::{prove_batch_chain, prove_batch_chain_parallel, verify_batch_chain_parallel};
-    use super::super::sequence::{evaluate_sequence, SequenceInput};
+    use super::super::e3_scale::{
+        prove_batch_chain, prove_batch_chain_parallel, verify_batch_chain_parallel,
+    };
+    use super::super::sequence::{SequenceInput, evaluate_sequence};
     use super::super::unified_mle::build_unified_mle;
-    use super::super::unified_sumcheck::{prove_unified_sumcheck, verify_unified_sumcheck, prove_shift, verify_shift};
+    use super::super::unified_sumcheck::{
+        prove_shift, prove_unified_sumcheck, verify_shift, verify_unified_sumcheck,
+    };
 
     fn ms(d: core::time::Duration) -> f64 {
         d.as_secs_f64() * 1000.0
@@ -62,8 +66,14 @@ mod tests {
         println!("  prove_shift          {:>8.2} ms", ms(t_prove_shift));
         println!("  verify_unified_sumcheck {:>4.2} ms", ms(t_verify_unified));
         println!("  verify_shift         {:>8.2} ms", ms(t_verify_shift));
-        println!("  total prove          {:>8.2} ms", ms(t_mle + t_prove_unified + t_prove_shift));
-        println!("  total verify         {:>8.2} ms", ms(t_verify_unified + t_verify_shift));
+        println!(
+            "  total prove          {:>8.2} ms",
+            ms(t_mle + t_prove_unified + t_prove_shift)
+        );
+        println!(
+            "  total verify         {:>8.2} ms",
+            ms(t_verify_unified + t_verify_shift)
+        );
     }
 
     #[test]

@@ -10,8 +10,8 @@ use crate::error::Error;
 use crate::imports::*;
 use crate::result::Result;
 use crate::{
-    Transaction, TransactionInput, TransactionInputInner, RegistryRef, RegistryRefInner, TransactionOutput, RegistryUnit,
-    RegistryUnitId, RegistryUnitRef,
+    RegistryRef, RegistryRefInner, RegistryUnit, RegistryUnitId, RegistryUnitRef, Transaction, TransactionInput,
+    TransactionInputInner, TransactionOutput,
 };
 use ahash::AHashMap;
 use cctx::VerifiableTransaction;
@@ -130,10 +130,7 @@ impl TryFrom<SerializableTransactionInput> for cctx::TransactionInput {
     type Error = Error;
     fn try_from(signable_input: SerializableTransactionInput) -> Result<Self> {
         Ok(Self {
-            previous_outpoint: cctx::RegistryRef {
-                transaction_id: signable_input.transaction_id,
-                index: signable_input.index,
-            },
+            previous_outpoint: cctx::RegistryRef { transaction_id: signable_input.transaction_id, index: signable_input.index },
             signature_script: signable_input.signature_script,
             sequence: signable_input.sequence,
             sig_op_count: signable_input.sig_op_count,
@@ -298,7 +295,10 @@ impl SerializableTransaction {
         })
     }
 
-    pub fn from_cctx_transaction(transaction: &cctx::Transaction, registry_units: &AHashMap<RegistryUnitId, RegistryUnitRef>) -> Result<Self> {
+    pub fn from_cctx_transaction(
+        transaction: &cctx::Transaction,
+        registry_units: &AHashMap<RegistryUnitId, RegistryUnitRef>,
+    ) -> Result<Self> {
         let inputs = transaction
             .inputs
             .iter()

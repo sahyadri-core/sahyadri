@@ -8,9 +8,9 @@ use crate::imports::*;
 use crate::input::{TransactionInput, TransactionInputArrayAsArgT, TransactionInputArrayAsResultT};
 use crate::outpoint::RegistryRef;
 use crate::output::{TransactionOutput, TransactionOutputArrayAsArgT, TransactionOutputArrayAsResultT};
+use crate::registry_unit::{RegistryUnitId, RegistryUnitRef};
 use crate::result::Result;
 use crate::serializable::{SerializableTransactionT, numeric, string};
-use crate::registry_unit::{RegistryUnitId, RegistryUnitRef};
 use ahash::AHashMap;
 use sahyadri_consensus_core::network::NetworkType;
 use sahyadri_consensus_core::network::NetworkTypeT;
@@ -153,19 +153,19 @@ impl Transaction {
         self.inner().id = tx.id();
         Ok(self.inner().id)
     }
-    
+
     // FOOLPROOF HEX & JSVALUE FUNCTION
     #[wasm_bindgen(js_name = "computeAccountTxSighash")]
     pub fn compute_account_tx_sighash(&self, js_payload: JsValue) -> String {
         // 1. Safely extract bytes from JS Uint8Array
         let payload_bytes = js_payload.try_as_vec_u8().unwrap_or_default();
-        
+
         // 2. Convert to core Transaction
         let tx: cctx::Transaction = self.into();
-        
+
         // 3. Compute Sighash
         let sighash = tx.compute_account_tx_sighash(&payload_bytes, b"sahyadri");
-        
+
         // 4. Return as Hex String (Guaranteed to cross WASM boundary)
         sighash.to_vec().to_hex()
     }
@@ -196,9 +196,10 @@ impl Transaction {
             if let Some(registry_unit) = input.get_registry_unit() {
                 if let Some(address) = &registry_unit.registry_unit.address {
                     list.insert(address.clone());
-                } else if let Ok(address) =
-                    extract_script_pub_key_address(&registry_unit.registry_unit.script_public_key, NetworkType::try_from(network_type)?.into())
-                {
+                } else if let Ok(address) = extract_script_pub_key_address(
+                    &registry_unit.registry_unit.script_public_key,
+                    NetworkType::try_from(network_type)?.into(),
+                ) {
                     list.insert(address);
                 }
             }

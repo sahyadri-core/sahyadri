@@ -115,10 +115,9 @@ pub fn reorg_flash_block(
         fee_reversed = fee_reversed.saturating_add(tx.fee);
 
         let mut recipient = account_store.get(&recipient_spk)?;
-        recipient.balance = recipient
-            .balance
-            .checked_sub(tx.amount)
-            .ok_or_else(|| sahyadri_database::prelude::StoreError::DataInconsistency("flash reorg: recipient underflow".to_string()))?;
+        recipient.balance = recipient.balance.checked_sub(tx.amount).ok_or_else(|| {
+            sahyadri_database::prelude::StoreError::DataInconsistency("flash reorg: recipient underflow".to_string())
+        })?;
         account_store.set_batch(batch, &recipient_spk, recipient)?;
     }
 
@@ -145,4 +144,220 @@ pub fn prune_flashes_for_accounts(
         }
     }
     Ok(())
+}
+
+/// Map the complete 32-byte signatureless address to its account-state key.
+pub fn stark_addr_to_spk(addr32: &[u8; 32]) -> ScriptPublicKey {
+    let mut script = Vec::with_capacity(34);
+    script.push(0x20);
+    script.extend_from_slice(addr32);
+    script.push(0xac);
+    ScriptPublicKey::from_vec(0, script)
+}
+
+/// Apply a `StarkFlashTransaction` from a specific block.
+pub fn apply_stark_flash_tx(
+    account_store: &DbAccountStore,
+    batch: &mut WriteBatch,
+    tx: &sahyadri_consensus_core::tx::StarkFlashTransaction,
+    block_hash: Hash,
+) -> Result<(), StoreError> {
+    let sender_spk = stark_addr_to_spk(&tx.sender_addr);
+    let recipient_spk = stark_addr_to_spk(&tx.recipient);
+
+    let mut sender = account_store.get(&sender_spk)?;
+    let total_debit =
+        tx.amount.checked_add(tx.fee).ok_or_else(|| StoreError::DataInconsistency("stark flash debit overflow".to_string()))?;
+    sender.balance = sender
+        .balance
+        .checked_sub(total_debit)
+        .ok_or_else(|| StoreError::DataInconsistency("stark flash sender balance too low".to_string()))?;
+    sender.record_flash(tx.flash_id(), tx.expiry_daa_score, block_hash);
+    account_store.set_batch(batch, &sender_spk, sender)?;
+
+    let mut recipient = account_store.get(&recipient_spk)?;
+    recipient.balance = recipient
+        .balance
+        .checked_add(tx.amount)
+        .ok_or_else(|| StoreError::DataInconsistency("stark flash credit overflow".to_string()))?;
+    account_store.set_batch(batch, &recipient_spk, recipient)?;
+
+    Ok(())
+}
+
+/// Reorg a block's `StarkFlashTransaction`s safely under Ashwa Ordering.
+pub fn reorg_stark_flash_block(
+    account_store: &DbAccountStore,
+    batch: &mut WriteBatch,
+    block_hash: Hash,
+    txs: &[sahyadri_consensus_core::tx::StarkFlashTransaction],
+) -> Result<u64, StoreError> {
+    let mut fee_reversed: u64 = 0;
+    for tx in txs {
+        let sender_spk = stark_addr_to_spk(&tx.sender_addr);
+        let recipient_spk = stark_addr_to_spk(&tx.recipient);
+
+        let mut sender = account_store.get(&sender_spk)?;
+        if !sender.reorg_block_flashes(&block_hash) {
+            continue;
+        }
+        if sender_spk != recipient_spk && account_store.get(&recipient_spk)?.balance < tx.amount {
+            return Err(StoreError::DataInconsistency("stark flash reorg: recipient balance below credited amount".to_string()));
+        }
+        let total_credit = tx.amount.saturating_add(tx.fee);
+        sender.balance = sender.balance.saturating_add(total_credit);
+        account_store.set_batch(batch, &sender_spk, sender)?;
+
+        fee_reversed = fee_reversed.saturating_add(tx.fee);
+
+        let mut recipient = account_store.get(&recipient_spk)?;
+        recipient.balance = recipient
+            .balance
+            .checked_sub(tx.amount)
+            .ok_or_else(|| StoreError::DataInconsistency("stark flash reorg: recipient underflow".to_string()))?;
+        account_store.set_batch(batch, &recipient_spk, recipient)?;
+    }
+
+    Ok(fee_reversed)
+}
+
+#[cfg(test)]
+mod stark_flash_e2e_tests {
+    use super::*;
+    use crate::model::stores::account_states::AccountStatesStoreReader;
+    use crate::model::stores::account_store::AccountState;
+    use crate::pipeline::virtual_processor::account_changes::{
+        compute_block_account_changes_with_stark, extract_stark_flash_txs, read_account_state,
+    };
+    use sahyadri_consensus_core::tx::{StarkFlashTransaction, Transaction};
+    use sahyadri_database::prelude::{StoreError, StoreResult};
+    use sahyadri_plonky3::signatureless_auth::{
+        derive_signatureless_address, encode_signatureless_auth_proof, prove_signatureless_auth, verify_signatureless_auth,
+    };
+    use sahyadri_smt::MemStore as SmtMemoryStore;
+    use std::collections::HashMap;
+    use std::sync::RwLock;
+
+    struct InMemoryStatesStore(RwLock<HashMap<Hash, AccountState>>);
+
+    impl InMemoryStatesStore {
+        fn new() -> Self {
+            Self(RwLock::new(HashMap::new()))
+        }
+        fn insert(&self, state: AccountState) {
+            self.0.write().unwrap().insert(state.content_hash(), state);
+        }
+    }
+
+    impl AccountStatesStoreReader for InMemoryStatesStore {
+        fn get(&self, state_hash: Hash) -> StoreResult<AccountState> {
+            self.0
+                .read()
+                .unwrap()
+                .get(&state_hash)
+                .cloned()
+                .ok_or(StoreError::KeyNotFound(sahyadri_database::prelude::DbKey::new(b"account_states", state_hash)))
+        }
+    }
+
+    #[test]
+    fn signatureless_address_key_uses_all_32_bytes() {
+        let first = [0x42u8; 32];
+        let mut second = first;
+        second[31] ^= 0x01;
+
+        let first_spk = stark_addr_to_spk(&first);
+        let second_spk = stark_addr_to_spk(&second);
+
+        assert_eq!(first_spk.script().len(), 34);
+        assert_eq!(first_spk.script()[0], 0x20);
+        assert_eq!(&first_spk.script()[1..33], &first);
+        assert_eq!(first_spk.script()[33], 0xac);
+
+        // These addresses share their first 20 bytes but must remain distinct.
+        assert_eq!(&first[..20], &second[..20]);
+        assert_ne!(first_spk, second_spk);
+    }
+
+    #[test]
+    fn test_stark_flash_tx_end_to_end_smt_state_and_replay() {
+        let sender_sk = [0x17u8; 64];
+        let recipient_sk = [0x29u8; 64];
+        let sender_addr = derive_signatureless_address(&sender_sk);
+        let recipient_addr = derive_signatureless_address(&recipient_sk);
+
+        let sender_spk = stark_addr_to_spk(&sender_addr);
+        let recipient_spk = stark_addr_to_spk(&recipient_addr);
+
+        let mut smt_store = SmtMemoryStore::default();
+        let state_store = InMemoryStatesStore::new();
+
+        // Fund sender via coinbase reward in block 1
+        let (root1, changes1) = compute_block_account_changes_with_stark(
+            sahyadri_smt::EMPTY,
+            &mut smt_store,
+            &state_store,
+            &[],
+            &[],
+            &[(sender_spk.clone(), 1_000_000)],
+            100,
+            None,
+        )
+        .unwrap();
+        for (_, st) in changes1 {
+            state_store.insert(st);
+        }
+
+        // Build pure signatureless StarkFlashTransaction
+        let mut sft = StarkFlashTransaction {
+            version: 1,
+            sender_addr,
+            recipient: recipient_addr,
+            amount: 400_000,
+            fee: 2_000,
+            expiry_daa_score: 500,
+            salt: [0xABu8; 16],
+            auth_proof: Vec::new(),
+        };
+        let tx_hash = sft.tx_hash(b"sahyadri-mainnet");
+        let proof = prove_signatureless_auth(&sender_sk, &sender_addr, &tx_hash).unwrap();
+        sft.auth_proof = encode_signatureless_auth_proof(&proof).unwrap();
+
+        // Serialize -> Deserialize roundtrip via consensus Transaction
+        let raw_tx = sft.to_transaction();
+        let dummy_cb =
+            Transaction::new(0, vec![], vec![], 0, sahyadri_consensus_core::subnets::SubnetworkId::from_bytes([0u8; 20]), 0, vec![]);
+        let extracted = extract_stark_flash_txs(&[dummy_cb, raw_tx]);
+        assert_eq!(extracted.len(), 1);
+
+        // Verify STARK proof
+        let decoded_proof: sahyadri_plonky3::signatureless_auth::SignaturelessAuthProof =
+            sahyadri_plonky3::signatureless_auth::decode_signatureless_auth_proof(&extracted[0].auth_proof).unwrap();
+        verify_signatureless_auth(&extracted[0].sender_addr, &extracted[0].tx_hash(b"sahyadri-mainnet"), &decoded_proof)
+            .expect("STARK auth proof must verify");
+
+        let testnet_hash = extracted[0].tx_hash(b"sahyadri-testnet-21");
+        assert!(
+            verify_signatureless_auth(&extracted[0].sender_addr, &testnet_hash, &decoded_proof,).is_err(),
+            "mainnet authorization must not verify under testnet-21 domain"
+        );
+
+        // Apply in block 2
+        let (root2, changes2) =
+            compute_block_account_changes_with_stark(root1, &mut smt_store, &state_store, &[], &extracted, &[], 105, None).unwrap();
+        for (_, st) in changes2 {
+            state_store.insert(st);
+        }
+
+        let sender_after = read_account_state(&smt_store, &state_store, root2, &sender_spk).unwrap();
+        let recipient_after = read_account_state(&smt_store, &state_store, root2, &recipient_spk).unwrap();
+        assert_eq!(sender_after.balance, 598_000);
+        assert_eq!(recipient_after.balance, 400_000);
+
+        // Replay in block 3 must be ignored (no double spend)
+        let (root3, _) =
+            compute_block_account_changes_with_stark(root2, &mut smt_store, &state_store, &[], &extracted, &[], 110, None).unwrap();
+        let sender_replay = read_account_state(&smt_store, &state_store, root3, &sender_spk).unwrap();
+        assert_eq!(sender_replay.balance, 598_000);
+    }
 }

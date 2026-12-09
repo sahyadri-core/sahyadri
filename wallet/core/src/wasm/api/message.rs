@@ -753,8 +753,10 @@ declare! {
         mnemonic? : string;
         /** Secret key if kind is secretKey */
         secretKey? : string;
+        /** 128 hexadecimal characters encoding a 64-byte SAQAS secret */
+        signaturelessStarkSecretKey? : string;
         /** Kind of the private key data */
-        kind : "mnemonic" | "secretKey";
+        kind : "mnemonic" | "secretKey" | "signaturelessStarkSecretKey";
     }
     "#,
 }
@@ -774,7 +776,13 @@ try_from! ( args: IPrvKeyDataCreateRequest, PrvKeyDataCreateRequest, {
             let secret = Secret::new(secret.to_vec());
             (secret, PrvKeyDataVariantKind::SecretKey)
         },
-        _ => return Err(Error::custom("Invalid kind, supported: mnemonic, secretKey".to_string())),
+        "signaturelessStarkSecretKey" => (
+            args.get_secret("signaturelessStarkSecretKey")?,
+            PrvKeyDataVariantKind::SignaturelessStarkSecretKey
+        ),
+        _ => return Err(Error::custom(
+            "Invalid kind, supported: mnemonic, secretKey, signaturelessStarkSecretKey".to_string()
+        )),
     };
 
     //log_info!("secret: {:?}", secret);
@@ -1059,6 +1067,13 @@ declare! {
         prvKeyDataId:string;
         paymentSecret?:string;
         ecdsa?:boolean;
+    } | {
+        walletSecret: string;
+        type: "sahyadri-signatureless-stark-standard" | "signatureless-stark";
+        accountName:string;
+        prvKeyDataId?:string;
+        generate?:boolean;
+        paymentSecret?:string;
     };
 
     //   |{
@@ -1099,8 +1114,30 @@ try_from! (args: IAccountsCreateRequest, AccountsCreateRequest, {
                 ecdsa: args.get_bool("ecdsa").unwrap_or(false),
             }
         }
+        crate::account::SIGNATURELESS_STARK_ACCOUNT_KIND => {
+            let payment_secret = args.try_get_secret("paymentSecret")?;
+            let account_name = args.try_get_string("accountName")?;
+
+            if args.get_bool("generate").unwrap_or(false) {
+                AccountCreateArgs::SignaturelessStarkGenerate {
+                    payment_secret,
+                    account_name,
+                }
+            } else {
+                let prv_key_data_args = PrvKeyDataArgs {
+                    prv_key_data_id: args.try_get_prv_key_data_id("prvKeyDataId")?
+                        .ok_or(Error::custom("prvKeyDataId is required unless generate=true"))?,
+                    payment_secret,
+                };
+
+                AccountCreateArgs::SignaturelessStark {
+                    prv_key_data_args,
+                    account_name,
+                }
+            }
+        }
         _ => {
-            return Err(Error::custom("only BIP32/sahyadri-keypair-standard accounts are currently supported"));
+            return Err(Error::custom("supported accounts: BIP32, Keypair, Signatureless STARK"));
         }
     };
 
@@ -1465,6 +1502,135 @@ try_from!(args: AccountsSendResponse, IAccountsSendResponse, {
 });
 
 // ---
+
+// ------------------------------------------------------------
+// Signatureless STARK FLASH send
+// ------------------------------------------------------------
+
+declare! {
+    IAccountsSendFlashStarkRequest,
+    r#"
+    /**
+     * Submit a signatureless SAQAS FLASH_STARK transfer.
+     *
+     * Amount, fee and expiryDaaScore use bigint to preserve u64 values.
+     *
+     * @category Wallet API
+     */
+    export interface IAccountsSendFlashStarkRequest {
+        accountId: HexString;
+        walletSecret: string;
+        paymentSecret?: string;
+        recipient: string;
+        amount: bigint;
+        fee: bigint;
+        expiryDaaScore: bigint;
+    }
+    "#,
+}
+
+try_from!(
+    args: IAccountsSendFlashStarkRequest,
+    AccountsSendFlashStarkRequest,
+    {
+        let account_id = args.get_account_id("accountId")?;
+        let wallet_secret = args.get_secret("walletSecret")?;
+        let payment_secret = args.try_get_secret("paymentSecret")?;
+
+        let recipient_value = args.get_value("recipient")?;
+        let recipient = Address::try_cast_from(&recipient_value)?.into_owned();
+
+        let amount = args.get_u64("amount")?;
+        let fee = args.get_u64("fee")?;
+        let expiry_daa_score = args.get_u64("expiryDaaScore")?;
+
+        Ok(AccountsSendFlashStarkRequest {
+            account_id,
+            wallet_secret,
+            payment_secret,
+            recipient,
+            amount,
+            fee,
+            expiry_daa_score,
+        })
+    }
+);
+
+declare! {
+    IAccountsSendFlashStarkResponse,
+    r#"
+    /**
+     * @category Wallet API
+     */
+    export interface IAccountsSendFlashStarkResponse {
+        transactionId: string;
+    }
+    "#,
+}
+
+try_from!(
+    args: AccountsSendFlashStarkResponse,
+    IAccountsSendFlashStarkResponse,
+    {
+        let response = IAccountsSendFlashStarkResponse::default();
+        response.set("transactionId", &wasm_bindgen::JsValue::from_str(&args.transaction_id))?;
+        Ok(response)
+    }
+);
+
+// ------------------------------------------------------------
+// Signatureless STARK account balance
+// ------------------------------------------------------------
+
+declare! {
+    IAccountsGetSignaturelessStarkBalanceRequest,
+    r#"
+    /**
+     * Query node account-store balance for a SAQAS account.
+     *
+     * @category Wallet API
+     */
+    export interface IAccountsGetSignaturelessStarkBalanceRequest {
+        accountId: HexString;
+    }
+    "#,
+}
+
+try_from!(
+    args: IAccountsGetSignaturelessStarkBalanceRequest,
+    AccountsGetSignaturelessStarkBalanceRequest,
+    {
+        let account_id = args.get_account_id("accountId")?;
+        Ok(AccountsGetSignaturelessStarkBalanceRequest { account_id })
+    }
+);
+
+declare! {
+    IAccountsGetSignaturelessStarkBalanceResponse,
+    r#"
+    /**
+     * Balance is represented as bigint to preserve the complete u64 range.
+     *
+     * @category Wallet API
+     */
+    export interface IAccountsGetSignaturelessStarkBalanceResponse {
+        balance: bigint;
+    }
+    "#,
+}
+
+try_from!(
+    args: AccountsGetSignaturelessStarkBalanceResponse,
+    IAccountsGetSignaturelessStarkBalanceResponse,
+    {
+        let response = IAccountsGetSignaturelessStarkBalanceResponse::default();
+        response.set(
+            "balance",
+            &js_sys::BigInt::from(args.balance).into()
+        )?;
+        Ok(response)
+    }
+);
 
 declare! {
     IAccountsPskbSignRequest,

@@ -31,25 +31,20 @@ use p3_field::PrimeCharacteristicRing;
 use p3_matrix::dense::RowMajorMatrix;
 use p3_multi_stark::config::MultiStarkConfig;
 use p3_multi_stark::{
-    prove, setup, verify, ProverInstance, ProverInstances,
-    VerifierInstance, VerifierInstances,
+    ProverInstance, ProverInstances, VerifierInstance, VerifierInstances, prove, setup, verify,
 };
 use p3_sumcheck::layout::{Layout, SuffixProver, Table};
 use p3_test_utils::binary_field_params::blake3;
 use std::time::Instant;
 
-use p3_recursion::frost_gkr::sumcheck_verifier_air::{
-    SumcheckVerifierAir,
-    COL_H0 as SC_H0, COL_H_INF as SC_H_INF, COL_ALPHA as SC_ALPHA,
-    COL_CLAIMED as SC_CLAIMED, COL_NEXT_CLAIMED as SC_NEXT,
-    COL_IS_FIRST as SC_IS_FIRST, COL_IS_LAST as SC_IS_LAST,
-    WIDTH as SC_WIDTH,
-};
 use p3_recursion::frost_gkr::binary_verifier_air::{
-    BinaryVerifierAir,
-    COL_PAIR0 as FRI_PAIR0, COL_PAIR1 as FRI_PAIR1, COL_ALPHA as FRI_ALPHA,
-    COL_NEXT as FRI_NEXT, COL_SEL as FRI_SEL,
-    WIDTH as FRI_WIDTH,
+    BinaryVerifierAir, COL_ALPHA as FRI_ALPHA, COL_NEXT as FRI_NEXT, COL_PAIR0 as FRI_PAIR0,
+    COL_PAIR1 as FRI_PAIR1, COL_SEL as FRI_SEL, WIDTH as FRI_WIDTH,
+};
+use p3_recursion::frost_gkr::sumcheck_verifier_air::{
+    COL_ALPHA as SC_ALPHA, COL_CLAIMED as SC_CLAIMED, COL_H_INF as SC_H_INF, COL_H0 as SC_H0,
+    COL_IS_FIRST as SC_IS_FIRST, COL_IS_LAST as SC_IS_LAST, COL_NEXT_CLAIMED as SC_NEXT,
+    SumcheckVerifierAir, WIDTH as SC_WIDTH,
 };
 
 type F = BinaryField128;
@@ -63,7 +58,9 @@ type Ch = blake3::LevelChallenger<F>;
 const SC_ROWS: usize = 2;
 const FRI_ROWS: usize = 4;
 
-fn blk(n: u128) -> F { F::from_le_bytes(n.to_le_bytes()) }
+fn blk(n: u128) -> F {
+    F::from_le_bytes(n.to_le_bytes())
+}
 
 #[derive(Clone, Copy)]
 pub enum CombinedAir {
@@ -98,39 +95,60 @@ where
     }
 }
 
-struct Cfg { pcs: BinaryPcs<F, E, M, ME> }
+struct Cfg {
+    pcs: BinaryPcs<F, E, M, ME>,
+}
 
 impl MultiStarkConfig for Cfg {
     type Val = F;
     type Challenge = E;
     type Challenger = Ch;
     type Pcs = BinaryPcs<F, E, M, ME>;
-    fn pcs(&self) -> &Self::Pcs { &self.pcs }
-    fn min_num_variables(&self) -> usize { 1 }
+    fn pcs(&self) -> &Self::Pcs {
+        &self.pcs
+    }
+    fn min_num_variables(&self) -> usize {
+        1
+    }
     fn build_witness(&self, tables: Vec<Table<F>>) -> p3_sumcheck::layout::Witness<F> {
         SuffixProver::<F, E>::new_witness(tables, 0)
     }
-    fn committed_table<'a>(&self, data: &'a p3_binary_pcs::BinaryPcsProverData<F, E, M>, index: usize) -> &'a Table<F> {
+    fn committed_table<'a>(
+        &self,
+        data: &'a p3_binary_pcs::BinaryPcsProverData<F, E, M>,
+        index: usize,
+    ) -> &'a Table<F> {
         data.table(index)
     }
 }
 
-fn make_ch() -> Ch { Ch::from_hasher(vec![], blake3::byte_hash()) }
+fn make_ch() -> Ch {
+    Ch::from_hasher(vec![], blake3::byte_hash())
+}
 
 fn build_config(arity: usize) -> Cfg {
     let cfg = BinaryPcsConfig::try_new::<F, E>(
         arity,
-        BinaryPcsParams { log_inv_rate: 2, pow_bits: 0, security_level: 40 },
-    ).unwrap();
+        BinaryPcsParams {
+            log_inv_rate: 2,
+            pow_bits: 0,
+            security_level: 40,
+        },
+    )
+    .unwrap();
     let mmcs = Tree::new(
         blake3::FieldHash::new(blake3::byte_hash()),
-        blake3::Compress::new(blake3::byte_hash()), 0,
+        blake3::Compress::new(blake3::byte_hash()),
+        0,
     );
     let round = RoundTree::new(
         blake3::FieldHash::new(blake3::byte_hash()),
-        blake3::Compress::new(blake3::byte_hash()), 0,
+        blake3::Compress::new(blake3::byte_hash()),
+        0,
     );
-    Cfg { pcs: BinaryPcs::new(cfg, M::new(mmcs, 8), ME::for_folding(round, &cfg)).unwrap() }
+    Cfg {
+        pcs: BinaryPcs::new(cfg, M::new(mmcs, 8), ME::for_folding(round, &cfg)).unwrap(),
+    }
 }
 
 fn sc_fold(h0: F, h_inf: F, alpha: F, claimed: F) -> F {
@@ -165,7 +183,10 @@ fn build_sc_trace() -> (RowMajorMatrix<F>, Vec<F>) {
     values[SC_WIDTH + SC_NEXT] = claimed_1;
     values[SC_WIDTH + SC_IS_LAST] = F::ONE;
 
-    (RowMajorMatrix::new(values, SC_WIDTH), vec![claimed_0, claimed_1])
+    (
+        RowMajorMatrix::new(values, SC_WIDTH),
+        vec![claimed_0, claimed_1],
+    )
 }
 
 fn build_fri_trace() -> (RowMajorMatrix<F>, Vec<F>) {
@@ -206,12 +227,27 @@ fn prove_verify(sc_public_override: Option<Vec<F>>, expect_ok: bool) {
     let (pk, vk) = setup(&config, &[&sc_air, &fri_air], &mut ch_setup).unwrap();
 
     let sc_inst = ProverInstance::new(&sc_air, Table::new(sc_trace.transpose()), &pk, &sc_public);
-    let fri_inst = ProverInstance::new(&fri_air, Table::new(fri_trace.transpose()), &pk, &fri_public);
+    let fri_inst = ProverInstance::new(
+        &fri_air,
+        Table::new(fri_trace.transpose()),
+        &pk,
+        &fri_public,
+    );
 
     let mut ch_prove = make_ch();
     let start = Instant::now();
-    let proof = prove(&config, ProverInstances::new(vec![sc_inst, fri_inst]), 0, &mut ch_prove).unwrap();
-    println!("PROVE {:?}, ~{}B", start.elapsed(), core::mem::size_of_val(&proof));
+    let proof = prove(
+        &config,
+        ProverInstances::new(vec![sc_inst, fri_inst]),
+        0,
+        &mut ch_prove,
+    )
+    .unwrap();
+    println!(
+        "PROVE {:?}, ~{}B",
+        start.elapsed(),
+        core::mem::size_of_val(&proof)
+    );
 
     // Verifier uses sc_public_orig -- simulates outer statement binding
     let mut ch_verify = make_ch();
@@ -219,7 +255,13 @@ fn prove_verify(sc_public_override: Option<Vec<F>>, expect_ok: bool) {
         VerifierInstance::new(&sc_air, &vk, 1, &sc_public_orig),
         VerifierInstance::new(&fri_air, &vk, 2, &fri_public),
     ];
-    let result = verify(&config, VerifierInstances::new(verif), &proof, 0, &mut ch_verify);
+    let result = verify(
+        &config,
+        VerifierInstances::new(verif),
+        &proof,
+        0,
+        &mut ch_verify,
+    );
 
     match result {
         Ok(()) => {
@@ -246,6 +288,6 @@ fn t1_5d_step34_tampered_public_rejected() {
     // Adversary: prover claims different final_sum than verifier expects
     let (_, sc_public_orig) = build_sc_trace();
     let mut tampered = sc_public_orig.clone();
-    tampered[1] = tampered[1] + F::ONE;  // tamper final_sum
+    tampered[1] = tampered[1] + F::ONE; // tamper final_sum
     prove_verify(Some(tampered), false);
 }

@@ -5,8 +5,8 @@
 //!
 //! Reference: Poseidon-Hash/Poseidon2b (Apache-2.0), adapted to p3-binary-field.
 
+use crate::params::params128_t4::{MDS_FULL, MDS_PARTIAL, RC, R_F, R_P, STATE_SIZE};
 use p3_binary_field::BinaryField128;
-use crate::params::params128_t4::{RC, MDS_FULL, MDS_PARTIAL, STATE_SIZE, R_F, R_P};
 
 const N_ROUNDS: usize = R_F + R_P;
 
@@ -21,7 +21,10 @@ pub fn sbox_x7(x: BinaryField128) -> BinaryField128 {
 
 /// Apply a 4×4 MDS matrix to the state.
 #[inline]
-fn mds_mul(state: &[BinaryField128; STATE_SIZE], matrix: &[[u128; STATE_SIZE]; STATE_SIZE]) -> [BinaryField128; STATE_SIZE] {
+fn mds_mul(
+    state: &[BinaryField128; STATE_SIZE],
+    matrix: &[[u128; STATE_SIZE]; STATE_SIZE],
+) -> [BinaryField128; STATE_SIZE] {
     let mut out = [BinaryField128::from_le_bytes([0u8; 16]); STATE_SIZE];
     for i in 0..STATE_SIZE {
         let mut acc = BinaryField128::from_le_bytes([0u8; 16]);

@@ -52,10 +52,22 @@ pub enum DatabaseStorePrefixes {
     // ---- Account state commitment (SMT) ----
     AccountRoots = 34,
     SmtNodes = 35,
-    
+
     AccountStates = 36,
     DidStates = 37,
     ProofRoots = 38,
+    // ---- Ashwa consensus ----
+    AshwaConsensus = 39,
+    // Immutable original-parent topology maintained by Ashwa.
+    AshwaRelations = 44,
+    // Canonical DAGKnight mergeset order for each Ashwa block.
+    AshwaOrderedMergeset = 45,
+    // Per-block Ashwa DAG score and cumulative/effective work metrics.
+    AshwaMetrics = 46,
+    // Independent state-valid projection context for validated blocks.
+    AshwaStateContext = 47,
+    // Active trusted SyncWave state checkpoint.
+    SyncWaveCheckpoint = 48,
 
     // ---- SahyadriConsensus Proof
     TempSahyadriConsensus = 40,
@@ -82,6 +94,10 @@ pub enum DatabaseStorePrefixes {
     RegistryUnitIndex = 192,
     RegistryUnitIndexTips = 193,
     CirculatingSupply = 194,
+
+    // Persistent recursive chain-proof frontier sidecars.
+    ChainProofFrontierSegments = 195,
+    ChainProofFrontierManifests = 196,
 
     // ---- Separator ----
     /// Reserved as a separator

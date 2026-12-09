@@ -2077,6 +2077,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "hkdf"
+version = "0.12.4"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "7b5f8eb2ad728638ea2c7d47a21db23b7b58a72ed6a38256b8a1849f15fbbdf7"
+dependencies = [
+ "hmac",
+]
+
+[[package]]
 name = "hmac"
 version = "0.12.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -5765,6 +5774,7 @@ dependencies = [
  "sahyadri-smt",
  "serde",
  "sha2",
+ "sha3",
  "thiserror 1.0.64",
 ]
 
@@ -5871,6 +5881,7 @@ dependencies = [
  "sahyadri-p2p-lib",
  "sahyadri-p2p-mining",
  "sahyadri-perf-monitor",
+ "sahyadri-plonky3",
  "sahyadri-rpc-core",
  "sahyadri-txscript",
  "sahyadri-utils",
@@ -6142,6 +6153,7 @@ dependencies = [
  "futures",
  "heapless 0.8.0",
  "hex-literal",
+ "hkdf",
  "hmac",
  "home",
  "indexed_db_futures",
@@ -6164,6 +6176,7 @@ dependencies = [
  "sahyadri-hashes",
  "sahyadri-metrics-core",
  "sahyadri-notify",
+ "sahyadri-plonky3",
  "sahyadri-rpc-core",
  "sahyadri-txscript",
  "sahyadri-txscript-errors",
@@ -6181,10 +6194,12 @@ dependencies = [
  "serde_repr",
  "sha1",
  "sha2",
+ "sha3",
  "slugify-rs",
  "sorted-insert",
  "thiserror 1.0.64",
  "tokio",
+ "unicode-normalization",
  "wasm-bindgen",
  "wasm-bindgen-futures",
  "web-sys",

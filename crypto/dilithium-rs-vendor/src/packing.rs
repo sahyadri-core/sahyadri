@@ -153,13 +153,7 @@ pub fn pack_sig(mode: DilithiumMode, sig: &mut [u8], c: &[u8], z: &PolyVecL, h: 
 
 /// Unpack signature: sig = (c̃, z, h).
 /// Returns `true` on malformed signature.
-pub fn unpack_sig(
-    mode: DilithiumMode,
-    c: &mut [u8],
-    z: &mut PolyVecL,
-    h: &mut PolyVecK,
-    sig: &[u8],
-) -> bool {
+pub fn unpack_sig(mode: DilithiumMode, c: &mut [u8], z: &mut PolyVecL, h: &mut PolyVecK, sig: &[u8]) -> bool {
     let ctilde = mode.ctildebytes();
     let polyz_packed = mode.polyz_packedbytes();
     let omega = mode.omega();

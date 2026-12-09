@@ -20,7 +20,7 @@ mod tests {
     use crate::merkle::{calc_hash_merkle_root, calc_hash_merkle_root_pre_raigad};
     use crate::{
         subnets::{SUBNETWORK_ID_COINBASE, SUBNETWORK_ID_NATIVE},
-        tx::{ScriptPublicKey, Transaction, TransactionId, TransactionInput, RegistryRef, TransactionOutput, scriptvec},
+        tx::{RegistryRef, ScriptPublicKey, Transaction, TransactionId, TransactionInput, TransactionOutput, scriptvec},
     };
     use sahyadri_hashes::Hash;
 

@@ -14,14 +14,12 @@
 #![allow(clippy::too_many_arguments)]
 
 use p3_air::{Air, AirBuilder, BaseAir, WindowAccess};
-use p3_binary_field::{BinaryField128, BinaryField64};
-use p3_binary_pcs::{
-    BinaryPcs, BinaryPcsConfig, BinaryPcsParams, GroupedCodewordMmcs,
-};
+use p3_binary_field::{BinaryField64, BinaryField128};
+use p3_binary_pcs::{BinaryPcs, BinaryPcsConfig, BinaryPcsParams, GroupedCodewordMmcs};
 use p3_field::PrimeCharacteristicRing;
 use p3_matrix::dense::RowMajorMatrix;
 use p3_multi_stark::config::MultiStarkConfig;
-use p3_multi_stark::{prove, setup, ProverInstance, ProverInstances};
+use p3_multi_stark::{ProverInstance, ProverInstances, prove, setup};
 use p3_sumcheck::layout::{Layout, SuffixProver, Table};
 use p3_test_utils::binary_field_params::blake3;
 use std::time::Instant;
@@ -51,8 +49,12 @@ const NUM_PUBLIC: usize = FINAL_POLY_LEN;
 pub struct FriVerifierAirV2;
 
 impl<F2> BaseAir<F2> for FriVerifierAirV2 {
-    fn width(&self) -> usize { WIDTH }
-    fn num_public_values(&self) -> usize { NUM_PUBLIC }
+    fn width(&self) -> usize {
+        WIDTH
+    }
+    fn num_public_values(&self) -> usize {
+        NUM_PUBLIC
+    }
 }
 
 impl<AB: AirBuilder> Air<AB> for FriVerifierAirV2
@@ -94,8 +96,10 @@ where
         b.assert_eq(next.clone(), folded);
         let public = b.public_values();
         let fp: [AB::Expr; FINAL_POLY_LEN] = [
-            public[0].into(), public[1].into(),
-            public[2].into(), public[3].into(),
+            public[0].into(),
+            public[1].into(),
+            public[2].into(),
+            public[3].into(),
         ];
         let selected = s[0].clone() * fp[0].clone()
             + s[1].clone() * fp[1].clone()
@@ -115,8 +119,12 @@ impl MultiStarkConfig for FriConfig {
     type Challenge = E;
     type Challenger = Ch;
     type Pcs = BinaryPcs<F, E, M, ME>;
-    fn pcs(&self) -> &Self::Pcs { &self.pcs }
-    fn min_num_variables(&self) -> usize { 1 }
+    fn pcs(&self) -> &Self::Pcs {
+        &self.pcs
+    }
+    fn min_num_variables(&self) -> usize {
+        1
+    }
     fn build_witness(&self, tables: Vec<Table<F>>) -> p3_sumcheck::layout::Witness<F> {
         SuffixProver::<F, E>::new_witness(tables, 0)
     }
@@ -129,7 +137,9 @@ impl MultiStarkConfig for FriConfig {
     }
 }
 
-fn f(v: u64) -> F { F::from_u64(v) }
+fn f(v: u64) -> F {
+    F::from_u64(v)
+}
 
 fn build_trace(n: usize) -> RowMajorMatrix<F> {
     let mut values = Vec::with_capacity(n * WIDTH);
@@ -156,20 +166,29 @@ fn build_trace(n: usize) -> RowMajorMatrix<F> {
     RowMajorMatrix::new(values, WIDTH)
 }
 
-fn make_ch() -> Ch { Ch::from_hasher(vec![], blake3::byte_hash()) }
+fn make_ch() -> Ch {
+    Ch::from_hasher(vec![], blake3::byte_hash())
+}
 
 fn build_config(arity: usize) -> FriConfig {
     let cfg = BinaryPcsConfig::try_new::<F, E>(
         arity,
-        BinaryPcsParams { log_inv_rate: 2, pow_bits: 0, security_level: 40 },
-    ).unwrap();
+        BinaryPcsParams {
+            log_inv_rate: 2,
+            pow_bits: 0,
+            security_level: 40,
+        },
+    )
+    .unwrap();
     let mmcs = Tree::new(
         blake3::FieldHash::new(blake3::byte_hash()),
-        blake3::Compress::new(blake3::byte_hash()), 0,
+        blake3::Compress::new(blake3::byte_hash()),
+        0,
     );
     let round = RoundTree::new(
         blake3::FieldHash::new(blake3::byte_hash()),
-        blake3::Compress::new(blake3::byte_hash()), 0,
+        blake3::Compress::new(blake3::byte_hash()),
+        0,
     );
     FriConfig {
         pcs: BinaryPcs::new(cfg, M::new(mmcs, 8), ME::for_folding(round, &cfg)).unwrap(),
@@ -179,7 +198,10 @@ fn build_config(arity: usize) -> FriConfig {
 fn measure_scale(n: usize) {
     let n_pow2 = n.next_power_of_two();
     let arity = (n_pow2 * WIDTH).next_power_of_two().trailing_zeros() as usize;
-    println!("\n=== scale {} rows x {} cols, arity {} ===", n, WIDTH, arity);
+    println!(
+        "\n=== scale {} rows x {} cols, arity {} ===",
+        n, WIDTH, arity
+    );
 
     let trace = build_trace(n);
     let air = FriVerifierAirV2;
@@ -210,16 +232,24 @@ fn measure_scale(n: usize) {
 
 #[test]
 #[ignore]
-fn scale_4k() { measure_scale(4096); }
+fn scale_4k() {
+    measure_scale(4096);
+}
 
 #[test]
 #[ignore]
-fn scale_16k() { measure_scale(16384); }
+fn scale_16k() {
+    measure_scale(16384);
+}
 
 #[test]
 #[ignore]
-fn scale_65k() { measure_scale(65536); }
+fn scale_65k() {
+    measure_scale(65536);
+}
 
 #[test]
 #[ignore]
-fn scale_262k() { measure_scale(262144); }
+fn scale_262k() {
+    measure_scale(262144);
+}

@@ -41,7 +41,6 @@
 use crate::bytes::Block128Bytes;
 use p3_binary_field::BinaryField128 as Block128;
 
-
 use crate::error::FriBiniusError;
 use crate::merkle::MerkleTree;
 
@@ -55,11 +54,7 @@ pub struct FriParams {
 
 impl Default for FriParams {
     fn default() -> Self {
-        Self {
-            log_inv_rate: 2,
-            num_queries: 30,
-            pow_bits: 16,
-        }
+        Self { log_inv_rate: 2, num_queries: 30, pow_bits: 16 }
     }
 }
 
@@ -70,11 +65,7 @@ impl FriParams {
     /// Johnson-bound floor:  60 queries * log2(rate^-1)/2 + 20      = 110 bits.
     /// Both comfortably exceed 100.
     pub fn production() -> Self {
-        Self {
-            log_inv_rate: 3,
-            num_queries: 60,
-            pow_bits: 20,
-        }
+        Self { log_inv_rate: 3, num_queries: 60, pow_bits: 20 }
     }
 }
 
@@ -118,21 +109,13 @@ impl FriProver {
     /// Single fold step: y_{r+1}[i] = y_r[2i] + alpha * y_r[2i+1]
     pub fn fold(evals: &[Block128], challenge: Block128) -> Vec<Block128> {
         let n = evals.len() / 2;
-        (0..n)
-            .map(|i| evals[2 * i] + challenge * evals[2 * i + 1])
-            .collect()
+        (0..n).map(|i| evals[2 * i] + challenge * evals[2 * i + 1]).collect()
     }
 
     /// Prove: multi-round FRI over `evals`.
-    pub fn prove(
-        &self,
-        evals: Vec<Block128>,
-        public_seed: &[u8],
-    ) -> Result<FriProof, FriBiniusError> {
+    pub fn prove(&self, evals: Vec<Block128>, public_seed: &[u8]) -> Result<FriProof, FriBiniusError> {
         if !evals.len().is_power_of_two() || evals.len() < 4 {
-            return Err(FriBiniusError::InvalidParams(
-                "evals length must be power of two >= 4".into(),
-            ));
+            return Err(FriBiniusError::InvalidParams("evals length must be power of two >= 4".into()));
         }
 
         let log_len_0 = evals.len().trailing_zeros() as usize;
@@ -144,15 +127,8 @@ impl FriProver {
         let mut current = evals.clone();
         while current.len() > 4 {
             let tree = MerkleTree::new(current.clone());
-            round_commitments.push(FriRoundCommitment {
-                root: tree.root(),
-                log_len: current.len().trailing_zeros() as usize,
-            });
-            let ch = derive_challenge_from_commitment(
-                round_commitments.last().unwrap(),
-                &challenges,
-                public_seed,
-            );
+            round_commitments.push(FriRoundCommitment { root: tree.root(), log_len: current.len().trailing_zeros() as usize });
+            let ch = derive_challenge_from_commitment(round_commitments.last().unwrap(), &challenges, public_seed);
             challenges.push(ch);
             current = Self::fold(&current, ch);
             round_evals.push(current.clone());
@@ -160,13 +136,7 @@ impl FriProver {
         let final_poly = current;
 
         // Sample query indices in [0, 2^log_len_0)
-        let q_indices = derive_queries(
-            &round_commitments,
-            &final_poly,
-            self.params.num_queries,
-            public_seed,
-            log_len_0,
-        );
+        let q_indices = derive_queries(&round_commitments, &final_poly, self.params.num_queries, public_seed, log_len_0);
 
         // Build per-query proofs
         let mut queries = Vec::with_capacity(q_indices.len());
@@ -196,21 +166,11 @@ impl FriProver {
         // Grinding
         let pow_nonce = self.find_grinding_nonce(&round_commitments, &final_poly, public_seed);
 
-        Ok(FriProof {
-            rounds: round_commitments,
-            final_poly,
-            queries,
-            pow_nonce,
-        })
+        Ok(FriProof { rounds: round_commitments, final_poly, queries, pow_nonce })
     }
 
     /// Find a nonce such that hash(...) has pow_bits leading zeros.
-    fn find_grinding_nonce(
-        &self,
-        rounds: &[FriRoundCommitment],
-        final_poly: &[Block128],
-        public_seed: &[u8],
-    ) -> u64 {
+    fn find_grinding_nonce(&self, rounds: &[FriRoundCommitment], final_poly: &[Block128], public_seed: &[u8]) -> u64 {
         if self.params.pow_bits == 0 {
             return 0;
         }
@@ -247,12 +207,7 @@ impl FriVerifier {
     }
 
     /// Verify a FRI proof against the first-round commitment.
-    pub fn verify(
-        &self,
-        commitment_0: Block128,
-        proof: &FriProof,
-        public_seed: &[u8],
-    ) -> Result<(), FriBiniusError> {
+    pub fn verify(&self, commitment_0: Block128, proof: &FriProof, public_seed: &[u8]) -> Result<(), FriBiniusError> {
         if proof.rounds.is_empty() {
             return Err(FriBiniusError::MalformedProof("no rounds".into()));
         }
@@ -264,11 +219,7 @@ impl FriVerifier {
         let mut challenges = Vec::with_capacity(proof.rounds.len());
         for r in 0..proof.rounds.len() {
             // Note: we don't have round_evals in proof; derive from commitments
-            let ch = derive_challenge_from_commitment(
-                &proof.rounds[r],
-                &challenges,
-                public_seed,
-            );
+            let ch = derive_challenge_from_commitment(&proof.rounds[r], &challenges, public_seed);
             challenges.push(ch);
         }
 
@@ -285,9 +236,7 @@ impl FriVerifier {
             base.extend_from_slice(&proof.pow_nonce.to_le_bytes());
             let h = blake3::hash(&base);
             if !has_leading_zero_bits(h.as_bytes(), self.params.pow_bits) {
-                return Err(FriBiniusError::Verification(
-                    "grinding check failed".into(),
-                ));
+                return Err(FriBiniusError::Verification("grinding check failed".into()));
             }
         }
 
@@ -300,9 +249,7 @@ impl FriVerifier {
 
         for (q_idx, query) in proof.queries.iter().enumerate() {
             if query.pairs.len() != proof.rounds.len() {
-                return Err(FriBiniusError::MalformedProof(format!(
-                    "query {q_idx}: wrong pairs count"
-                )));
+                return Err(FriBiniusError::MalformedProof(format!("query {q_idx}: wrong pairs count")));
             }
             let i_0 = query.index_0;
 
@@ -310,9 +257,7 @@ impl FriVerifier {
             for r in 0..proof.rounds.len() {
                 let log_n_r = proof.rounds[r].log_len;
                 if log_n_r > log_len_0 {
-                    return Err(FriBiniusError::MalformedProof(
-                        "round log_len exceeds round 0".into(),
-                    ));
+                    return Err(FriBiniusError::MalformedProof("round log_len exceeds round 0".into()));
                 }
                 let shift = log_len_0 - log_n_r;
                 let i_r = i_0 >> shift;
@@ -323,17 +268,11 @@ impl FriVerifier {
 
                 // pair[0] = evals_r[i_r], path = siblings
                 if !MerkleTree::verify_path(pair[0], i_r, path, root) {
-                    return Err(FriBiniusError::Query {
-                        query: q_idx,
-                        msg: format!("Merkle path failed at round {r} (i_r={i_r})"),
-                    });
+                    return Err(FriBiniusError::Query { query: q_idx, msg: format!("Merkle path failed at round {r} (i_r={i_r})") });
                 }
                 // pair[1] = evals_r[i_r ^ 1] = first sibling in path
                 if !path.is_empty() && pair[1] != path[0] {
-                    return Err(FriBiniusError::Query {
-                        query: q_idx,
-                        msg: format!("sibling mismatch at round {r}"),
-                    });
+                    return Err(FriBiniusError::Query { query: q_idx, msg: format!("sibling mismatch at round {r}") });
                 }
             }
 
@@ -347,19 +286,12 @@ impl FriVerifier {
                 let pair = &query.pairs[r];
                 let next_pair = &query.pairs[r + 1];
 
-                let folded = if i_r & 1 == 0 {
-                    pair[0] + alpha * pair[1]
-                } else {
-                    pair[1] + alpha * pair[0]
-                };
+                let folded = if i_r & 1 == 0 { pair[0] + alpha * pair[1] } else { pair[1] + alpha * pair[0] };
 
                 if folded != next_pair[0] {
                     return Err(FriBiniusError::Query {
                         query: q_idx,
-                        msg: format!(
-                            "fold mismatch at round {r} (i_r={i_r} {})",
-                            if i_r & 1 == 0 { "even" } else { "odd" }
-                        ),
+                        msg: format!("fold mismatch at round {r} (i_r={i_r} {})", if i_r & 1 == 0 { "even" } else { "odd" }),
                     });
                 }
             }
@@ -371,18 +303,11 @@ impl FriVerifier {
             let pair = &query.pairs[last_r];
             let log_last = proof.rounds[last_r].log_len;
             let i_last = i_0 >> (log_len_0 - log_last);
-            let folded = if i_last & 1 == 0 {
-                pair[0] + alpha * pair[1]
-            } else {
-                pair[1] + alpha * pair[0]
-            };
+            let folded = if i_last & 1 == 0 { pair[0] + alpha * pair[1] } else { pair[1] + alpha * pair[0] };
             let log_f = proof.final_poly.len().trailing_zeros() as usize;
             let i_final = i_0 >> (log_len_0 - log_f);
             if folded != proof.final_poly[i_final] {
-                return Err(FriBiniusError::Query {
-                    query: q_idx,
-                    msg: format!("final_poly[{i_final}] mismatch after last fold"),
-                });
+                return Err(FriBiniusError::Query { query: q_idx, msg: format!("final_poly[{i_final}] mismatch after last fold") });
             }
         }
 
@@ -392,12 +317,7 @@ impl FriVerifier {
 
 // ── Helpers ──────────────────────────────────────────────────────
 
-
-fn derive_challenge_from_commitment(
-    round: &FriRoundCommitment,
-    prev: &[Block128],
-    seed: &[u8],
-) -> Block128 {
+fn derive_challenge_from_commitment(round: &FriRoundCommitment, prev: &[Block128], seed: &[u8]) -> Block128 {
     let mut bytes = Vec::new();
     bytes.extend_from_slice(seed);
     bytes.extend_from_slice(&round.root.blk_to_le_bytes());
@@ -433,8 +353,7 @@ fn derive_queries(
         let mut h_bytes = base.clone();
         h_bytes.extend_from_slice(&counter.to_le_bytes());
         let h = blake3::hash(&h_bytes);
-        let candidate =
-            u64::from_le_bytes(h.as_bytes()[..8].try_into().unwrap()) as usize;
+        let candidate = u64::from_le_bytes(h.as_bytes()[..8].try_into().unwrap()) as usize;
         let idx = candidate & mask;
         if !indices.contains(&idx) {
             indices.push(idx);
@@ -509,11 +428,7 @@ mod tests {
 
     #[test]
     fn tampered_final_poly_fails() {
-        let params = FriParams {
-            log_inv_rate: 2,
-            num_queries: 4,
-            pow_bits: 0,
-        };
+        let params = FriParams { log_inv_rate: 2, num_queries: 4, pow_bits: 0 };
         let prover = FriProver::new(params.clone());
         let verifier = FriVerifier::new(params);
         let evs = evals();
@@ -530,10 +445,7 @@ mod tests {
         proof.final_poly[target] = block(999);
 
         let commitment_0 = proof.rounds[0].root;
-        assert!(
-            verifier.verify(commitment_0, &proof, seed).is_err(),
-            "tampered final_poly[{target}] must be caught by query 0",
-        );
+        assert!(verifier.verify(commitment_0, &proof, seed).is_err(), "tampered final_poly[{target}] must be caught by query 0",);
     }
 
     #[test]
@@ -568,11 +480,7 @@ mod tests {
 
     #[test]
     fn grinding_works() {
-        let params = FriParams {
-            log_inv_rate: 2,
-            num_queries: 4,
-            pow_bits: 8,
-        };
+        let params = FriParams { log_inv_rate: 2, num_queries: 4, pow_bits: 8 };
         let prover = FriProver::new(params.clone());
         let verifier = FriVerifier::new(params);
         let evs = evals();

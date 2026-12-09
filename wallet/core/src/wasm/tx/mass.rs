@@ -108,10 +108,16 @@ pub fn calculate_storage_mass(network_id: NetworkIdT, input_values: &NumberArray
     let network_id = NetworkId::try_owned_from(network_id)?;
     let consensus_params = Params::from(network_id);
 
-    let input_values =
-        Array::from(input_values).to_vec().iter().map(|v| RegistryUnitCell::new(1, v.as_f64().unwrap() as u64)).collect::<Vec<RegistryUnitCell>>();
-    let output_values =
-        Array::from(output_values).to_vec().iter().map(|v| RegistryUnitCell::new(1, v.as_f64().unwrap() as u64)).collect::<Vec<RegistryUnitCell>>();
+    let input_values = Array::from(input_values)
+        .to_vec()
+        .iter()
+        .map(|v| RegistryUnitCell::new(1, v.as_f64().unwrap() as u64))
+        .collect::<Vec<RegistryUnitCell>>();
+    let output_values = Array::from(output_values)
+        .to_vec()
+        .iter()
+        .map(|v| RegistryUnitCell::new(1, v.as_f64().unwrap() as u64))
+        .collect::<Vec<RegistryUnitCell>>();
 
     let storage_mass =
         calc_storage_mass(false, input_values.into_iter(), output_values.into_iter(), consensus_params.storage_mass_parameter);

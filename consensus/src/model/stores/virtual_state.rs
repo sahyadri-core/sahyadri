@@ -5,8 +5,8 @@ use arc_swap::ArcSwap;
 use rocksdb::WriteBatch;
 use sahyadri_consensus_core::api::stats::VirtualStateStats;
 use sahyadri_consensus_core::{
-    BlockHashMap, BlockHashSet, HashMapCustomHasher, block::VirtualStateApproxId, coinbase::BlockRewardData,
-    config::genesis::GenesisBlock, tx::TransactionId,
+    BlockHashMap, BlockHashSet, BlueWorkType, HashKTypeMap, HashMapCustomHasher, block::VirtualStateApproxId, blockhash::BlockHashes,
+    coinbase::BlockRewardData, config::genesis::GenesisBlock, tx::TransactionId,
 };
 use sahyadri_database::prelude::{BatchDbWriter, CachedDbItem, DirectDbWriter, StoreResultExt};
 use sahyadri_database::prelude::{CachePolicy, StoreResult};
@@ -15,13 +15,39 @@ use sahyadri_database::registry::DatabaseStorePrefixes;
 use sahyadri_hashes::Hash;
 use serde::{Deserialize, Serialize};
 
-use super::sahyadri_consensus::SahyadriConsensusData;
 use std::collections::HashMap;
+
+/// Ashwa virtual metadata stored in the historical six-field VirtualState slot.
+/// Field order and serde field types intentionally match the retired
+/// six-field consensus slot so existing bincode VirtualState records
+/// remain readable. The final three fields are inert compatibility slots.
+#[derive(Clone, Serialize, Deserialize, Default)]
+pub struct AshwaVirtualStateData {
+    pub dag_score: u64,
+    pub cumulative_work: BlueWorkType,
+    pub chain_parent: Hash,
+    pub canonical_mergeset: BlockHashes,
+    pub retired_mergeset_slot: BlockHashes,
+    pub retired_anticone_slot: HashKTypeMap,
+}
+
+impl AshwaVirtualStateData {
+    pub fn from_ashwa(dag_score: u64, cumulative_work: BlueWorkType, chain_parent: Hash, canonical_mergeset: Vec<Hash>) -> Self {
+        Self {
+            dag_score,
+            cumulative_work,
+            chain_parent,
+            canonical_mergeset: BlockHashes::new(canonical_mergeset),
+            retired_mergeset_slot: BlockHashes::default(),
+            retired_anticone_slot: HashKTypeMap::default(),
+        }
+    }
+}
 
 #[derive(Clone, Serialize, Deserialize, Default)]
 pub struct VirtualState {
     pub parents: Vec<Hash>,
-    pub sahyadri_consensus_data: SahyadriConsensusData,
+    pub ashwa_consensus_data: AshwaVirtualStateData,
     pub daa_score: u64,
     pub bits: u32,
     pub past_median_time: u64,
@@ -41,11 +67,11 @@ impl VirtualState {
         accepted_tx_ids: Vec<TransactionId>,
         mergeset_rewards: BlockHashMap<BlockRewardData>,
         mergeset_non_daa: BlockHashSet,
-        sahyadri_consensus_data: SahyadriConsensusData,
+        ashwa_consensus_data: AshwaVirtualStateData,
     ) -> Self {
         Self {
             parents,
-            sahyadri_consensus_data,
+            ashwa_consensus_data,
             daa_score,
             bits,
             past_median_time,
@@ -56,10 +82,10 @@ impl VirtualState {
         }
     }
 
-    pub fn from_genesis(genesis: &GenesisBlock, sahyadri_consensus_data: SahyadriConsensusData) -> Self {
+    pub fn from_genesis(genesis: &GenesisBlock, ashwa_consensus_data: AshwaVirtualStateData) -> Self {
         Self {
             parents: vec![genesis.hash],
-            sahyadri_consensus_data,
+            ashwa_consensus_data,
             daa_score: genesis.daa_score,
             bits: genesis.bits,
             past_median_time: genesis.timestamp,
@@ -71,7 +97,7 @@ impl VirtualState {
     }
 
     pub fn to_virtual_state_approx_id(&self) -> VirtualStateApproxId {
-        VirtualStateApproxId::new(self.daa_score, self.sahyadri_consensus_data.blue_work, self.sahyadri_consensus_data.selected_parent)
+        VirtualStateApproxId::new(self.daa_score, self.ashwa_consensus_data.cumulative_work, self.ashwa_consensus_data.chain_parent)
     }
 }
 
@@ -187,5 +213,51 @@ impl VirtualStateStore for DbVirtualStateStore {
     fn set(&mut self, state: Arc<VirtualState>) -> StoreResult<()> {
         self.lkg_virtual_state.store(state.clone()); // Keep the LKG cache up-to-date
         self.access.write(DirectDbWriter::new(&self.db), &state)
+    }
+}
+
+#[cfg(test)]
+mod ashwa_virtual_state_serialization_tests {
+    use super::*;
+
+    // Exact historical six-field serialized shape. Keep this
+    // test-local mirror so the runtime store/module can be retired safely.
+    #[derive(Serialize, Deserialize)]
+    struct LegacyVirtualStateSlot {
+        blue_score: u64,
+        blue_work: BlueWorkType,
+        selected_parent: Hash,
+        mergeset_blues: BlockHashes,
+        mergeset_reds: BlockHashes,
+        blues_anticone_sizes: HashKTypeMap,
+    }
+
+    #[test]
+    fn ashwa_virtual_state_slot_keeps_legacy_bincode_layout() {
+        let parent = Hash::from(77u64);
+        let mut old_map = sahyadri_consensus_core::BlockHashMap::default();
+        old_map.insert(parent, 3u16);
+        let work: BlueWorkType = 123u64.into();
+        let legacy = LegacyVirtualStateSlot {
+            blue_score: 9,
+            blue_work: work,
+            selected_parent: parent,
+            mergeset_blues: BlockHashes::new(vec![parent, Hash::from(78u64)]),
+            mergeset_reds: BlockHashes::new(vec![Hash::from(79u64)]),
+            blues_anticone_sizes: HashKTypeMap::new(old_map),
+        };
+        let ashwa = AshwaVirtualStateData {
+            dag_score: 9,
+            cumulative_work: work,
+            chain_parent: parent,
+            canonical_mergeset: BlockHashes::new(vec![parent, Hash::from(78u64)]),
+            retired_mergeset_slot: BlockHashes::new(vec![Hash::from(79u64)]),
+            retired_anticone_slot: HashKTypeMap::new({
+                let mut map = sahyadri_consensus_core::BlockHashMap::default();
+                map.insert(parent, 3u16);
+                map
+            }),
+        };
+        assert_eq!(bincode::serialize(&legacy).unwrap(), bincode::serialize(&ashwa).unwrap());
     }
 }

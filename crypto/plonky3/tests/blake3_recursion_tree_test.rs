@@ -8,18 +8,14 @@
 //! Run time: ~3-5 min. Scale NUM_BLOCKS to 16, 32, 64.
 
 use p3_goldilocks::Goldilocks;
-use p3_uni_stark::Proof;
 use p3_recursion::recursion::RecursionOutput;
+use p3_uni_stark::Proof;
 
 use sahyadri_plonky3::aggregate::{aggregate_pair, verify_root_proof, RecursionConfig};
 use sahyadri_plonky3::aggregate_cross::aggregate_two_batches;
 use sahyadri_plonky3::config::SahyadriStarkConfig;
-use sahyadri_plonky3::sahyadrix_pow::blake3_block::{
-    Blake3BlockAir, blake3_compress_native,
-};
-use sahyadri_plonky3::sahyadrix_pow::blake3_prover::{
-    prove_blake3_block, pack_public_inputs,
-};
+use sahyadri_plonky3::sahyadrix_pow::blake3_block::{blake3_compress_native, Blake3BlockAir};
+use sahyadri_plonky3::sahyadrix_pow::blake3_prover::{pack_public_inputs, prove_blake3_block};
 
 const NUM_BLOCKS: usize = 8;
 
@@ -56,8 +52,7 @@ fn tree_8_blocks() {
     let air = Blake3BlockAir;
     let mut level1: Vec<RecursionOutput<RecursionConfig>> = Vec::with_capacity(NUM_BLOCKS / 2);
     for i in (0..NUM_BLOCKS).step_by(2) {
-        let agg = aggregate_pair(&proofs[i], &pis[i], &proofs[i + 1], &pis[i + 1], &air)
-            .expect("aggregate_pair failed");
+        let agg = aggregate_pair(&proofs[i], &pis[i], &proofs[i + 1], &pis[i + 1], &air).expect("aggregate_pair failed");
         level1.push(agg);
     }
     println!("LEVEL 1: {} RecursionOutput in {:?}", level1.len(), t1.elapsed());
@@ -69,8 +64,7 @@ fn tree_8_blocks() {
         let t = std::time::Instant::now();
         let mut next = Vec::with_capacity(level.len() / 2);
         for pair in level.chunks(2) {
-            let agg = aggregate_two_batches(&pair[0], &pair[1])
-                .expect("aggregate_two_batches failed");
+            let agg = aggregate_two_batches(&pair[0], &pair[1]).expect("aggregate_two_batches failed");
             next.push(agg);
         }
         level = next;

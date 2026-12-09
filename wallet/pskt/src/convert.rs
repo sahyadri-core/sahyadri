@@ -21,7 +21,8 @@ impl TryFrom<Transaction> for Inner {
 impl TryFrom<TransactionInput> for Input {
     type Error = Error;
     fn try_from(input: TransactionInput) -> std::result::Result<Input, Self::Error> {
-        let TransactionInputInner { previous_outpoint, signature_script: _, sequence: _, sig_op_count, registry_unit } = &*input.inner();
+        let TransactionInputInner { previous_outpoint, signature_script: _, sequence: _, sig_op_count, registry_unit } =
+            &*input.inner();
 
         let input = InputBuilder::default()
         .registry_unit_entry(registry_unit.as_ref().ok_or(Error::MissingRegistryUnit)?.into())

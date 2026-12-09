@@ -13,7 +13,7 @@ use sahyadri_consensus_core::{
     network::NetworkType,
     sign::sign,
     subnets::SUBNETWORK_ID_NATIVE,
-    tx::{MutableTransaction, Transaction, TransactionInput, RegistryRef, TransactionOutput, RegistryUnit},
+    tx::{MutableTransaction, RegistryRef, RegistryUnit, Transaction, TransactionInput, TransactionOutput},
 };
 use sahyadri_core::{info, sahyadrid_env::version, time::unix_now, warn};
 use sahyadri_dilithium::{DilithiumKeyPair, generate_keypair, generate_keypair_from_seed};
@@ -178,7 +178,8 @@ async fn main() {
 
     let address_prefix = Prefix::from(args.network);
 
-    let stats = Arc::new(Mutex::new(Stats { num_txs: 0, since: unix_now(), num_registry_units: 0, registry_units_amount: 0, num_outs: 0 }));
+    let stats =
+        Arc::new(Mutex::new(Stats { num_txs: 0, since: unix_now(), num_registry_units: 0, registry_units_amount: 0, num_outs: 0 }));
     let subscription_context = SubscriptionContext::new();
     let rpc_client = GrpcClient::connect_with_args(
         NotificationMode::Direct,
@@ -475,8 +476,14 @@ async fn maybe_send_tx(
 
     let selected_registry_units_groups = (0..txs_to_send)
         .map(|_| {
-            let (selected_registry_units, selected_amount) =
-                select_registry_units(registry_units, DEFAULT_SEND_AMOUNT, num_outs, maximize_inputs, next_available_registry_unit_index, tx_config);
+            let (selected_registry_units, selected_amount) = select_registry_units(
+                registry_units,
+                DEFAULT_SEND_AMOUNT,
+                num_outs,
+                maximize_inputs,
+                next_available_registry_unit_index,
+                tx_config,
+            );
             if selected_amount == 0 {
                 return None;
             }
@@ -511,7 +518,11 @@ async fn maybe_send_tx(
                     tx_config.payload_size,
                 );
 
-                return Some((tx, selected_registry_units.len(), selected_registry_units.into_iter().map(|(_, entry)| entry.amount).sum::<u64>()));
+                return Some((
+                    tx,
+                    selected_registry_units.len(),
+                    selected_registry_units.into_iter().map(|(_, entry)| entry.amount).sum::<u64>(),
+                ));
             }
 
             None

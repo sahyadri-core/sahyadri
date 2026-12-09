@@ -402,9 +402,9 @@ impl RpcTransactionVerbosity {
     }
 
     pub fn requires_populated_transaction(&self) -> bool {
-        self.input_verbosity
-            .as_ref()
-            .is_some_and(|active| active.verbose_data_verbosity.as_ref().is_some_and(|active| active.registry_unit_entry_verbosity.is_some()))
+        self.input_verbosity.as_ref().is_some_and(|active| {
+            active.verbose_data_verbosity.as_ref().is_some_and(|active| active.registry_unit_entry_verbosity.is_some())
+        })
     }
 
     pub fn requires_block_hash(&self) -> bool {

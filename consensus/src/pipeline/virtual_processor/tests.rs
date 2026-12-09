@@ -236,7 +236,9 @@ async fn double_search_disqualified_test() {
         .skip_proof_of_work()
         .edit_consensus_params(|p| {
             p.max_block_parents = 4;
-            p.mergeset_size_limit = 10;
+            // The two state-invalid branches contain 30 + 20 blocks.
+            // Ashwa must be allowed to merge their complete ORDER-DAG set.
+            p.mergeset_size_limit = 64;
             p.min_difficulty_window_size = p.difficulty_window_size;
         })
         .build();
@@ -287,6 +289,8 @@ async fn double_search_disqualified_test() {
         BlockHashSet::from_iter([sink, disqualified_tip_1, disqualified_tip_2]),
         BlockHashSet::from_iter(ctx.consensus.get_tips().into_iter())
     );
+    // Keep state-invalid branches as DAG tips until they can be merged
+    // without replacing the validated chain parent.
     assert!(!ctx.consensus.get_virtual_parents().contains(&disqualified_tip_1));
     assert!(!ctx.consensus.get_virtual_parents().contains(&disqualified_tip_2));
 

@@ -12,17 +12,14 @@ use p3_binary_pcs::{BinaryPcs, BinaryPcsConfig, BinaryPcsParams, GroupedCodeword
 use p3_matrix::dense::RowMajorMatrix;
 use p3_multi_stark::config::MultiStarkConfig;
 use p3_multi_stark::{
-    prove, setup, verify, ProverInstance, ProverInstances,
-    VerifierInstance, VerifierInstances,
+    ProverInstance, ProverInstances, VerifierInstance, VerifierInstances, prove, setup, verify,
 };
 use p3_poseidon2b::{generate_poseidon2b_trace, poseidon2b_permutation, trace::WIDTH as P2B_WIDTH};
+use p3_recursion::frost_gkr::combined_air::{COMBINED_PUBLIC, COMBINED_WIDTH, CombinedAir};
 use p3_sumcheck::layout::{Layout, SuffixProver, Table};
 use p3_test_utils::binary_field_params::blake3;
 use sahyadri_fri_binius::merkle::MerkleTree;
 use sahyadri_fri_binius::poseidon2b_compression::MERKLE_DOMAIN;
-use p3_recursion::frost_gkr::combined_air::{
-    CombinedAir, COMBINED_WIDTH, COMBINED_PUBLIC,
-};
 
 type F = BinaryField128;
 type E = BinaryField128;
@@ -32,7 +29,9 @@ type M = GroupedCodewordMmcs<Tree>;
 type ME = GroupedCodewordMmcs<RoundTree>;
 type Ch = blake3::LevelChallenger<F>;
 
-fn blk(n: u128) -> F { F::from_le_bytes(n.to_le_bytes()) }
+fn blk(n: u128) -> F {
+    F::from_le_bytes(n.to_le_bytes())
+}
 
 // MerklePathAir column layout (from sahyadri-fri-binius)
 const MP_CURR: usize = 0;
@@ -41,25 +40,39 @@ const MP_NEXT: usize = 2;
 const MP_SEL: usize = 3;
 
 const MERKLE_DEPTH: usize = 16;
-const MP_LOG_HEIGHT: usize = 4;  // log2(8)
+const MP_LOG_HEIGHT: usize = 4; // log2(8)
 const P2B_LOG_HEIGHT: usize = 2; // 4 rows per P2b trace
 
-struct Cfg { pcs: BinaryPcs<F, E, M, ME> }
+struct Cfg {
+    pcs: BinaryPcs<F, E, M, ME>,
+}
 
 impl MultiStarkConfig for Cfg {
-    type Val = F; type Challenge = E; type Challenger = Ch;
+    type Val = F;
+    type Challenge = E;
+    type Challenger = Ch;
     type Pcs = BinaryPcs<F, E, M, ME>;
-    fn pcs(&self) -> &Self::Pcs { &self.pcs }
-    fn min_num_variables(&self) -> usize { 1 }
+    fn pcs(&self) -> &Self::Pcs {
+        &self.pcs
+    }
+    fn min_num_variables(&self) -> usize {
+        1
+    }
     fn build_witness(&self, tables: Vec<Table<F>>) -> p3_sumcheck::layout::Witness<F> {
         SuffixProver::<F, E>::new_witness(tables, 0)
     }
-    fn committed_table<'a>(&self, data: &'a p3_binary_pcs::BinaryPcsProverData<F, E, M>, index: usize) -> &'a Table<F> {
+    fn committed_table<'a>(
+        &self,
+        data: &'a p3_binary_pcs::BinaryPcsProverData<F, E, M>,
+        index: usize,
+    ) -> &'a Table<F> {
         data.table(index)
     }
 }
 
-fn make_ch() -> Ch { Ch::from_hasher(vec![], blake3::byte_hash()) }
+fn make_ch() -> Ch {
+    Ch::from_hasher(vec![], blake3::byte_hash())
+}
 
 /// Build a MerklePath trace (4 levels, depth 4) padded to COMBINED_WIDTH.
 /// Also returns 4 Poseidon2b trace instances (one per level, 4 rows each).
@@ -67,10 +80,10 @@ fn build_traces(
     tree: &MerkleTree,
     leaf_idx: usize,
 ) -> (
-    RowMajorMatrix<F>,             // MerklePath trace (4 × 1024)
-    Vec<Vec<F>>,                    // Poseidon2b public (4 × 8)
-    Vec<RowMajorMatrix<F>>,         // Poseidon2b traces (4 × [4 × 1024])
-    Vec<F>,                         // MerklePath public (8)
+    RowMajorMatrix<F>,      // MerklePath trace (4 × 1024)
+    Vec<Vec<F>>,            // Poseidon2b public (4 × 8)
+    Vec<RowMajorMatrix<F>>, // Poseidon2b traces (4 × [4 × 1024])
+    Vec<F>,                 // MerklePath public (8)
 ) {
     let depth = tree.depth();
     assert_eq!(depth, MERKLE_DEPTH);
@@ -126,8 +139,14 @@ fn build_traces(
 
         // Public: [state_in_0..3, state_out_0..3]
         let public = vec![
-            state_in[0], state_in[1], state_in[2], state_in[3],
-            state_out[0], state_out[1], state_out[2], state_out[3],
+            state_in[0],
+            state_in[1],
+            state_in[2],
+            state_in[3],
+            state_out[0],
+            state_out[1],
+            state_out[2],
+            state_out[3],
         ];
         p2b_publics.push(public);
 
@@ -147,21 +166,32 @@ fn build_config() -> Cfg {
     let p2b_cells = MERKLE_DEPTH * 4 * COMBINED_WIDTH;
     let total_cells = mp_cells + p2b_cells;
     let arity = total_cells.next_power_of_two().trailing_zeros() as usize;
-    println!("build_config: mp_cells={}, p2b_cells={}, total={}, arity={}",
-        mp_cells, p2b_cells, total_cells, arity);
+    println!(
+        "build_config: mp_cells={}, p2b_cells={}, total={}, arity={}",
+        mp_cells, p2b_cells, total_cells, arity
+    );
     let cfg = BinaryPcsConfig::try_new::<F, E>(
         arity,
-        BinaryPcsParams { log_inv_rate: 2, pow_bits: 0, security_level: 40 },
-    ).unwrap();
+        BinaryPcsParams {
+            log_inv_rate: 2,
+            pow_bits: 0,
+            security_level: 40,
+        },
+    )
+    .unwrap();
     let mmcs = Tree::new(
         blake3::FieldHash::new(blake3::byte_hash()),
-        blake3::Compress::new(blake3::byte_hash()), 0,
+        blake3::Compress::new(blake3::byte_hash()),
+        0,
     );
     let round = RoundTree::new(
         blake3::FieldHash::new(blake3::byte_hash()),
-        blake3::Compress::new(blake3::byte_hash()), 0,
+        blake3::Compress::new(blake3::byte_hash()),
+        0,
     );
-    Cfg { pcs: BinaryPcs::new(cfg, M::new(mmcs, 8), ME::for_folding(round, &cfg)).unwrap() }
+    Cfg {
+        pcs: BinaryPcs::new(cfg, M::new(mmcs, 8), ME::for_folding(round, &cfg)).unwrap(),
+    }
 }
 
 fn make_airs() -> Vec<CombinedAir> {
@@ -195,22 +225,24 @@ fn depth16_prove_verify() {
     // 5. Prover instances
     let mut instances = Vec::with_capacity(1 + MERKLE_DEPTH);
     instances.push(ProverInstance::new(
-        &airs[0], Table::new(mp_trace.transpose()), &pk, &mp_public,
+        &airs[0],
+        Table::new(mp_trace.transpose()),
+        &pk,
+        &mp_public,
     ));
     for i in 0..MERKLE_DEPTH {
         instances.push(ProverInstance::new(
-            &airs[i + 1], Table::new(p2b_traces[i].transpose()), &pk, &p2b_publics[i],
+            &airs[i + 1],
+            Table::new(p2b_traces[i].transpose()),
+            &pk,
+            &p2b_publics[i],
         ));
     }
 
     // 6. Prove
     let mut ch_prove = make_ch();
-    let proof = prove(
-        &config,
-        ProverInstances::new(instances),
-        0,
-        &mut ch_prove,
-    ).expect("combined prove should succeed");
+    let proof = prove(&config, ProverInstances::new(instances), 0, &mut ch_prove)
+        .expect("combined prove should succeed");
     println!("PROVE OK, size ~{} B", core::mem::size_of_val(&proof));
     if let Ok(bytes) = postcard::to_allocvec(&proof) {
         println!("PROOF SERIALIZED: {} B (postcard)", bytes.len());
@@ -218,13 +250,29 @@ fn depth16_prove_verify() {
 
     // 7. Verify
     let mut vi = Vec::with_capacity(1 + MERKLE_DEPTH);
-    vi.push(VerifierInstance::new(&airs[0], &vk, MP_LOG_HEIGHT, &mp_public));
+    vi.push(VerifierInstance::new(
+        &airs[0],
+        &vk,
+        MP_LOG_HEIGHT,
+        &mp_public,
+    ));
     for i in 0..MERKLE_DEPTH {
-        vi.push(VerifierInstance::new(&airs[i + 1], &vk, P2B_LOG_HEIGHT, &p2b_publics[i]));
+        vi.push(VerifierInstance::new(
+            &airs[i + 1],
+            &vk,
+            P2B_LOG_HEIGHT,
+            &p2b_publics[i],
+        ));
     }
     let mut ch_verify = make_ch();
-    verify(&config, VerifierInstances::new(vi), &proof, 0, &mut ch_verify)
-        .expect("combined verify should succeed");
+    verify(
+        &config,
+        VerifierInstances::new(vi),
+        &proof,
+        0,
+        &mut ch_verify,
+    )
+    .expect("combined verify should succeed");
     println!("VERIFY OK — bus balance held");
 }
 
@@ -250,11 +298,17 @@ fn depth16_tamper_rejected() {
 
     let mut instances = Vec::with_capacity(1 + MERKLE_DEPTH);
     instances.push(ProverInstance::new(
-        &airs[0], Table::new(mp_trace.transpose()), &pk, &mp_public,
+        &airs[0],
+        Table::new(mp_trace.transpose()),
+        &pk,
+        &mp_public,
     ));
     for i in 0..MERKLE_DEPTH {
         instances.push(ProverInstance::new(
-            &airs[i + 1], Table::new(p2b_traces[i].transpose()), &pk, &p2b_publics[i],
+            &airs[i + 1],
+            Table::new(p2b_traces[i].transpose()),
+            &pk,
+            &p2b_publics[i],
         ));
     }
 
@@ -266,14 +320,32 @@ fn depth16_tamper_rejected() {
     match prove_result {
         Ok(Ok(proof)) => {
             let mut vi = Vec::with_capacity(1 + MERKLE_DEPTH);
-            vi.push(VerifierInstance::new(&airs[0], &vk, MP_LOG_HEIGHT, &mp_public));
+            vi.push(VerifierInstance::new(
+                &airs[0],
+                &vk,
+                MP_LOG_HEIGHT,
+                &mp_public,
+            ));
             for i in 0..MERKLE_DEPTH {
-                vi.push(VerifierInstance::new(&airs[i + 1], &vk, P2B_LOG_HEIGHT, &p2b_publics[i]));
+                vi.push(VerifierInstance::new(
+                    &airs[i + 1],
+                    &vk,
+                    P2B_LOG_HEIGHT,
+                    &p2b_publics[i],
+                ));
             }
             let mut ch_verify = make_ch();
-            let verify_result = verify(&config, VerifierInstances::new(vi), &proof, 0, &mut ch_verify);
-            assert!(verify_result.is_err(),
-                "tampered Merkle path must fail verify (bus unbalanced)");
+            let verify_result = verify(
+                &config,
+                VerifierInstances::new(vi),
+                &proof,
+                0,
+                &mut ch_verify,
+            );
+            assert!(
+                verify_result.is_err(),
+                "tampered Merkle path must fail verify (bus unbalanced)"
+            );
             println!("PASS: tampered Merkle path → verify rejected");
         }
         Ok(Err(_)) | Err(_) => {

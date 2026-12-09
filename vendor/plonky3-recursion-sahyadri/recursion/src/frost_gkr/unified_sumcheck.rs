@@ -33,27 +33,27 @@
 //! tables, no FFT). With six public inner products this is ~200K
 //! Block128 multiplications in total for the verifier.
 
-use alloc::vec;
-use alloc::vec::Vec;
+use crate::frost_gkr::core::TowerField;
 use crate::frost_gkr::core::hardware::{
     clmul_gcm, flat_to_tower_u128, square_flat_u128, tower_to_flat_u128,
 };
 use crate::frost_gkr::core::mle::eq::eq_ind;
 use crate::frost_gkr::core::mle::evaluate::evaluate_slice;
 use crate::frost_gkr::core::mle::fold::fold_highest_var_inplace;
+use crate::frost_gkr::core::native::permutation::STATE_SIZE;
 use crate::frost_gkr::core::packed::pow7::{pow7_block128, pow7_flat_block128};
 use crate::frost_gkr::core::sumcheck::RoundPolynomial;
-use crate::frost_gkr::core::transcript::FiatShamir;
 use crate::frost_gkr::core::tower::Block128;
-use crate::frost_gkr::core::TowerField;
-use crate::frost_gkr::core::native::permutation::STATE_SIZE;
+use crate::frost_gkr::core::transcript::FiatShamir;
+use alloc::vec;
+use alloc::vec::Vec;
 
 use crate::frost_gkr::shift::{
     build_mds_lane_table, build_rc_table, build_sigma_table, build_u_table, permute_by_dec,
     project_lane,
 };
 use crate::frost_gkr::unified_mle::{
-    UnifiedMle, N_LANE_VARS, N_ROUND_VARS, N_SLOT_VARS, N_UNIFIED_CELLS, N_UNIFIED_VARS,
+    N_LANE_VARS, N_ROUND_VARS, N_SLOT_VARS, N_UNIFIED_CELLS, N_UNIFIED_VARS, UnifiedMle,
 };
 
 // Bit layout: `elem:2 | round:7 | slot:6` (low → high). Slices over
@@ -1358,4 +1358,3 @@ fn compute_shift_round_polynomial_flat(
         core::array::from_fn(|k| Block128::from(flat_to_tower_u128(evals[k])));
     RoundPolynomial::from_evals(&evals_tower)
 }
-

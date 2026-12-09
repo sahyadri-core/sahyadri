@@ -1,5 +1,5 @@
 use crate::mempool::tx::{Priority, RbfPolicy};
-use sahyadri_consensus_core::tx::{MutableTransaction, Transaction, TransactionId, RegistryRef};
+use sahyadri_consensus_core::tx::{MutableTransaction, RegistryRef, Transaction, TransactionId};
 use sahyadri_mining_errors::mempool::RuleError;
 use std::{
     fmt::{Display, Formatter},

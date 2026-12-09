@@ -23,10 +23,10 @@
 //! at 2 lanes × 64-bit output. Matches the security level of blake3 for
 //! Merkle composition (both 128-bit).
 
-use p3_binary_field::BinaryField128 as F;
-use p3_poseidon2b::poseidon2b_permutation;
 use crate::poseidon2b_compression::MERKLE_DOMAIN;
+use p3_binary_field::BinaryField128 as F;
 use p3_field::PrimeCharacteristicRing;
+use p3_poseidon2b::poseidon2b_permutation;
 
 pub type Digest = [F; 2];
 
@@ -52,13 +52,13 @@ fn hash_leaf(value: F) -> Digest {
 pub struct Poseidon2bMmcs;
 
 impl Poseidon2bMmcs {
-    pub fn new() -> Self { Self }
+    pub fn new() -> Self {
+        Self
+    }
 
     pub fn commit(leaves: &[F]) -> (Digest, Vec<Digest>) {
         let n = leaves.len().next_power_of_two();
-        let mut level: Vec<Digest> = (0..n)
-            .map(|i| hash_leaf(leaves.get(i).copied().unwrap_or(F::ZERO)))
-            .collect();
+        let mut level: Vec<Digest> = (0..n).map(|i| hash_leaf(leaves.get(i).copied().unwrap_or(F::ZERO))).collect();
 
         let mut tree = level.clone();
         while level.len() > 1 {

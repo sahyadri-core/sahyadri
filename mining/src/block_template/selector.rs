@@ -264,7 +264,7 @@ mod tests {
         constants::{KANA_PER_SAHYADRI, MAX_TX_IN_SEQUENCE_NUM, TX_VERSION},
         mass::transaction_estimated_serialized_size,
         subnets::SUBNETWORK_ID_NATIVE,
-        tx::{Transaction, TransactionId, TransactionInput, RegistryRef, TransactionOutput},
+        tx::{RegistryRef, Transaction, TransactionId, TransactionInput, TransactionOutput},
     };
     use sahyadri_txscript::{pay_to_script_hash_signature_script, test_helpers::op_true_script};
     use std::{collections::HashSet, sync::Arc};

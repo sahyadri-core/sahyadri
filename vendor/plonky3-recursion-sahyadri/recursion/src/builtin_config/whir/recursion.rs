@@ -11,6 +11,8 @@ use p3_uni_stark::StarkGenericConfig;
 
 use super::{BabyBearD4Poseidon2WhirConfig, KoalaBearD4Poseidon2WhirConfig, WhirMmcs};
 use crate::backend::whir::WhirRecursionConfig;
+use crate::builtin_config::GoldilocksD2Poseidon2WhirConfig;
+use crate::builtin_config::fixed_goldilocks_poseidon2_16;
 use crate::generation::OpeningTranscript;
 use crate::pcs::fri::MerkleCapTargets;
 use crate::pcs::set_whir_mmcs_private_data;
@@ -23,9 +25,6 @@ use crate::traits::RecursiveAir;
 use crate::{Poseidon2Config, VerificationError};
 use p3_goldilocks::{Goldilocks, Poseidon2Goldilocks};
 use p3_poseidon2_circuit_air::GoldilocksD2Width16;
-use crate::builtin_config::GoldilocksD2Poseidon2WhirConfig;
-use crate::builtin_config::fixed_goldilocks_poseidon2_16;
-
 
 macro_rules! whir_recursion_config {
     ($config:ty, $field:ty, $challenge:ty, $perm:ty, $air:ty, $perm_factory:path, $poseidon:expr) => {
@@ -144,4 +143,3 @@ whir_recursion_config!(
     fixed_goldilocks_poseidon2_16,
     Poseidon2Config::GOLDILOCKS_D2_W16
 );
-

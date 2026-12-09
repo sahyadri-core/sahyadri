@@ -128,8 +128,10 @@ impl Pskb {
                             return Ok(());
                         }
 
-                        let references: Vec<(RegistryUnit, RegistryRef)> =
-                            spend_registry_units.iter().map(|entry| (entry.registry_unit_entry.clone().into(), entry.outpoint.into())).collect();
+                        let references: Vec<(RegistryUnit, RegistryRef)> = spend_registry_units
+                            .iter()
+                            .map(|entry| (entry.registry_unit_entry.clone().into(), entry.outpoint.into()))
+                            .collect();
 
                         let total_locked_kana: u64 = spend_registry_units.iter().map(|entry| entry.registry_unit_entry.amount).sum();
 

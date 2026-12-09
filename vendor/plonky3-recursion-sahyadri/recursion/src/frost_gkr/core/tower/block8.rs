@@ -5,10 +5,12 @@
 
 //! GF(2^8) — AES polynomial: x^8 + x^4 + x^3 + x + 1 (0x11B)
 
-use crate::frost_gkr::core::tower::{Bit};
-use crate::frost_gkr::core::{CanonicalDeserialize, CanonicalSerialize, SerializationError, TowerField};
-use serde::{Deserialize, Serialize};
+use crate::frost_gkr::core::tower::Bit;
+use crate::frost_gkr::core::{
+    CanonicalDeserialize, CanonicalSerialize, SerializationError, TowerField,
+};
 use core::ops::{Add, AddAssign, Mul, MulAssign, Sub, SubAssign};
+use serde::{Deserialize, Serialize};
 
 #[derive(Copy, Clone, Default, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[repr(transparent)]
@@ -237,4 +239,3 @@ impl From<Bit> for Block8 {
         Self(val.0)
     }
 }
-

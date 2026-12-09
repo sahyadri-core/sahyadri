@@ -37,9 +37,7 @@ use crate::config::SahyadriStarkConfig;
 #[derive(Debug)]
 pub enum BridgeError {
     /// Poseidon2bMmcs ↔ MerkleTreeMmcs incompatibility (Phase 2b-2b pending).
-    MmcsIncompatible {
-        detail: &'static str,
-    },
+    MmcsIncompatible { detail: &'static str },
     /// Binary proof malformed.
     InvalidProof(String),
     /// Recursive layer setup failed.
@@ -94,9 +92,7 @@ pub fn verify_goldilocks_wrapped(
     _proof: &RecursionOutput<SahyadriStarkConfig>,
     _public_inputs: &[Vec<BinaryField128>],
 ) -> Result<(), BridgeError> {
-    Err(BridgeError::MmcsIncompatible {
-        detail: "verify path pending Phase 2b-2b (Poseidon2b MMCS adapter)",
-    })
+    Err(BridgeError::MmcsIncompatible { detail: "verify path pending Phase 2b-2b (Poseidon2b MMCS adapter)" })
 }
 
 #[cfg(test)]

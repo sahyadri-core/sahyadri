@@ -21,12 +21,7 @@ fn make_input(seed: u8) -> SmtTraceInput {
     key[0] = seed;
     let mut value = [0u8; 32];
     value[0] = seed.wrapping_mul(7);
-    SmtTraceInput {
-        siblings: vec![],
-        key,
-        value,
-        is_absent: false,
-    }
+    SmtTraceInput { siblings: vec![], key, value, is_absent: false }
 }
 
 /// Produce a "block proof" by aggregating two SMT proofs.
@@ -35,19 +30,9 @@ fn produce_block_proof(seed_a: u8, seed_b: u8) -> Result<ChainProofBlob, Aggrega
     let smt_a = prove_smt_state(&config, &make_input(seed_a));
     let smt_b = prove_smt_state(&config, &make_input(seed_b));
 
-    let out = aggregate_pair(
-        &smt_a.proof,
-        &smt_a.public.to_vec(),
-        &smt_b.proof,
-        &smt_b.public.to_vec(),
-        &SmtAir,
-    )?;
+    let out = aggregate_pair(&smt_a.proof, &smt_a.public.to_vec(), &smt_b.proof, &smt_b.public.to_vec(), &SmtAir)?;
 
-    Ok(ChainProofBlob {
-        proof: out.0,
-        chain_depth: 1,
-        chain_commitment: [seed_a; 32],
-    })
+    Ok(ChainProofBlob { proof: out.0, chain_depth: 1, chain_commitment: [seed_a; 32] })
 }
 
 /// Run a continuous chain of `n` blocks.
@@ -63,19 +48,10 @@ fn run_continuous_chain(n: u8) -> (ChainProofBlob, usize, f64) {
     // Blocks 2..=n: extend the chain
     for block_idx in 2..=n {
         let t = Instant::now();
-        let txs = produce_block_proof(
-            block_idx.wrapping_mul(2),
-            block_idx.wrapping_mul(2).wrapping_add(1),
-        )
-        .expect("txs");
+        let txs = produce_block_proof(block_idx.wrapping_mul(2), block_idx.wrapping_mul(2).wrapping_add(1)).expect("txs");
 
         chain = aggregate_two_chain_blobs(&chain, &txs).expect("aggregate chain");
-        println!(
-            "  Block {} chained in {:.2}s (chain_depth={})",
-            block_idx,
-            t.elapsed().as_secs_f64(),
-            chain.chain_depth,
-        );
+        println!("  Block {} chained in {:.2}s (chain_depth={})", block_idx, t.elapsed().as_secs_f64(), chain.chain_depth,);
     }
 
     // Serialize final chain proof
@@ -90,11 +66,7 @@ fn run_continuous_chain(n: u8) -> (ChainProofBlob, usize, f64) {
     println!("  Verify time: {:.2} ms", verify_ms);
 
     // Chain depth must equal N
-    assert_eq!(
-        chain.chain_depth, n as u32,
-        "chain_depth should equal block count N={}",
-        n
-    );
+    assert_eq!(chain.chain_depth, n as u32, "chain_depth should equal block count N={}", n);
 
     (chain, bytes.len(), verify_ms)
 }
@@ -134,19 +106,11 @@ fn continuous_chain_size_and_time_constant() {
 
     let size_ratio = size_5 as f64 / size_2 as f64;
     println!("\n  Size ratio (N=5 / N=2): {:.3}", size_ratio);
-    assert!(
-        size_ratio < 1.20,
-        "size should be roughly constant, got ratio {:.3}",
-        size_ratio
-    );
+    assert!(size_ratio < 1.20, "size should be roughly constant, got ratio {:.3}", size_ratio);
 
     let time_ratio = verify_5 / verify_2;
     println!("  Time ratio (N=5 / N=2): {:.3}", time_ratio);
-    assert!(
-        time_ratio < 2.5,
-        "verify time should be roughly constant, got ratio {:.3}",
-        time_ratio
-    );
+    assert!(time_ratio < 2.5, "verify time should be roughly constant, got ratio {:.3}", time_ratio);
 
     assert_eq!(chain_2.chain_depth, 2, "chain_2 depth should be 2");
     assert_eq!(chain_5.chain_depth, 5, "chain_5 depth should be 5");
@@ -158,10 +122,7 @@ fn chain_commitments_differ_across_blocks() {
     let block1 = produce_block_proof(1, 2).expect("block 1");
     let block2 = produce_block_proof(3, 4).expect("block 2");
 
-    assert_ne!(
-        block1.chain_commitment, block2.chain_commitment,
-        "each block should have distinct chain_commitment"
-    );
+    assert_ne!(block1.chain_commitment, block2.chain_commitment, "each block should have distinct chain_commitment");
 }
 
 // ═══════════════════════════════════════════════════════════════

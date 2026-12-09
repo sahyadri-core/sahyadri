@@ -149,6 +149,7 @@ impl From<Version> for ScriptClass {
             Version::PubKeyECDSA => ScriptClass::PubKeyECDSA,
             Version::ScriptHash => ScriptClass::ScriptHash,
             Version::PubKeyDilithium => ScriptClass::PubKeyDilithium,
+            Version::SignaturelessStark => ScriptClass::PubKey,
         }
     }
 }
@@ -213,5 +214,29 @@ mod tests {
             let script_public_key = ScriptPublicKey::new(test.version, ScriptVec::from_iter(test.script.iter().copied()));
             assert_eq!(test.class, ScriptClass::from_script(&script_public_key), "{} wrong script class", test.name);
         }
+    }
+}
+
+#[cfg(test)]
+mod signatureless_stark_script_class_tests {
+    use super::*;
+
+    #[test]
+    fn signatureless_stark_uses_standard_32_byte_pubkey_script_class() {
+        let class = ScriptClass::from(Version::SignaturelessStark);
+
+        // Signatureless authorization changes the transaction authorization
+        // mechanism, not the 32-byte address-to-account script namespace.
+        assert_eq!(class, ScriptClass::PubKey);
+
+        // Consensus' Signatureless STARK account script uses version zero.
+        assert_eq!(class.version(), 0);
+
+        let mut script = Vec::with_capacity(34);
+        script.push(0x20); // OP_DATA_32
+        script.extend_from_slice(&[0x5a; 32]);
+        script.push(0xac); // OP_CHECKSIG
+
+        assert!(ScriptClass::is_pay_to_pubkey(&script));
     }
 }

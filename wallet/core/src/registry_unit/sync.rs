@@ -211,7 +211,8 @@ impl Default for StateObserver {
             ibd_headers: Regex::new(r"IBD: Processed (\d+) block headers \((\d+)%\)").unwrap(),
             ibd_blocks: Regex::new(r"IBD: Processed (\d+) blocks \((\d+)%\)").unwrap(),
             registry_unit_resync: Regex::new(r"Resyncing the registry_unitindex...").unwrap(),
-            registry_unit_sync: Regex::new(r"Received (\d+) REGISTRY_UNIT set chunks so far, totaling in (\d+) REGISTRY_UNITs").unwrap(),
+            registry_unit_sync: Regex::new(r"Received (\d+) REGISTRY_UNIT set chunks so far, totaling in (\d+) REGISTRY_UNITs")
+                .unwrap(),
             trust_blocks: Regex::new(r"Processed (\d) trusted blocks in the last .* (total (\d))").unwrap(),
             // accepted_block: Regex::new(r"Accepted block .* via").unwrap(),
         }

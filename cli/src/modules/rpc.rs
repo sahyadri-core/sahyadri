@@ -285,8 +285,12 @@ impl Rpc {
 
                 let accepting_block_daa_score = argv.remove(0).parse::<u64>()?;
 
-                let result =
-                    rpc.get_registry_unit_return_address_call(None, GetRegistryUnitReturnAddressRequest { txid, accepting_block_daa_score }).await?;
+                let result = rpc
+                    .get_registry_unit_return_address_call(
+                        None,
+                        GetRegistryUnitReturnAddressRequest { txid, accepting_block_daa_score },
+                    )
+                    .await?;
 
                 self.println(&ctx, result);
             }

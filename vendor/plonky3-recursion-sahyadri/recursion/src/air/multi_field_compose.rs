@@ -39,8 +39,7 @@ pub fn compose(
     blake3: &Blake3GoldilocksProof,
     poseidon2b: &Poseidon2bBinaryProof,
 ) -> MultiFieldWrapperProof {
-    let wrapper_commitment =
-        bind_commitments(blake3.commitment, poseidon2b.commitment);
+    let wrapper_commitment = bind_commitments(blake3.commitment, poseidon2b.commitment);
     MultiFieldWrapperProof {
         blake3_commitment: blake3.commitment,
         poseidon2b_commitment: poseidon2b.commitment,
@@ -88,8 +87,12 @@ pub const MF_PUBLIC: usize = 3; // a, b, wrapper
 pub struct MultiFieldBindAir;
 
 impl<F> BaseAir<F> for MultiFieldBindAir {
-    fn width(&self) -> usize { MF_WIDTH }
-    fn num_public_values(&self) -> usize { MF_PUBLIC }
+    fn width(&self) -> usize {
+        MF_WIDTH
+    }
+    fn num_public_values(&self) -> usize {
+        MF_PUBLIC
+    }
 }
 
 impl<AB: AirBuilder<F = BinaryField128>> Air<AB> for MultiFieldBindAir {
@@ -98,8 +101,7 @@ impl<AB: AirBuilder<F = BinaryField128>> Air<AB> for MultiFieldBindAir {
             let main = b.main();
             main.current_slice().iter().map(|v| (*v).into()).collect()
         };
-        let public: Vec<AB::Expr> =
-            b.public_values().iter().map(|v| (*v).into()).collect();
+        let public: Vec<AB::Expr> = b.public_values().iter().map(|v| (*v).into()).collect();
 
         let a_pub = public[0].clone();
         let b_pub = public[1].clone();
@@ -137,19 +139,27 @@ impl<AB: AirBuilder<F = BinaryField128>> Air<AB> for MultiFieldBindAir {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use p3_air::{check_constraints, BaseAir};
+    use p3_air::{BaseAir, check_constraints};
     use p3_matrix::dense::RowMajorMatrix;
 
-    fn b128(v: u128) -> Block128 { Block128(v) }
+    fn b128(v: u128) -> Block128 {
+        Block128(v)
+    }
     fn fe(v: u128) -> BinaryField128 {
         BinaryField128::from_le_bytes(v.to_le_bytes())
     }
 
     fn mock_blake3(seed: u128) -> Blake3GoldilocksProof {
-        Blake3GoldilocksProof { bytes: alloc::vec![0u8; 64], commitment: b128(seed) }
+        Blake3GoldilocksProof {
+            bytes: alloc::vec![0u8; 64],
+            commitment: b128(seed),
+        }
     }
     fn mock_poseidon2b(seed: u128) -> Poseidon2bBinaryProof {
-        Poseidon2bBinaryProof { bytes: alloc::vec![0u8; 32], commitment: b128(seed) }
+        Poseidon2bBinaryProof {
+            bytes: alloc::vec![0u8; 32],
+            commitment: b128(seed),
+        }
     }
 
     #[test]
@@ -192,8 +202,14 @@ mod tests {
 
     #[test]
     fn air_width_and_public_counts() {
-        assert_eq!(<MultiFieldBindAir as BaseAir<BinaryField128>>::width(&MultiFieldBindAir), MF_WIDTH);
-        assert_eq!(<MultiFieldBindAir as BaseAir<BinaryField128>>::num_public_values(&MultiFieldBindAir), MF_PUBLIC);
+        assert_eq!(
+            <MultiFieldBindAir as BaseAir<BinaryField128>>::width(&MultiFieldBindAir),
+            MF_WIDTH
+        );
+        assert_eq!(
+            <MultiFieldBindAir as BaseAir<BinaryField128>>::num_public_values(&MultiFieldBindAir),
+            MF_PUBLIC
+        );
     }
 
     #[test]

@@ -5,10 +5,12 @@
 
 //! GF(2^128) — the anchor field. Quadratic extension of GF(2^64).
 
-use crate::frost_gkr::core::tower::{Bit, Block16, Block32, Block64, Block8};
-use crate::frost_gkr::core::{CanonicalDeserialize, CanonicalSerialize, SerializationError, TowerField};
-use serde::{Deserialize, Serialize};
+use crate::frost_gkr::core::tower::{Bit, Block8, Block16, Block32, Block64};
+use crate::frost_gkr::core::{
+    CanonicalDeserialize, CanonicalSerialize, SerializationError, TowerField,
+};
 use core::ops::{Add, AddAssign, Mul, MulAssign, Sub, SubAssign};
+use serde::{Deserialize, Serialize};
 
 #[derive(Copy, Clone, Default, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[repr(transparent)]
@@ -196,4 +198,3 @@ impl From<Block64> for Block128 {
         Self(val.0 as u128)
     }
 }
-

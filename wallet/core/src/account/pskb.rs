@@ -12,7 +12,7 @@ use sahyadri_bip32::{DerivationPath, KeyFingerprint, PrivateKey};
 use sahyadri_consensus_client::RegistryUnit as ClientREGISTRY_UNIT;
 use sahyadri_consensus_core::hashing::sighash::{SigHashReusedValuesUnsync, calc_signature_hash};
 use sahyadri_consensus_core::tx::VerifiableTransaction;
-use sahyadri_consensus_core::tx::{TransactionInput, RegistryUnit};
+use sahyadri_consensus_core::tx::{RegistryUnit, TransactionInput};
 use sahyadri_dilithium::{generate_keypair_from_seed, sign_bytes};
 use sahyadri_txscript::extract_script_pub_key_address;
 use sahyadri_txscript::opcodes::codes::OpData65;

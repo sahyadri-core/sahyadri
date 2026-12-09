@@ -107,25 +107,13 @@ mod tests {
     #[test]
     fn test_decompose_reconstruction() {
         // a1 * 2*gamma2 + a0 ≡ a (mod Q) for standard representatives
-        for mode in [
-            DilithiumMode::Dilithium2,
-            DilithiumMode::Dilithium3,
-            DilithiumMode::Dilithium5,
-        ] {
+        for mode in [DilithiumMode::Dilithium2, DilithiumMode::Dilithium3, DilithiumMode::Dilithium5] {
             let gamma2 = mode.gamma2();
             for a in [0, 1, 100, 1000, Q / 2, Q - 1] {
                 let (a1, a0) = decompose(mode, a);
                 let reconstructed = a1 * 2 * gamma2 + a0;
-                let reconstructed_mod = if reconstructed < 0 {
-                    reconstructed + Q
-                } else {
-                    reconstructed
-                };
-                assert_eq!(
-                    reconstructed_mod, a,
-                    "decompose failed for mode={:?}, a={}",
-                    mode, a
-                );
+                let reconstructed_mod = if reconstructed < 0 { reconstructed + Q } else { reconstructed };
+                assert_eq!(reconstructed_mod, a, "decompose failed for mode={:?}, a={}", mode, a);
             }
         }
     }
@@ -133,11 +121,7 @@ mod tests {
     #[test]
     fn test_use_hint_no_hint() {
         // With hint=false, use_hint should return the same as decompose's a1
-        for mode in [
-            DilithiumMode::Dilithium2,
-            DilithiumMode::Dilithium3,
-            DilithiumMode::Dilithium5,
-        ] {
+        for mode in [DilithiumMode::Dilithium2, DilithiumMode::Dilithium3, DilithiumMode::Dilithium5] {
             for a in [0, 1, 100, Q / 2, Q - 1] {
                 let (a1, _) = decompose(mode, a);
                 let result = use_hint(mode, a, false);

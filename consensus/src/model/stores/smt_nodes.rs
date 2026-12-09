@@ -5,7 +5,7 @@ use rocksdb::WriteBatch;
 use sahyadri_database::prelude::{BatchDbWriter, CachePolicy, CachedDbAccess, StoreError, StoreResult};
 use sahyadri_database::registry::DatabaseStorePrefixes;
 use sahyadri_hashes::Hash;
-use sahyadri_smt::{Node, H256};
+use sahyadri_smt::{H256, Node};
 use std::collections::HashMap;
 use std::sync::{Arc, RwLock};
 
@@ -25,11 +25,7 @@ pub trait SmtNodeStoreReader {
 
 pub trait SmtNodeStore: SmtNodeStoreReader {
     fn insert_batch(&self, batch: &mut WriteBatch, hash: H256, node: Node) -> StoreResult<()>;
-    fn insert_batch_many(
-        &self,
-        batch: &mut WriteBatch,
-        nodes: impl IntoIterator<Item = (H256, Node)>,
-    ) -> StoreResult<()>;
+    fn insert_batch_many(&self, batch: &mut WriteBatch, nodes: impl IntoIterator<Item = (H256, Node)>) -> StoreResult<()>;
 }
 
 #[derive(Clone)]
@@ -43,11 +39,7 @@ impl DbSmtNodeStore {
     pub fn new(db: Arc<sahyadri_database::prelude::DB>, cache_size: u64) -> Self {
         Self {
             db: db.clone(),
-            access: CachedDbAccess::new(
-                db,
-                CachePolicy::Count(cache_size as usize),
-                DatabaseStorePrefixes::SmtNodes.into(),
-            ),
+            access: CachedDbAccess::new(db, CachePolicy::Count(cache_size as usize), DatabaseStorePrefixes::SmtNodes.into()),
             mem_pool: Arc::new(RwLock::new(HashMap::new())),
         }
     }
@@ -74,7 +66,6 @@ impl DbSmtNodeStore {
     pub fn mem_len(&self) -> usize {
         self.mem_pool.read().unwrap().len()
     }
-
 
     /// SAHYADRI GC: iterate all node hashes in the persistent store.
     pub fn iter_hashes(&self) -> impl Iterator<Item = H256> + '_ {
@@ -121,24 +112,16 @@ impl DbSmtNodeStore {
 
         // Direct DB write — bypass batch
         use sahyadri_database::prelude::DirectDbWriter;
-        self.access.write(
-            DirectDbWriter::new(&self.db),
-            h256_to_hash(hash),
-            node.encode().to_vec(),
-        )
+        self.access.write(DirectDbWriter::new(&self.db), h256_to_hash(hash), node.encode().to_vec())
     }
 
     /// SAHYADRI: synchronously persist many nodes.
-    pub fn insert_sync_many(
-        &self,
-        nodes: impl IntoIterator<Item = (H256, Node)>,
-    ) -> StoreResult<()> {
+    pub fn insert_sync_many(&self, nodes: impl IntoIterator<Item = (H256, Node)>) -> StoreResult<()> {
         for (h, n) in nodes {
             self.insert_sync(h, n)?;
         }
         Ok(())
     }
-
 }
 
 impl SmtNodeStoreReader for DbSmtNodeStore {
@@ -157,18 +140,10 @@ impl SmtNodeStoreReader for DbSmtNodeStore {
 
 impl SmtNodeStore for DbSmtNodeStore {
     fn insert_batch(&self, batch: &mut WriteBatch, hash: H256, node: Node) -> StoreResult<()> {
-        self.access.write(
-            BatchDbWriter::new(batch),
-            h256_to_hash(hash),
-            node.encode().to_vec(),
-        )
+        self.access.write(BatchDbWriter::new(batch), h256_to_hash(hash), node.encode().to_vec())
     }
 
-    fn insert_batch_many(
-        &self,
-        batch: &mut WriteBatch,
-        nodes: impl IntoIterator<Item = (H256, Node)>,
-    ) -> StoreResult<()> {
+    fn insert_batch_many(&self, batch: &mut WriteBatch, nodes: impl IntoIterator<Item = (H256, Node)>) -> StoreResult<()> {
         for (hash, node) in nodes {
             self.insert_batch(batch, hash, node)?;
         }

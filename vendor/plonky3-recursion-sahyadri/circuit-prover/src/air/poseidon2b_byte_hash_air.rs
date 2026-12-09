@@ -52,11 +52,11 @@ use p3_circuit::ops::poseidon2b_compress::Poseidon2bCompressCircuitRow;
 // Session 2: MERKLE_DOMAIN, SubAirBuilder used for permutation constraints
 #[allow(unused_imports)]
 use p3_circuit::ops::poseidon2b_compress::MERKLE_DOMAIN;
-#[allow(unused_imports)]
-use p3_uni_stark::SubAirBuilder;
 use p3_field::{Field, PrimeCharacteristicRing};
 use p3_matrix::dense::RowMajorMatrix;
 use p3_poseidon2b::trace::WIDTH as P2B_TRACE_WIDTH;
+#[allow(unused_imports)]
+use p3_uni_stark::SubAirBuilder;
 
 pub const MERKLE_COMPRESS: BusName<'static> = BusName::new("sahyadri_merkle_compress");
 
@@ -97,7 +97,11 @@ pub struct Poseidon2bByteHashAir<F, const D: usize> {
 
 impl<F: Field, const D: usize> Poseidon2bByteHashAir<F, D> {
     pub const fn new_with_preprocessed(preprocessed: Vec<F>, min_height: usize) -> Self {
-        Self { preprocessed, min_height, _phantom: PhantomData }
+        Self {
+            preprocessed,
+            min_height,
+            _phantom: PhantomData,
+        }
     }
 
     pub const fn num_ops(&self) -> usize {
@@ -105,7 +109,10 @@ impl<F: Field, const D: usize> Poseidon2bByteHashAir<F, D> {
     }
 
     pub fn height_for(num_ops: usize, min_height: usize) -> usize {
-        num_ops.max(1).next_power_of_two().max(min_height.next_power_of_two())
+        num_ops
+            .max(1)
+            .next_power_of_two()
+            .max(min_height.next_power_of_two())
     }
 
     /// Build main trace: one row per compression.
@@ -115,10 +122,7 @@ impl<F: Field, const D: usize> Poseidon2bByteHashAir<F, D> {
     /// - input_a, input_b (fields)
     /// - output (field)
     /// - 16 input limbs + 8 output limbs
-    pub fn trace_to_matrix(
-        ops: &[Poseidon2bCompressCircuitRow],
-        height: usize,
-    ) -> RowMajorMatrix<F>
+    pub fn trace_to_matrix(ops: &[Poseidon2bCompressCircuitRow], height: usize) -> RowMajorMatrix<F>
     where
         F: From<BinaryField128>,
     {
@@ -159,22 +163,39 @@ impl<F: Field, const D: usize> Poseidon2bByteHashAir<F, D> {
 }
 
 impl<F: Field, const D: usize> BaseAir<F> for Poseidon2bByteHashAir<F, D> {
-    fn width(&self) -> usize { P2B_BYTE_HASH_WIDTH }
-    fn preprocessed_width(&self) -> usize { P2B_BYTE_HASH_PREP_ROW_WIDTH }
+    fn width(&self) -> usize {
+        P2B_BYTE_HASH_WIDTH
+    }
+    fn preprocessed_width(&self) -> usize {
+        P2B_BYTE_HASH_PREP_ROW_WIDTH
+    }
     fn preprocessed_trace(&self) -> Option<RowMajorMatrix<F>> {
         let height = Self::height_for(self.num_ops(), self.min_height);
         let mut values = F::zero_vec(height * P2B_BYTE_HASH_PREP_ROW_WIDTH);
         for (row, prep) in values
-            .as_chunks_mut::<P2B_BYTE_HASH_PREP_ROW_WIDTH>().0.iter_mut()
-            .zip(self.preprocessed.as_chunks::<P2B_BYTE_HASH_PREP_OP_WIDTH>().0.iter())
+            .as_chunks_mut::<P2B_BYTE_HASH_PREP_ROW_WIDTH>()
+            .0
+            .iter_mut()
+            .zip(
+                self.preprocessed
+                    .as_chunks::<P2B_BYTE_HASH_PREP_OP_WIDTH>()
+                    .0
+                    .iter(),
+            )
         {
             row.copy_from_slice(prep);
         }
         Some(RowMajorMatrix::new(values, P2B_BYTE_HASH_PREP_ROW_WIDTH))
     }
-    fn main_next_row_columns(&self) -> Vec<usize> { vec![] }
-    fn preprocessed_next_row_columns(&self) -> Vec<usize> { vec![] }
-    fn max_constraint_degree(&self) -> Option<usize> { Some(3) }
+    fn main_next_row_columns(&self) -> Vec<usize> {
+        vec![]
+    }
+    fn preprocessed_next_row_columns(&self) -> Vec<usize> {
+        vec![]
+    }
+    fn max_constraint_degree(&self) -> Option<usize> {
+        Some(3)
+    }
 }
 
 impl<AB, const D: usize> Air<AB> for Poseidon2bByteHashAir<AB::F, D>

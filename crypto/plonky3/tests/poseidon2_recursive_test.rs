@@ -5,12 +5,8 @@ use p3_goldilocks::Goldilocks;
 
 use sahyadri_plonky3::aggregate::{aggregate_pair, verify_root_proof};
 use sahyadri_plonky3::config::build_stark_config;
-use sahyadri_plonky3::smt_stark::poseidon2_bound::{
-    prove_single_bound, verify_single_bound, Poseidon2BoundAir,
-};
-use sahyadri_plonky3::smt_stark::sponge_bound::{
-    branch_chunks, leaf_chunks, prove_sponge_hash, SpongeHashProof,
-};
+use sahyadri_plonky3::smt_stark::poseidon2_bound::{prove_single_bound, verify_single_bound, Poseidon2BoundAir};
+use sahyadri_plonky3::smt_stark::sponge_bound::{branch_chunks, leaf_chunks, prove_sponge_hash, SpongeHashProof};
 
 type F = Goldilocks;
 
@@ -43,14 +39,7 @@ fn aggregate_two_poseidon2_bound_proofs() {
 
     let air = Poseidon2BoundAir::new();
 
-    let aggregated = aggregate_pair(
-        &proof1.proof,
-        &pv1,
-        &proof2.proof,
-        &pv2,
-        &air,
-    )
-    .expect("aggregate_pair failed");
+    let aggregated = aggregate_pair(&proof1.proof, &pv1, &proof2.proof, &pv2, &air).expect("aggregate_pair failed");
 
     verify_root_proof(&aggregated).expect("verify_root_proof failed");
 }

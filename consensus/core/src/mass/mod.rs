@@ -2,7 +2,7 @@ use crate::{
     config::params::Params,
     constants::TRANSIENT_BYTE_TO_MASS_FACTOR,
     subnets::SUBNETWORK_ID_SIZE,
-    tx::{ScriptPublicKey, Transaction, TransactionInput, TransactionOutput, RegistryUnit, VerifiableTransaction},
+    tx::{RegistryUnit, ScriptPublicKey, Transaction, TransactionInput, TransactionOutput, VerifiableTransaction},
 };
 use sahyadri_hashes::HASH_SIZE;
 
@@ -398,8 +398,8 @@ pub fn calc_storage_mass(
 
     // Otherwise, we calculate the arithmetic portion for inputs:
     // (ins_plurality, sum_ins) =>  (Σ plurality, Σ amounts)
-    let (ins_plurality, sum_ins) =
-        inputs.fold((0u64, 0u64), |(acc_plur, acc_amt), RegistryUnitCell { plurality, amount }| (acc_plur + plurality, acc_amt + amount));
+    let (ins_plurality, sum_ins) = inputs
+        .fold((0u64, 0u64), |(acc_plur, acc_amt), RegistryUnitCell { plurality, amount }| (acc_plur + plurality, acc_amt + amount));
 
     // mean_ins = (Σ amounts) / (Σ plurality)
     let mean_ins = sum_ins / ins_plurality;
@@ -444,8 +444,18 @@ mod tests {
         // verify P >= 1 also when the script is empty
         assert!(registry_unit_plurality(&ScriptPublicKey::new(0, ScriptVec::from_slice(&[]))) == 1);
         // Assert the REGISTRY_UNIT_CONST_STORAGE=63, REGISTRY_UNIT_UNIT_SIZE=100 constants
-        assert!(registry_unit_plurality(&ScriptPublicKey::from_vec(0, vec![1; (REGISTRY_UNIT_UNIT_SIZE - REGISTRY_UNIT_CONST_STORAGE) as usize])) == 1);
-        assert!(registry_unit_plurality(&ScriptPublicKey::from_vec(0, vec![1; (REGISTRY_UNIT_UNIT_SIZE - REGISTRY_UNIT_CONST_STORAGE + 1) as usize])) == 2);
+        assert!(
+            registry_unit_plurality(&ScriptPublicKey::from_vec(
+                0,
+                vec![1; (REGISTRY_UNIT_UNIT_SIZE - REGISTRY_UNIT_CONST_STORAGE) as usize]
+            )) == 1
+        );
+        assert!(
+            registry_unit_plurality(&ScriptPublicKey::from_vec(
+                0,
+                vec![1; (REGISTRY_UNIT_UNIT_SIZE - REGISTRY_UNIT_CONST_STORAGE + 1) as usize]
+            )) == 2
+        );
     }
 
     #[derive(Debug)]

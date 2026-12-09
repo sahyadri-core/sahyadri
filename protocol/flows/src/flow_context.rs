@@ -607,7 +607,9 @@ impl FlowContext {
     pub fn on_pruning_point_registry_unitset_override(&self) {
         // Notifications from the flow context might be ignored if the inner channel is already closing
         // due to global shutdown, hence we ignore the possible error
-        let _ = self.notification_root.notify(Notification::PruningPointRegistryUnitSetOverride(PruningPointRegistryUnitSetOverrideNotification {}));
+        let _ = self
+            .notification_root
+            .notify(Notification::PruningPointRegistryUnitSetOverride(PruningPointRegistryUnitSetOverrideNotification {}));
     }
 
     /// Notifies that a transaction has been added to the mempool.

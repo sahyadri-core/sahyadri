@@ -101,7 +101,8 @@ async fn bench_bbt_latency() {
     let params: Params = network.into();
 
     let registry_unitset = args.generate_prealloc_registry_units(args.num_prealloc_registry_units.unwrap());
-    let txs = common::utils::generate_tx_dag(registry_unitset.clone(), prealloc_kp.clone(), spk, TX_COUNT / TX_LEVEL_WIDTH, TX_LEVEL_WIDTH);
+    let txs =
+        common::utils::generate_tx_dag(registry_unitset.clone(), prealloc_kp.clone(), spk, TX_COUNT / TX_LEVEL_WIDTH, TX_LEVEL_WIDTH);
     common::utils::verify_tx_dag(&registry_unitset, &txs);
     info!("Generated overall {} txs", txs.len());
 
@@ -351,7 +352,8 @@ async fn bench_bbt_latency_2() {
     let params: Params = network.into();
 
     let registry_unitset = args.generate_prealloc_registry_units(args.num_prealloc_registry_units.unwrap());
-    let txs = common::utils::generate_tx_dag(registry_unitset.clone(), prealloc_kp.clone(), spk, TX_COUNT / TX_LEVEL_WIDTH, TX_LEVEL_WIDTH);
+    let txs =
+        common::utils::generate_tx_dag(registry_unitset.clone(), prealloc_kp.clone(), spk, TX_COUNT / TX_LEVEL_WIDTH, TX_LEVEL_WIDTH);
     common::utils::verify_tx_dag(&registry_unitset, &txs);
     info!("Generated overall {} txs", txs.len());
 

@@ -3,7 +3,7 @@ use criterion::{Criterion, SamplingMode, Throughput, black_box, criterion_group,
 use sahyadri_consensus::model::stores::account_store::{AccountStore, DbAccountStore};
 use sahyadri_consensus::processes::transaction_validator::TransactionValidator;
 use sahyadri_consensus_core::subnets::SUBNETWORK_ID_NATIVE;
-use sahyadri_consensus_core::tx::{ScriptPublicKey, Transaction, TransactionInput, RegistryRef, TransactionOutput};
+use sahyadri_consensus_core::tx::{RegistryRef, ScriptPublicKey, Transaction, TransactionInput, TransactionOutput};
 use sahyadri_database::create_temp_db;
 use sahyadri_database::prelude::ConnBuilder;
 use smallvec::smallvec;

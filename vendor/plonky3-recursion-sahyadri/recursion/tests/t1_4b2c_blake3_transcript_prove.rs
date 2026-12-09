@@ -13,21 +13,20 @@ use p3_binary_field::BinaryField128;
 use p3_binary_pcs::{BinaryPcs, BinaryPcsConfig, BinaryPcsParams, GroupedCodewordMmcs};
 use p3_bus::BusInteractionBuilder;
 use p3_field::PrimeCharacteristicRing;
-use p3_matrix::dense::RowMajorMatrix;
 use p3_matrix::Matrix;
+use p3_matrix::dense::RowMajorMatrix;
 use p3_multi_stark::config::MultiStarkConfig;
 use p3_multi_stark::{
-    prove, setup, verify, ProverInstance, ProverInstances,
-    VerifierInstance, VerifierInstances,
+    ProverInstance, ProverInstances, VerifierInstance, VerifierInstances, prove, setup, verify,
 };
 use p3_sumcheck::layout::{Layout, SuffixProver, Table};
 use p3_test_utils::binary_field_params::blake3;
 use std::time::Instant;
 
-use p3_recursion::frost_gkr::blake3_transcript_air::{
-    Blake3TranscriptAir, Blake3TranscriptBusAir, WIDTH, COL_IS_LAST,
-};
 use p3_blake3_air::{Blake3CompressionInput, generate_binary_trace_rows};
+use p3_recursion::frost_gkr::blake3_transcript_air::{
+    Blake3TranscriptAir, Blake3TranscriptBusAir, COL_IS_LAST, WIDTH,
+};
 
 type F = BinaryField128;
 type E = BinaryField128;
@@ -38,8 +37,7 @@ type ME = GroupedCodewordMmcs<RoundTree>;
 type Ch = blake3::LevelChallenger<F>;
 
 const IV_U32: [u32; 8] = [
-    0x6A09E667, 0xBB67AE85, 0x3C6EF372, 0xA54FF53A,
-    0x510E527F, 0x9B05688C, 0x1F83D9AB, 0x5BE0CD19,
+    0x6A09E667, 0xBB67AE85, 0x3C6EF372, 0xA54FF53A, 0x510E527F, 0x9B05688C, 0x1F83D9AB, 0x5BE0CD19,
 ];
 const ROUND_POLY_CONST: &[u8; 10] = b"round_poly";
 const CHUNK_START: u32 = 1;
@@ -82,13 +80,17 @@ fn build_valid_trace() -> RowMajorMatrix<F> {
 
 #[derive(Clone, Copy)]
 pub enum CombinedAir {
-    Blake3Transcript,       // standalone, no bus (this test)
-    Blake3TranscriptBus,    // with SC_ROUND Pull (integration, T1.4b.2c)
+    Blake3Transcript,    // standalone, no bus (this test)
+    Blake3TranscriptBus, // with SC_ROUND Pull (integration, T1.4b.2c)
 }
 
 impl<F> BaseAir<F> for CombinedAir {
-    fn width(&self) -> usize { WIDTH }
-    fn num_public_values(&self) -> usize { 0 }
+    fn width(&self) -> usize {
+        WIDTH
+    }
+    fn num_public_values(&self) -> usize {
+        0
+    }
 }
 
 impl<AB> Air<AB> for CombinedAir
@@ -103,39 +105,60 @@ where
     }
 }
 
-struct Cfg { pcs: BinaryPcs<F, E, M, ME> }
+struct Cfg {
+    pcs: BinaryPcs<F, E, M, ME>,
+}
 
 impl MultiStarkConfig for Cfg {
     type Val = F;
     type Challenge = E;
     type Challenger = Ch;
     type Pcs = BinaryPcs<F, E, M, ME>;
-    fn pcs(&self) -> &Self::Pcs { &self.pcs }
-    fn min_num_variables(&self) -> usize { 1 }
+    fn pcs(&self) -> &Self::Pcs {
+        &self.pcs
+    }
+    fn min_num_variables(&self) -> usize {
+        1
+    }
     fn build_witness(&self, tables: Vec<Table<F>>) -> p3_sumcheck::layout::Witness<F> {
         SuffixProver::<F, E>::new_witness(tables, 0)
     }
-    fn committed_table<'a>(&self, data: &'a p3_binary_pcs::BinaryPcsProverData<F, E, M>, index: usize) -> &'a Table<F> {
+    fn committed_table<'a>(
+        &self,
+        data: &'a p3_binary_pcs::BinaryPcsProverData<F, E, M>,
+        index: usize,
+    ) -> &'a Table<F> {
         data.table(index)
     }
 }
 
-fn make_ch() -> Ch { Ch::from_hasher(vec![], blake3::byte_hash()) }
+fn make_ch() -> Ch {
+    Ch::from_hasher(vec![], blake3::byte_hash())
+}
 
 fn build_config(arity: usize) -> Cfg {
     let cfg = BinaryPcsConfig::try_new::<F, E>(
         arity,
-        BinaryPcsParams { log_inv_rate: 2, pow_bits: 0, security_level: 40 },
-    ).unwrap();
+        BinaryPcsParams {
+            log_inv_rate: 2,
+            pow_bits: 0,
+            security_level: 40,
+        },
+    )
+    .unwrap();
     let mmcs = Tree::new(
         blake3::FieldHash::new(blake3::byte_hash()),
-        blake3::Compress::new(blake3::byte_hash()), 0,
+        blake3::Compress::new(blake3::byte_hash()),
+        0,
     );
     let round = RoundTree::new(
         blake3::FieldHash::new(blake3::byte_hash()),
-        blake3::Compress::new(blake3::byte_hash()), 0,
+        blake3::Compress::new(blake3::byte_hash()),
+        0,
     );
-    Cfg { pcs: BinaryPcs::new(cfg, M::new(mmcs, 8), ME::for_folding(round, &cfg)).unwrap() }
+    Cfg {
+        pcs: BinaryPcs::new(cfg, M::new(mmcs, 8), ME::for_folding(round, &cfg)).unwrap(),
+    }
 }
 
 #[test]
@@ -145,29 +168,49 @@ fn blake3_transcript_prove_verify() {
     let log_h = trace.height().trailing_zeros() as usize;
     let cells = trace.height() * WIDTH;
     let arity = cells.next_power_of_two().trailing_zeros() as usize;
-    println!("trace {}x{}, log_h {}, arity {}", trace.height(), trace.width(), log_h, arity);
+    println!(
+        "trace {}x{}, log_h {}, arity {}",
+        trace.height(),
+        trace.width(),
+        log_h,
+        arity
+    );
 
     let config = build_config(arity);
-    let air = CombinedAir::Blake3Transcript;  // non-bus: no SC_ROUND Pull, no need for SumcheckVerifierBusAir producer
+    let air = CombinedAir::Blake3Transcript; // non-bus: no SC_ROUND Pull, no need for SumcheckVerifierBusAir producer
     let public: Vec<F> = vec![];
 
     let mut ch_setup = make_ch();
     let (pk, vk) = setup(&config, &[&air], &mut ch_setup).unwrap();
 
-    let instance = ProverInstance::new(
-        &air, Table::new(trace.transpose()), &pk, &public,
-    );
+    let instance = ProverInstance::new(&air, Table::new(trace.transpose()), &pk, &public);
     let mut ch_prove = make_ch();
     let start = Instant::now();
-    let proof = prove(&config, ProverInstances::new(vec![instance]), 0, &mut ch_prove).unwrap();
+    let proof = prove(
+        &config,
+        ProverInstances::new(vec![instance]),
+        0,
+        &mut ch_prove,
+    )
+    .unwrap();
     let prove_time = start.elapsed();
-    println!("PROVE {:?}, ~{} B", prove_time, core::mem::size_of_val(&proof));
+    println!(
+        "PROVE {:?}, ~{} B",
+        prove_time,
+        core::mem::size_of_val(&proof)
+    );
 
     let verif = VerifierInstance::new(&air, &vk, log_h, &public);
     let mut ch_verify = make_ch();
     let start = Instant::now();
-    verify(&config, VerifierInstances::new(vec![verif]), &proof, 0, &mut ch_verify)
-        .expect("valid blake3 transcript must verify");
+    verify(
+        &config,
+        VerifierInstances::new(vec![verif]),
+        &proof,
+        0,
+        &mut ch_verify,
+    )
+    .expect("valid blake3 transcript must verify");
     let verify_time = start.elapsed();
     println!("VERIFY {:?}", verify_time);
 

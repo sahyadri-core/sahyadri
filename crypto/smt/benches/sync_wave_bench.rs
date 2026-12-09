@@ -4,8 +4,8 @@
 //! Run: cargo bench -p sahyadri-smt --bench sync_wave_bench
 //! Or:  cargo test -p sahyadri-smt --release run_actual_benchmark -- --nocapture
 
-use criterion::{criterion_group, criterion_main, BenchmarkId, Criterion, Throughput};
-use sahyadri_smt::{update, MemStore, Node, NodeStore, EMPTY};
+use criterion::{BenchmarkId, Criterion, Throughput, criterion_group, criterion_main};
+use sahyadri_smt::{EMPTY, MemStore, Node, NodeStore, update};
 use sha3::{Digest, Sha3_256};
 use std::collections::HashMap;
 use std::time::Instant;

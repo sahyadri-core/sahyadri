@@ -6,8 +6,8 @@
 
 use crate::api::message::FeeRateEstimateBucket;
 use crate::imports::*;
-use crate::storage::{Hint, PrvKeyDataInfo, StorageDescriptor, TransactionRecord, WalletDescriptor};
 use crate::registry_unit::context::RegistryUnitContextId;
+use crate::storage::{Hint, PrvKeyDataInfo, StorageDescriptor, TransactionRecord, WalletDescriptor};
 use transaction::TransactionRecordNotification;
 
 /// Sync state of the sahyadrid node

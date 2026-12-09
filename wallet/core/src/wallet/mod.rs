@@ -714,6 +714,13 @@ impl Wallet {
             AccountCreateArgs::Keypair { prv_key_data_id, account_name, ecdsa } => {
                 self.create_account_keypair(wallet_secret, None, prv_key_data_id, account_name, ecdsa).await?
             }
+            AccountCreateArgs::SignaturelessStark { prv_key_data_args, account_name } => {
+                let PrvKeyDataArgs { prv_key_data_id, payment_secret } = prv_key_data_args;
+                self.create_account_signatureless_stark(wallet_secret, payment_secret.as_ref(), prv_key_data_id, account_name).await?
+            }
+            AccountCreateArgs::SignaturelessStarkGenerate { payment_secret, account_name } => {
+                self.create_generated_signatureless_stark_account(wallet_secret, payment_secret.as_ref(), account_name).await?
+            }
         };
 
         if notify {
@@ -952,6 +959,282 @@ impl Wallet {
         Ok(account)
     }
 
+    /// Create a Signatureless STARK account from its encrypted 64-byte SAQAS secret.
+    pub async fn create_account_signatureless_stark(
+        self: &Arc<Wallet>,
+        wallet_secret: &Secret,
+        payment_secret: Option<&Secret>,
+        prv_key_data_id: PrvKeyDataId,
+        account_name: Option<String>,
+    ) -> Result<Arc<dyn Account>> {
+        let account_store = self.inner.store.clone().as_account_store()?;
+
+        let prv_key_data = self
+            .inner
+            .store
+            .as_prv_key_data_store()?
+            .load_key_data(wallet_secret, &prv_key_data_id)
+            .await?
+            .ok_or_else(|| Error::PrivateKeyNotFound(prv_key_data_id))?;
+
+        let secret_key = prv_key_data
+            .as_signatureless_stark_secret_key(payment_secret)
+            .map_err(|_| Error::custom("Invalid Signatureless STARK private key"))?
+            .ok_or_else(|| Error::custom("Signatureless STARK secret key is required"))?;
+
+        // Derive the full 32-byte Poseidon2 account commitment.
+        // No Dilithium public key or conventional signature is generated.
+        let address = sahyadri_plonky3::signatureless_auth::derive_signatureless_address(&*secret_key);
+
+        let prv_key_data_id = prv_key_data.id;
+
+        let account: Arc<dyn Account> = Arc::new(
+            crate::account::variants::signatureless_stark::SignaturelessStark::try_new(self, account_name, address, prv_key_data_id)
+                .await?,
+        );
+
+        if account_store.load_single(account.id()).await?.is_some() {
+            return Err(Error::AccountAlreadyExists(*account.id()));
+        }
+
+        account_store.store_single(&account.to_storage()?, None).await?;
+        self.inner.store.commit(wallet_secret).await?;
+
+        Ok(account)
+    }
+
+    /// Generate a fresh SAQAS secret and create its Signatureless STARK account.
+    /// Generate a fresh SAQAS secret and create its Signatureless STARK account.
+    pub async fn create_generated_signatureless_stark_account(
+        self: &Arc<Wallet>,
+        wallet_secret: &Secret,
+        payment_secret: Option<&Secret>,
+        account_name: Option<String>,
+    ) -> Result<Arc<dyn Account>> {
+        use rand::RngCore;
+        use zeroize::Zeroizing;
+
+        // Generate 64 bytes using the operating-system CSPRNG.
+        let mut secret_key = Zeroizing::new([0u8; 64]);
+        rand::rngs::OsRng.fill_bytes(&mut *secret_key);
+
+        // The existing private-key creation API accepts the SAQAS
+        // secret as 128 hexadecimal characters and encrypts it.
+        let mut encoded = String::with_capacity(128);
+        for byte in secret_key.iter() {
+            use std::fmt::Write;
+            write!(&mut encoded, "{:02x}", byte).map_err(|e| Error::custom(format!("SAQAS hex encoding failed: {e}")))?;
+        }
+        let encoded = Zeroizing::new(encoded);
+
+        let create_args = PrvKeyDataCreateArgs::new(
+            account_name.clone(),
+            payment_secret.cloned(),
+            Secret::from(encoded.to_string()),
+            PrvKeyDataVariantKind::SignaturelessStarkSecretKey,
+        );
+
+        // Use the wallet's canonical encrypted key-data storage path.
+        let prv_key_data_id = self.create_prv_key_data(wallet_secret, create_args).await?;
+
+        // Account creation reloads and decrypts the key through the
+        // established wallet storage API, then derives the 32-byte address.
+        self.create_account_signatureless_stark(wallet_secret, payment_secret, prv_key_data_id, account_name).await
+    }
+
+    /// Create and submit a signatureless FLASH_STARK transaction.
+    ///
+    /// `account` must be the Signatureless STARK account being spent.
+    /// The SAQAS secret is loaded from that account's encrypted key-data
+    /// entry, and its derived address is checked against receive_address().
+    ///
+    /// `expiry_daa_score` is explicit; this method does not invent an
+    /// expiry policy or silently choose a value.
+    pub async fn send_flash_stark(
+        self: &Arc<Self>,
+        wallet_secret: &Secret,
+        payment_secret: Option<&Secret>,
+        account: &dyn Account,
+        recipient: &Address,
+        amount: u64,
+        fee: u64,
+        expiry_daa_score: u64,
+    ) -> Result<String> {
+        use rand::RngCore;
+        use sahyadri_addresses::Version;
+        use sahyadri_consensus_core::tx::StarkFlashTransaction;
+        use sahyadri_plonky3::signatureless_auth::{
+            derive_signatureless_address, encode_signatureless_auth_proof, prove_signatureless_auth,
+        };
+        use sahyadri_rpc_core::SubmitFlashTransactionRequest;
+
+        const FLASH_MIN_FEE_KANA: u64 = 1_000;
+
+        if amount == 0 {
+            return Err(Error::custom("FLASH_STARK amount must be greater than zero"));
+        }
+
+        if fee < FLASH_MIN_FEE_KANA {
+            return Err(Error::custom(format!("FLASH_STARK fee is below the minimum of {FLASH_MIN_FEE_KANA} KANA")));
+        }
+
+        amount.checked_add(fee).ok_or_else(|| Error::custom("FLASH_STARK amount plus fee overflows u64"))?;
+
+        let current_daa_score = self
+            .current_daa_score()
+            .ok_or_else(|| Error::custom("FLASH_STARK requires a connected wallet with a current DAA score"))?;
+
+        if expiry_daa_score <= current_daa_score {
+            return Err(Error::custom(format!(
+                "FLASH_STARK expiry DAA score {expiry_daa_score} must be greater than current DAA score {current_daa_score}"
+            )));
+        }
+
+        let expected_prefix = self.address_prefix()?;
+
+        // Validate the selected sender account.
+        let sender_address = account.receive_address()?;
+
+        if sender_address.version != Version::SignaturelessStark {
+            return Err(Error::custom("FLASH_STARK sender must be a Signatureless STARK account"));
+        }
+
+        if sender_address.prefix != expected_prefix {
+            return Err(Error::custom("FLASH_STARK sender address belongs to a different network"));
+        }
+
+        let sender_addr: [u8; 32] = sender_address
+            .payload
+            .as_slice()
+            .try_into()
+            .map_err(|_| Error::custom("FLASH_STARK sender address must contain exactly 32 bytes"))?;
+
+        // Validate the destination address and network.
+        if recipient.version != Version::SignaturelessStark {
+            return Err(Error::custom("FLASH_STARK recipient must use a Signatureless STARK address"));
+        }
+
+        if recipient.prefix != expected_prefix {
+            return Err(Error::custom("FLASH_STARK recipient address belongs to a different network"));
+        }
+
+        let recipient_addr: [u8; 32] = recipient
+            .payload
+            .as_slice()
+            .try_into()
+            .map_err(|_| Error::custom("FLASH_STARK recipient address must contain exactly 32 bytes"))?;
+
+        // Load the encrypted SAQAS key attached to this account.
+        let prv_key_data_id = account.prv_key_data_id()?.clone();
+
+        let prv_key_data = self
+            .inner
+            .store
+            .as_prv_key_data_store()?
+            .load_key_data(wallet_secret, &prv_key_data_id)
+            .await?
+            .ok_or_else(|| Error::custom("FLASH_STARK private key data was not found"))?;
+
+        let secret_key = prv_key_data
+            .as_signatureless_stark_secret_key(payment_secret)
+            .map_err(|e| Error::custom(format!("Unable to decrypt SAQAS secret key: {e:?}")))?
+            .ok_or_else(|| Error::custom("The selected account has no SAQAS secret key"))?;
+
+        // Prevent using a different SAQAS key with the selected account.
+        let derived_sender_addr = derive_signatureless_address(&*secret_key);
+        if derived_sender_addr != sender_addr {
+            return Err(Error::custom("SAQAS secret key does not match the selected account address"));
+        }
+
+        // Match the exact network domain used by consensus validation:
+        // params.net.to_prefixed() -> "sahyadri-<network-id>".
+        let network_domain = self.network_id()?.to_prefixed();
+
+        // Create a fresh random salt for this transaction intent.
+        let mut salt = [0u8; 16];
+        let mut rng = rand::rngs::OsRng;
+        rng.try_fill_bytes(&mut salt).map_err(|e| Error::custom(format!("Unable to obtain FLASH_STARK salt randomness: {e:?}")))?;
+
+        // The proof authorizes tx_hash; auth_proof is intentionally excluded
+        // from that hash, avoiding a circular construction.
+        let mut flash_tx = StarkFlashTransaction {
+            version: 1,
+            sender_addr,
+            recipient: recipient_addr,
+            amount,
+            fee,
+            expiry_daa_score,
+            salt,
+            auth_proof: Vec::new(),
+        };
+
+        let tx_hash = flash_tx.tx_hash(network_domain.as_bytes());
+
+        let proof = prove_signatureless_auth(&*secret_key, &sender_addr, &tx_hash)
+            .map_err(|e| Error::custom(format!("SAQAS proof generation failed: {e:?}")))?;
+
+        flash_tx.auth_proof = encode_signatureless_auth_proof(&proof)
+            .map_err(|e| Error::custom(format!("Unable to encode canonical SAQAS proof envelope: {e:?}")))?;
+
+        // IMPORTANT:
+        // submit_flash_transaction expects hex(Transaction.payload), not
+        // Borsh/bincode serialization of Transaction and not the old FLASH_V1.
+        let transaction = flash_tx.to_transaction();
+        let payload = transaction.payload;
+
+        const HEX: &[u8; 16] = b"0123456789abcdef";
+        let mut flash_hex = String::with_capacity(payload.len() * 2);
+
+        for byte in payload.iter().copied() {
+            flash_hex.push(HEX[(byte >> 4) as usize] as char);
+            flash_hex.push(HEX[(byte & 0x0f) as usize] as char);
+        }
+
+        let response = self
+            .rpc_api()
+            .submit_flash_transaction(SubmitFlashTransactionRequest { flash_hex })
+            .await
+            .map_err(|e| Error::custom(format!("FLASH_STARK RPC submission failed: {e}")))?;
+
+        if let Some(error) = response.error {
+            return Err(Error::custom(format!("Node rejected FLASH_STARK transaction: {error}")));
+        }
+
+        if response.transaction_id.is_empty() {
+            return Err(Error::custom("FLASH_STARK node response did not contain a transaction ID"));
+        }
+
+        Ok(response.transaction_id)
+    }
+
+    /// Query the node's account-store balance for a Signatureless STARK account.
+    ///
+    /// The regular account scanner and periodic account-balance poller also
+    /// use this account's receive_address(). This method provides an explicit
+    /// RPC refresh/check for callers that need the node's current balance.
+    pub async fn signatureless_stark_balance(&self, account: &dyn Account) -> Result<u64> {
+        use sahyadri_addresses::Version;
+
+        let address = account.receive_address()?;
+
+        if address.version != Version::SignaturelessStark {
+            return Err(Error::custom("Balance lookup requires a Signatureless STARK account"));
+        }
+
+        if address.prefix != self.address_prefix()? {
+            return Err(Error::custom("Signatureless STARK account belongs to a different network"));
+        }
+
+        if address.payload.len() != 32 {
+            return Err(Error::custom("Signatureless STARK account address must contain exactly 32 bytes"));
+        }
+
+        self.rpc_api()
+            .get_balance_by_address(address)
+            .await
+            .map_err(|e| Error::custom(format!("Signatureless STARK balance lookup failed: {e}")))
+    }
+
     pub async fn create_wallet(
         self: &Arc<Wallet>,
         wallet_secret: &Secret,
@@ -989,8 +1272,31 @@ impl Wallet {
                 //log_info!("public_key: {}", public_key.to_string());
                 PrvKeyData::try_from_secret_key(secret_key, payment_secret.as_ref(), self.store().encryption_kind()?, name)?
             }
+            PrvKeyDataVariantKind::SignaturelessStarkSecretKey => {
+                let encoded = secret.as_str()?;
+                let decoded: Vec<u8> = sahyadri_utils::hex::FromHex::from_hex(encoded)
+                    .map_err(|e| Error::custom(format!("Invalid Signatureless STARK secret hex: {}", e)))?;
+
+                let decoded = zeroize::Zeroizing::new(decoded);
+
+                if decoded.len() != 64 {
+                    return Err(Error::custom(format!(
+                        "Signatureless STARK secret must decode to exactly 64 bytes, got {}",
+                        decoded.len()
+                    )));
+                }
+
+                PrvKeyData::try_from_signatureless_stark_secret_key(
+                    decoded.as_ref(),
+                    payment_secret.as_ref(),
+                    self.store().encryption_kind()?,
+                    name,
+                )?
+            }
             _ => {
-                return Err(Error::Custom("Invalid prv key data kind, supported types are Mnemonic and SecretKey".to_string()));
+                return Err(Error::Custom(
+                    "Invalid prv key data kind, supported types are Mnemonic, SecretKey and SignaturelessStarkSecretKey".to_string(),
+                ));
             }
         };
 

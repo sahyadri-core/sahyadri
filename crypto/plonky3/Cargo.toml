@@ -28,11 +28,12 @@ p3-circuit-prover = { path = "../../vendor/plonky3-recursion-sahyadri/circuit-pr
 p3-recursion = { path = "../../vendor/plonky3-recursion-sahyadri/recursion", features = ["frost-gkr"] }
 p3-symmetric = "0.8.0"
 p3-util = "0.8.0"
-p3-circuit = { path = "../../vendor/plonky3-recursion-sahyadri/circuit", features = ["parallel"] }
+p3-circuit = { path = "../../vendor/plonky3-recursion-sahyadri/circuit", features = ["parallel", "debugging"] }
 p3-poseidon2-circuit-air = { path = "../../vendor/plonky3-recursion-sahyadri/poseidon2-circuit-air", features = ["parallel"] }
 sahyadri-dilithium = { path = "../dilithium" }
 dilithium-rs = { workspace = true }
 sha2 = "0.10"
+sha3 = "0.10"
 serde = { version = "1", features = ["derive"] }
 hex = "0.4"
 bincode = "1"
@@ -57,7 +58,7 @@ bincode = "1"
 p3-lookup = "0.8.0"
 
 [features]
-default = ["std"]
+default = ["std", "parallel"]
 std = []
 parallel = ["p3-maybe-rayon/parallel", "p3-recursion/parallel"]
 

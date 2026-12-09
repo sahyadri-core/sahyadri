@@ -26,8 +26,12 @@ pub const AGGREGATION_WIDTH: usize = 2048;
 pub struct BinaryAggregationAir;
 
 impl<F> BaseAir<F> for BinaryAggregationAir {
-    fn width(&self) -> usize { AGGREGATION_WIDTH }
-    fn num_public_values(&self) -> usize { AGGREGATION_PUBLIC_INPUTS }
+    fn width(&self) -> usize {
+        AGGREGATION_WIDTH
+    }
+    fn num_public_values(&self) -> usize {
+        AGGREGATION_PUBLIC_INPUTS
+    }
 }
 
 impl<AB: AirBuilder<F = BinaryField128>> Air<AB> for BinaryAggregationAir {

@@ -4,23 +4,19 @@
 //! 16 parallel = 32 GB = OOM. Cap at 4.
 //! Levels 2+ are lighter, use full thread count.
 
-use rayon::prelude::*;
 use p3_goldilocks::Goldilocks;
-use p3_uni_stark::Proof;
 use p3_recursion::recursion::RecursionOutput;
+use p3_uni_stark::Proof;
+use rayon::prelude::*;
 
 use sahyadri_plonky3::aggregate::{aggregate_pair, verify_root_proof, RecursionConfig};
 use sahyadri_plonky3::aggregate_cross::aggregate_two_batches;
 use sahyadri_plonky3::config::SahyadriStarkConfig;
-use sahyadri_plonky3::sahyadrix_pow::blake3_block::{
-    Blake3BlockAir, blake3_compress_native,
-};
-use sahyadri_plonky3::sahyadrix_pow::blake3_prover::{
-    prove_blake3_block, pack_public_inputs,
-};
+use sahyadri_plonky3::sahyadrix_pow::blake3_block::{blake3_compress_native, Blake3BlockAir};
+use sahyadri_plonky3::sahyadrix_pow::blake3_prover::{pack_public_inputs, prove_blake3_block};
 
 const NUM_BLOCKS: usize = 32;
-const LEVEL1_THREADS: usize = 1;  // Conservative: 2 × 2GB = 4GB
+const LEVEL1_THREADS: usize = 1; // Conservative: 2 × 2GB = 4GB
 
 fn main_threads() -> usize {
     rayon::current_num_threads()
@@ -57,31 +53,21 @@ fn tree_parallel() {
 
     // Level 1: aggregate_pair (HEAVY) — bounded pool of LEVEL1_THREADS
     let t = std::time::Instant::now();
-    let pool1 = rayon::ThreadPoolBuilder::new()
-        .num_threads(LEVEL1_THREADS)
-        .build()
-        .expect("pool1");
+    let pool1 = rayon::ThreadPoolBuilder::new().num_threads(LEVEL1_THREADS).build().expect("pool1");
     let air = Blake3BlockAir;
     let mut level: Vec<RecursionOutput<RecursionConfig>> = pool1.install(|| {
         leaves
             .par_chunks(2)
-            .map(|pair| {
-                aggregate_pair(&pair[0].0, &pair[0].1, &pair[1].0, &pair[1].1, &air)
-                    .expect("aggregate_pair")
-            })
+            .map(|pair| aggregate_pair(&pair[0].0, &pair[0].1, &pair[1].0, &pair[1].1, &air).expect("aggregate_pair"))
             .collect()
     });
-    println!("LEVEL 1 (pair):         {:>10.2?}  {} outputs (threads={})",
-             t.elapsed(), level.len(), LEVEL1_THREADS);
+    println!("LEVEL 1 (pair):         {:>10.2?}  {} outputs (threads={})", t.elapsed(), level.len(), LEVEL1_THREADS);
 
     // Levels 2+: light, full parallel
     let mut lvl = 2;
     while level.len() > 1 {
         let t = std::time::Instant::now();
-        level = level
-            .par_chunks(2)
-            .map(|pair| aggregate_two_batches(&pair[0], &pair[1]).expect("aggregate_two_batches"))
-            .collect();
+        level = level.par_chunks(2).map(|pair| aggregate_two_batches(&pair[0], &pair[1]).expect("aggregate_two_batches")).collect();
         println!("LEVEL {} (batches):      {:>10.2?}  {} outputs", lvl, t.elapsed(), level.len());
         lvl += 1;
     }

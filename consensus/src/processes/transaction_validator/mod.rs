@@ -11,8 +11,6 @@ use sahyadri_txscript::{
     caches::{Cache, TxScriptCacheCounters},
 };
 
-use sahyadri_consensus_core::{KType};
-
 #[derive(Clone)]
 pub struct TransactionValidator {
     max_tx_inputs: usize,
@@ -24,10 +22,11 @@ pub struct TransactionValidator {
     /// in the account model — enforcing it requires tracking unmaturred rewards
     /// per account (pending_rewards field on AccountState).
     coinbase_maturity: u64,
-    _sahyadri_consensus_k: KType,
     sig_cache: Cache<SigCacheKey, bool>,
 
     pub account_store: Arc<DbAccountStore>,
+    /// Canonical network-specific domain used for StarkFlash authorization hashes.
+    stark_flash_network_domain: String,
 }
 
 impl TransactionValidator {
@@ -38,9 +37,9 @@ impl TransactionValidator {
         max_script_public_key_len: usize,
         coinbase_payload_script_public_key_max_len: u8,
         coinbase_maturity: u64,
-        sahyadri_consensus_k: KType,
         counters: Arc<TxScriptCacheCounters>,
         account_store: Arc<DbAccountStore>, // <--- REQUIRED IT IN THE CONSTRUCTOR
+        stark_flash_network_domain: String,
     ) -> Self {
         Self {
             max_tx_inputs,
@@ -49,9 +48,9 @@ impl TransactionValidator {
             max_script_public_key_len,
             coinbase_payload_script_public_key_max_len,
             coinbase_maturity,
-            _sahyadri_consensus_k: sahyadri_consensus_k,
             sig_cache: Cache::with_counters(10_000, counters),
             account_store, // <--- SAVED IT
+            stark_flash_network_domain,
         }
     }
 
@@ -62,7 +61,6 @@ impl TransactionValidator {
         max_script_public_key_len: usize,
         coinbase_payload_script_public_key_max_len: u8,
         coinbase_maturity: u64,
-        sahyadri_consensus_k: KType,
         counters: Arc<TxScriptCacheCounters>,
         account_store: Arc<DbAccountStore>, // <--- REQUIRED IT HERE TOO
     ) -> Self {
@@ -73,9 +71,9 @@ impl TransactionValidator {
             max_script_public_key_len,
             coinbase_payload_script_public_key_max_len,
             coinbase_maturity,
-            _sahyadri_consensus_k: sahyadri_consensus_k,
             sig_cache: Cache::with_counters(10_000, counters),
             account_store, // <--- SAVED IT
+            stark_flash_network_domain: "sahyadri-mainnet".to_string(),
         }
     }
 }

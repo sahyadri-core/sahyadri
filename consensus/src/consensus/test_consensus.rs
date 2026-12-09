@@ -15,19 +15,15 @@ use sahyadri_hashes::Hash;
 use sahyadri_notify::subscription::context::SubscriptionContext;
 
 use super::Consensus;
-use super::services::{DbDagTraversalManager, DbSahyadriConsensusManager, DbWindowManager};
+use super::services::DbDagTraversalManager;
 use crate::pipeline::virtual_processor::test_block_builder::TestBlockBuilder;
-use crate::processes::window::WindowManager;
 use crate::{
     config::Config,
     constants::TX_VERSION,
     errors::BlockProcessResult,
     model::{
         services::reachability::MTReachabilityService,
-        stores::{
-            DB, headers::HeaderStoreReader, reachability::DbReachabilityStore, sahyadri_consensus::DbSahyadriConsensusStore,
-            virtual_state::VirtualStores,
-        },
+        stores::{DB, headers::HeaderStoreReader, reachability::DbReachabilityStore, virtual_state::VirtualStores},
     },
     params::Params,
     pipeline::{ProcessingCounters, body_processor::BlockBodyProcessor, virtual_processor::VirtualStateProcessor},
@@ -122,14 +118,56 @@ impl TestConsensus {
         let mut header = header_from_precomputed_hash(hash, parents.clone());
         let parents_by_level = self.consensus.services.parents_manager.calc_block_parents(self.pruning_point(), &parents);
         header.parents_by_level = parents_by_level;
-        let sahyadri_consensus_data = self.consensus.services.sahyadri_consensus_manager.sahyadri_consensus(header.direct_parents());
-        let daa_window = self.consensus.services.window_manager.block_daa_window(&sahyadri_consensus_data).unwrap();
-        header.bits = self.consensus.services.window_manager.calculate_difficulty_bits(&sahyadri_consensus_data, &daa_window);
-        header.daa_score = daa_window.daa_score;
-        header.timestamp = self.consensus.services.window_manager.calc_past_median_time(&sahyadri_consensus_data).unwrap().0 + 1;
-        header.blue_score = sahyadri_consensus_data.blue_score;
-        header.blue_work = sahyadri_consensus_data.blue_work;
 
+        let (ashwa_chain_parent, ordered_mergeset, metrics) =
+            self.consensus.virtual_processor.ashwa_candidate_context(&parents).unwrap();
+
+        let candidate = crate::processes::ashwa::daa::AshwaDaaCandidate {
+            hash,
+            chain_parent: (ashwa_chain_parent != sahyadri_consensus_core::blockhash::ORIGIN).then_some(ashwa_chain_parent),
+            ordered_mergeset,
+            metrics,
+            timestamp: self.params.genesis.timestamp,
+            bits: self.params.genesis.bits,
+            persisted_daa_score: None,
+        };
+
+        let engine = &self.consensus.services.ashwa_daa_engine;
+
+        let difficulty_window_params = crate::processes::ashwa::daa::AshwaDaaParams {
+            genesis_hash: self.params.genesis.hash,
+            window_size: self.params.difficulty_window_size,
+            sample_rate: self.params.difficulty_sample_rate,
+        };
+
+        let difficulty_window = engine.build_candidate_window_uncached(&candidate, difficulty_window_params).unwrap();
+
+        let difficulty_params = crate::processes::ashwa::daa::AshwaDifficultyParams {
+            genesis_hash: self.params.genesis.hash,
+            genesis_bits: self.params.genesis.bits,
+            max_difficulty_target: self.params.max_difficulty_target,
+            min_window_size: crate::processes::ashwa::daa::ASHWA_DAA_MIN_ACTIVATION_SAMPLES,
+            target_time_per_block: self.params.target_time_per_block(),
+            sample_rate: self.params.difficulty_sample_rate,
+            network_type: self.params.net.network_type(),
+        };
+
+        header.bits = engine.calculate_candidate_difficulty_bits(&candidate, &difficulty_window, difficulty_params).unwrap();
+
+        header.daa_score = difficulty_window.daa_score;
+
+        let pmt_window_params = crate::processes::ashwa::daa::AshwaDaaParams {
+            genesis_hash: self.params.genesis.hash,
+            window_size: self.params.past_median_time_window_size,
+            sample_rate: self.params.past_median_time_sample_rate,
+        };
+
+        let pmt_window = engine.build_candidate_window_uncached(&candidate, pmt_window_params).unwrap();
+
+        header.timestamp = engine.calculate_candidate_past_median_time(&candidate, &pmt_window).unwrap() + 1;
+
+        header.blue_score = candidate.metrics.dag_score;
+        header.blue_work = candidate.metrics.cumulative_work;
         header
     }
 
@@ -154,8 +192,10 @@ impl TestConsensus {
         txs: Vec<Transaction>,
     ) -> impl Future<Output = BlockProcessResult<BlockStatus>> {
         let miner_data = MinerData::new(ScriptPublicKey::from_vec(0, vec![]), vec![]);
-        self.validate_and_insert_block(self.build_registry_unit_valid_block_with_parents(hash, parents, miner_data, txs).to_immutable())
-            .virtual_state_task
+        self.validate_and_insert_block(
+            self.build_registry_unit_valid_block_with_parents(hash, parents, miner_data, txs).to_immutable(),
+        )
+        .virtual_state_task
     }
 
     pub fn add_empty_registry_unit_valid_block_with_parents(
@@ -184,15 +224,33 @@ impl TestConsensus {
         template.block
     }
 
+    /// Builds a direct-parent block using an explicitly supplied
+    /// state-valid projected context. Intended for consensus regression tests.
+    pub fn build_registry_unit_valid_block_with_state_context(
+        &self,
+        hash: Hash,
+        parents: Vec<Hash>,
+        miner_data: MinerData,
+        txs: Vec<Transaction>,
+        state_context: crate::model::ashwa_state_context::AshwaStateContextData,
+    ) -> MutableBlock {
+        let mut template =
+            self.block_builder.build_block_template_with_parents_and_state_context(parents, miner_data, txs, state_context).unwrap();
+
+        template.block.header.hash = hash;
+        template.block
+    }
+
     pub fn build_block_with_parents_and_transactions(
         &self,
         hash: Hash,
         parents: Vec<Hash>,
         mut txs: Vec<Transaction>,
     ) -> MutableBlock {
+        let ashwa_dag_score = self.consensus.virtual_processor.ashwa_candidate_context(&parents).unwrap().2;
         let mut header = self.build_header_with_parents(hash, parents);
-        let cb_payload: Vec<u8> = header.blue_score.to_le_bytes().iter().copied() // Blue score
-            .chain(self.consensus.services.coinbase_manager.calc_block_subsidy(header.daa_score).to_le_bytes().iter().copied()) // Subsidy
+        let cb_payload: Vec<u8> = header.blue_score.to_le_bytes().iter().copied() // legacy header blue score
+            .chain(self.consensus.services.coinbase_manager.calc_block_subsidy(ashwa_dag_score.dag_score).to_le_bytes().iter().copied()) // Ashwa subsidy
             .chain((0_u16).to_le_bytes().iter().copied()) // Script public key version
             .chain((0_u8).to_le_bytes().iter().copied()) // Script public key length
             .collect();
@@ -215,16 +273,147 @@ impl TestConsensus {
         self.consensus.shutdown(wait_handles)
     }
 
-    pub fn window_manager(&self) -> &DbWindowManager {
-        &self.consensus.services.window_manager
+    pub fn ashwa_past_median_time_for_hash(&self, hash: Hash) -> u64 {
+        let params = crate::processes::ashwa::daa::AshwaDaaParams {
+            genesis_hash: self.params.genesis.hash,
+            window_size: self.params.past_median_time_window_size,
+            sample_rate: self.params.past_median_time_sample_rate,
+        };
+
+        let engine = &self.consensus.services.ashwa_daa_engine;
+        let window = engine.build_window(hash, params).unwrap();
+
+        engine.calculate_past_median_time(hash, &window).unwrap()
+    }
+
+    /// Return the authoritative Ashwa chain parent for a candidate parent set.
+    pub fn ashwa_chain_parent_for_parents(&self, parents: &[Hash]) -> Hash {
+        self.consensus.virtual_processor.ashwa_candidate_context(parents).unwrap().0
+    }
+
+    /// Assert that a persisted block contains the canonical Ashwa candidate
+    /// ordering and metrics derived from its original direct-parent set.
+    pub fn assert_ashwa_metadata_matches_candidate(&self, hash: Hash, parents: &[Hash]) {
+        use crate::model::stores::{
+            ashwa_consensus::AshwaConsensusStoreReader,
+            ashwa_metrics::AshwaMetricsStoreReader,
+            ashwa_ordered_mergeset::AshwaOrderedMergesetStoreReader,
+        };
+
+        let (expected_chain_parent, expected_ordered_mergeset, _) =
+            self.consensus.virtual_processor.ashwa_candidate_context(parents).unwrap();
+
+        let stored_consensus = self.consensus.storage.ashwa_consensus_store
+            .get_data(hash)
+            .unwrap_or_else(|error| panic!("Missing Ashwa consensus metadata for {hash}: {error:?}"));
+
+        assert_eq!(
+            stored_consensus.chain_parent().unwrap_or(sahyadri_consensus_core::blockhash::ORIGIN),
+            expected_chain_parent,
+            "Persisted Ashwa chain-parent differs from canonical candidate result for {hash}"
+        );
+
+        let stored_ordered_mergeset = self.consensus.storage.ashwa_ordered_mergeset_store
+            .get_ordered_mergeset(hash)
+            .unwrap_or_else(|error| panic!("Missing Ashwa ORDER-DAG mergeset for {hash}: {error:?}"));
+
+        assert_eq!(
+            stored_ordered_mergeset,
+            expected_ordered_mergeset.into(),
+            "Persisted Ashwa ORDER-DAG mergeset differs from canonical candidate result for {hash}"
+        );
+
+        let stored_metrics = self.consensus.storage.ashwa_metrics_store
+            .get_metrics(hash)
+            .unwrap_or_else(|error| panic!("Missing Ashwa metrics for {hash}: {error:?}"));
+
+        let header = self.consensus.storage.headers_store
+            .get_header(hash)
+            .unwrap_or_else(|error| panic!("Missing header while checking Ashwa metrics for {hash}: {error:?}"));
+
+        assert_eq!(
+            stored_metrics.dag_score,
+            header.blue_score,
+            "Persisted Ashwa DAG score does not match header blue_score for {hash}"
+        );
+
+        assert_eq!(
+            stored_metrics.cumulative_work,
+            header.blue_work,
+            "Persisted Ashwa cumulative work does not match header blue_work for {hash}"
+        );
+    }
+
+    /// Calculate candidate PMT before the candidate is persisted.
+    pub fn ashwa_past_median_time_for_parents(&self, parents: &[Hash]) -> u64 {
+        use crate::processes::ashwa::daa::{AshwaDaaCandidate, AshwaDaaParams};
+
+        let (chain_parent, ordered_mergeset, metrics) = self.consensus.virtual_processor.ashwa_candidate_context(parents).unwrap();
+
+        let candidate = AshwaDaaCandidate {
+            hash: sahyadri_consensus_core::blockhash::new_unique(),
+            chain_parent: (chain_parent != sahyadri_consensus_core::blockhash::ORIGIN).then_some(chain_parent),
+            ordered_mergeset,
+            metrics,
+            timestamp: self.params.genesis.timestamp,
+            bits: self.params.genesis.bits,
+            persisted_daa_score: None,
+        };
+
+        let params = AshwaDaaParams {
+            genesis_hash: self.params.genesis.hash,
+            window_size: self.params.past_median_time_window_size,
+            sample_rate: self.params.past_median_time_sample_rate,
+        };
+
+        let engine = &self.consensus.services.ashwa_daa_engine;
+        let window = engine.build_candidate_window(&candidate, params).unwrap();
+
+        engine.calculate_candidate_past_median_time(&candidate, &window).unwrap()
+    }
+
+    /// Calculate Ashwa difficulty bits for a persisted block.
+    pub fn ashwa_difficulty_bits_for_hash(&self, hash: Hash) -> u32 {
+        use crate::processes::ashwa::daa::{AshwaDaaParams, AshwaDifficultyParams};
+
+        let daa_params = AshwaDaaParams {
+            genesis_hash: self.params.genesis.hash,
+            window_size: self.params.difficulty_window_size,
+            sample_rate: self.params.difficulty_sample_rate(),
+        };
+
+        let difficulty_params = AshwaDifficultyParams {
+            genesis_hash: self.params.genesis.hash,
+            genesis_bits: self.params.genesis.bits,
+            max_difficulty_target: self.params.max_difficulty_target,
+            min_window_size: crate::processes::ashwa::daa::ASHWA_DAA_MIN_ACTIVATION_SAMPLES,
+            target_time_per_block: self.params.target_time_per_block(),
+            sample_rate: self.params.difficulty_sample_rate(),
+            network_type: self.params.net.network_type(),
+        };
+
+        let engine = &self.consensus.services.ashwa_daa_engine;
+        let window = engine.build_window(hash, daa_params).unwrap();
+
+        engine.calculate_difficulty_bits(hash, window.as_ref(), difficulty_params).unwrap()
+    }
+
+    /// Return sample hashes selected by the Ashwa DAA window.
+    pub fn ashwa_daa_window_sample_hashes_for_hash(&self, hash: Hash) -> Vec<Hash> {
+        let params = crate::processes::ashwa::daa::AshwaDaaParams {
+            genesis_hash: self.params.genesis.hash,
+            window_size: self.params.difficulty_window_size,
+            sample_rate: self.params.difficulty_sample_rate(),
+        };
+
+        let engine = &self.consensus.services.ashwa_daa_engine;
+        let window = engine.build_window(hash, params).unwrap();
+
+        window.samples.iter().map(|sample| sample.hash).collect()
     }
 
     pub fn dag_traversal_manager(&self) -> &DbDagTraversalManager {
         &self.consensus.services.dag_traversal_manager
-    }
-
-    pub fn sahyadri_consensus_store(&self) -> &Arc<DbSahyadriConsensusStore> {
-        &self.consensus.sahyadri_consensus_store
     }
 
     pub fn reachability_store(&self) -> &Arc<RwLock<DbReachabilityStore>> {
@@ -253,10 +442,6 @@ impl TestConsensus {
 
     pub fn virtual_processor(&self) -> &Arc<VirtualStateProcessor> {
         &self.consensus.virtual_processor
-    }
-
-    pub fn sahyadri_consensus_manager(&self) -> &DbSahyadriConsensusManager {
-        &self.consensus.services.sahyadri_consensus_manager
     }
 }
 

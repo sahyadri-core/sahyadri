@@ -14,7 +14,7 @@ use sahyadri_consensus_core::{
     mass::{ContextualMasses, NonContextualMasses},
     pruning::{PruningPointProof, PruningPointTrustedData, PruningPointsList},
     trusted::{ExternalSahyadriConsensusData, TrustedBlock},
-    tx::{MutableTransaction, Transaction, TransactionId, RegistryRef, TransactionQueryResult, TransactionType, RegistryUnit},
+    tx::{MutableTransaction, RegistryRef, RegistryUnit, Transaction, TransactionId, TransactionQueryResult, TransactionType},
 };
 use sahyadri_utils::sync::rwlock::*;
 use std::{ops::Deref, sync::Arc};
@@ -257,6 +257,10 @@ impl ConsensusSessionOwned {
         self.clone().spawn_blocking(|c| c.get_sink()).await
     }
 
+    pub async fn async_has_trusted_sync_wave_checkpoint(&self) -> bool {
+        self.clone().spawn_blocking(|c| c.has_trusted_sync_wave_checkpoint()).await
+    }
+
     pub async fn async_get_sink_timestamp(&self) -> u64 {
         self.clone().spawn_blocking(|c| c.get_sink_timestamp()).await
     }
@@ -308,15 +312,10 @@ impl ConsensusSessionOwned {
         spk: sahyadri_consensus_core::tx::ScriptPublicKey,
         block_hash: sahyadri_consensus_core::Hash,
     ) -> ConsensusResult<sahyadri_consensus_core::model::proof::AccountProof> {
-        self.clone()
-            .spawn_blocking(move |c| c.get_account_proof(&spk, block_hash))
-            .await
+        self.clone().spawn_blocking(move |c| c.get_account_proof(&spk, block_hash)).await
     }
 
-    pub async fn async_get_block_proof(
-        &self,
-        block_hash: Hash,
-    ) -> ConsensusResult<Option<BlockProof>> {
+    pub async fn async_get_block_proof(&self, block_hash: Hash) -> ConsensusResult<Option<BlockProof>> {
         self.clone().spawn_blocking(move |c| c.get_block_proof(block_hash)).await
     }
 
@@ -324,8 +323,7 @@ impl ConsensusSessionOwned {
         &self,
         block_hash: Hash,
     ) -> ConsensusResult<Option<sahyadri_consensus_core::api::ChainProofDto>> {
-        self.clone().spawn_blocking(move |consensus| consensus.get_chain_proof(block_hash))
-            .await
+        self.clone().spawn_blocking(move |consensus| consensus.get_chain_proof(block_hash)).await
     }
 
     pub async fn async_verify_and_insert_block_proof(
@@ -336,22 +334,16 @@ impl ConsensusSessionOwned {
         proof_bytes: Vec<u8>,
     ) -> ConsensusResult<()> {
         self.clone()
-            .spawn_blocking(move |c| {
-                c.verify_and_insert_block_proof(block_hash, blue_score, aggregated_count, proof_bytes)
-            })
+            .spawn_blocking(move |c| c.verify_and_insert_block_proof(block_hash, blue_score, aggregated_count, proof_bytes))
             .await
     }
 
     pub async fn async_export_sync_wave(
         &self,
         block_hash: Hash,
-    ) -> Result<
-        sahyadri_consensus_core::model::sync_wave::SyncWaveSnapshot,
-        sahyadri_consensus_core::model::sync_wave::SyncWaveError,
-    > {
-        self.clone()
-            .spawn_blocking(move |c| c.export_sync_wave(block_hash))
-            .await
+    ) -> Result<sahyadri_consensus_core::model::sync_wave::SyncWaveSnapshot, sahyadri_consensus_core::model::sync_wave::SyncWaveError>
+    {
+        self.clone().spawn_blocking(move |c| c.export_sync_wave(block_hash)).await
     }
 
     pub async fn async_get_tips_len(&self) -> usize {

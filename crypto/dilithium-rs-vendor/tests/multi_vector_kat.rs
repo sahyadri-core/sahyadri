@@ -63,10 +63,7 @@ fn run_multi_vector(mode: DilithiumMode, n: usize) -> String {
         sign::sign_signature(mode, &mut sig, &m, C_CTX, &rnd, &sk);
 
         // 4. verify
-        assert!(
-            sign::verify(mode, &sig, &m, C_CTX, &pk),
-            "Verification failed at count={} for {:?}", _i, mode
-        );
+        assert!(sign::verify(mode, &sig, &m, C_CTX, &pk), "Verification failed at count={} for {:?}", _i, mode);
 
         // 5. hash pk/sk/sig and accumulate
         let mut pk_hash = [0u8; 32];

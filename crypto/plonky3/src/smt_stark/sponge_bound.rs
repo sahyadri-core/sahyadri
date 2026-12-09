@@ -17,9 +17,7 @@ use rand::rngs::Xoshiro256PlusPlus;
 use rand::SeedableRng;
 
 use crate::config::{SahyadriStarkConfig, F};
-use crate::smt_stark::poseidon2_bound::{
-    prove_single_bound, verify_single_bound, Poseidon2BoundProof,
-};
+use crate::smt_stark::poseidon2_bound::{prove_single_bound, verify_single_bound, Poseidon2BoundProof};
 
 const WIDTH: usize = 8;
 const RATE: usize = 4;
@@ -29,6 +27,7 @@ pub type SpongeChunks = [[F; RATE]; 3];
 
 /// A sponge-hash proof: three Poseidon2 bound sub-proofs plus the
 /// absorbed chunks and the final 4-element output.
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct SpongeHashProof {
     pub perm_proofs: Vec<Poseidon2BoundProof>,
     pub chunks: SpongeChunks,
@@ -55,10 +54,7 @@ pub fn native_sponge_hash(chunks: &SpongeChunks) -> [F; RATE] {
 }
 
 /// Prove a sponge hash.
-pub fn prove_sponge_hash(
-    config: &SahyadriStarkConfig,
-    chunks: SpongeChunks,
-) -> SpongeHashProof {
+pub fn prove_sponge_hash(config: &SahyadriStarkConfig, chunks: SpongeChunks) -> SpongeHashProof {
     let mut state = [F::ZERO; WIDTH];
     let mut perm_proofs: Vec<Poseidon2BoundProof> = Vec::with_capacity(3);
 
@@ -77,21 +73,14 @@ pub fn prove_sponge_hash(
 }
 
 /// Verify a sponge hash proof.
-pub fn verify_sponge_hash(
-    config: &SahyadriStarkConfig,
-    proof: &SpongeHashProof,
-) -> Result<(), String> {
+pub fn verify_sponge_hash(config: &SahyadriStarkConfig, proof: &SpongeHashProof) -> Result<(), String> {
     if proof.perm_proofs.len() != 3 {
-        return Err(format!(
-            "expected 3 perm proofs, got {}",
-            proof.perm_proofs.len()
-        ));
+        return Err(format!("expected 3 perm proofs, got {}", proof.perm_proofs.len()));
     }
 
     // 1. Verify each sub-proof.
     for (i, pp) in proof.perm_proofs.iter().enumerate() {
-        verify_single_bound(config, pp)
-            .map_err(|e| format!("perm {} verify failed: {}", i, e))?;
+        verify_single_bound(config, pp).map_err(|e| format!("perm {} verify failed: {}", i, e))?;
     }
 
     // 2. Check initial absorb (chunk 0 overwrites state[0..RATE]).

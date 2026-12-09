@@ -194,7 +194,7 @@ impl From<NetworkIdError> for JsValue {
 /// @category Consensus
 ///
 #[derive(Clone, Copy, Debug, BorshSerialize, BorshDeserialize, PartialEq, Eq, Hash, Ord, PartialOrd, CastFromJs)]
-#[wasm_bindgen(inspectable)]
+#[wasm_bindgen]
 pub struct NetworkId {
     #[wasm_bindgen(js_name = "type")]
     pub network_type: NetworkType,

@@ -1,8 +1,6 @@
 use criterion::{Criterion, black_box, criterion_group, criterion_main};
 use sahyadri_consensus_core::subnets::SUBNETWORK_ID_COINBASE;
-use sahyadri_consensus_core::tx::{
-    ScriptPublicKey, Transaction, TransactionId, TransactionInput, RegistryRef, TransactionOutput,
-};
+use sahyadri_consensus_core::tx::{RegistryRef, ScriptPublicKey, Transaction, TransactionId, TransactionInput, TransactionOutput};
 use smallvec::smallvec;
 use std::time::{Duration, Instant};
 

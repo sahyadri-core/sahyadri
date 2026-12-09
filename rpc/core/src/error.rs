@@ -2,8 +2,7 @@
 //! [`RpcError`] enum used by RPC primitives.
 //!
 
-use sahyadri_consensus_core::{
-    errors::header::CompressedParentsError, subnets::SubnetworkConversionError, tx::TransactionId};
+use sahyadri_consensus_core::{errors::header::CompressedParentsError, subnets::SubnetworkConversionError, tx::TransactionId};
 use sahyadri_utils::networking::IpAddress;
 use std::{net::AddrParseError, num::TryFromIntError};
 use thiserror::Error;
@@ -175,7 +174,6 @@ impl From<serde_wasm_bindgen::Error> for RpcError {
 }
 
 pub type RpcResult<T> = std::result::Result<T, crate::RpcError>;
-
 
 // Manual Serialize impl — needed because some RpcError variant fields
 // (TryFromIntError, faster_hex::Error, etc.) do not implement Serialize.

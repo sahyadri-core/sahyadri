@@ -15,19 +15,17 @@
 //! The caller is responsible for persisting the overlay's pending nodes
 //! and the new root. This function does not touch any persistent store.
 
-use sahyadri_consensus_core::tx::{FlashTransaction, ScriptPublicKey};
+use sahyadri_consensus_core::tx::{FlashTransaction, ScriptPublicKey, StarkFlashTransaction};
 use sahyadri_database::prelude::StoreError;
 use sahyadri_hashes::Hash;
-use sahyadri_smt::{self, NodeStore, H256};
+use sahyadri_smt::{self, H256, NodeStore};
 
 use crate::model::stores::account_states::AccountStatesStoreReader;
 use crate::model::stores::account_store::{AccountState, FlashEntry};
 use crate::pipeline::virtual_processor::flash_tx::{flash_pubkey_to_spk, hash20_to_p2pkh_spk};
 
-
 use sahyadri_consensus_core::model::proof::{
-    AccountProof, AccountProofFlashEntry, AccountProofPayload, AccountProofState,
-    AccountProofTerminal,
+    AccountProof, AccountProofFlashEntry, AccountProofPayload, AccountProofState, AccountProofTerminal,
 };
 
 #[derive(Debug)]
@@ -110,6 +108,19 @@ pub fn compute_block_account_changes(
     daa_score: u64,
     fee_sinks: Option<&FeeSinks>,
 ) -> Result<(H256, Vec<(ScriptPublicKey, AccountState)>), AccountError> {
+    compute_block_account_changes_with_stark(parent_root, smt_overlay, state_store, flash_txs, &[], rewards, daa_score, fee_sinks)
+}
+
+pub fn compute_block_account_changes_with_stark(
+    parent_root: H256,
+    smt_overlay: &mut impl NodeStore,
+    state_store: &dyn AccountStatesStoreReader,
+    flash_txs: &[FlashTransaction],
+    stark_flash_txs: &[StarkFlashTransaction],
+    rewards: &[(ScriptPublicKey, u64)],
+    daa_score: u64,
+    fee_sinks: Option<&FeeSinks>,
+) -> Result<(H256, Vec<(ScriptPublicKey, AccountState)>), AccountError> {
     use std::collections::HashMap;
 
     let mut touched: HashMap<ScriptPublicKey, AccountState> = HashMap::new();
@@ -135,17 +146,8 @@ pub fn compute_block_account_changes(
         // This runs identically during verify and commit (same parent_root),
         // so both produce the same filtered set and the same SMT root.
         let flash_id = tx.flash_id();
-        if touched
-            .get(&sender_spk)
-            .unwrap()
-            .recent_flashes
-            .iter()
-            .any(|f| f.flash_id == flash_id)
-        {
-            log::debug!(
-                "flash_id already in parent chain state, skipping: {:?}",
-                flash_id
-            );
+        if touched.get(&sender_spk).unwrap().recent_flashes.iter().any(|f| f.flash_id == flash_id) {
+            log::debug!("flash_id already in parent chain state, skipping: {:?}", flash_id);
             continue;
         }
 
@@ -160,8 +162,7 @@ pub fn compute_block_account_changes(
                 continue;
             }
         };
-        let recipient_before =
-            if sender_spk == recipient_spk { sender_after } else { touched.get(&recipient_spk).unwrap().balance };
+        let recipient_before = if sender_spk == recipient_spk { sender_after } else { touched.get(&recipient_spk).unwrap().balance };
         if recipient_before.checked_add(tx.amount).is_none() {
             continue;
         }
@@ -169,11 +170,52 @@ pub fn compute_block_account_changes(
         {
             let sender = touched.get_mut(&sender_spk).unwrap();
             sender.balance = sender_after;
-            sender.recent_flashes.push(FlashEntry {
-                flash_id,
-                expiry_daa_score: tx.expiry_daa_score,
-                block_hash: Hash::default(),
-            });
+            sender.recent_flashes.push(FlashEntry { flash_id, expiry_daa_score: tx.expiry_daa_score, block_hash: Hash::default() });
+        }
+        {
+            let recipient = touched.get_mut(&recipient_spk).unwrap();
+            recipient.balance = recipient_before + tx.amount;
+        }
+        applied_fee_total = new_fee_total;
+    }
+
+    // ── 1a. Apply signatureless FLASH_STARK txs ────────────────
+    for tx in stark_flash_txs {
+        let sender_spk = super::flash_tx::stark_addr_to_spk(&tx.sender_addr);
+        let recipient_spk = super::flash_tx::stark_addr_to_spk(&tx.recipient);
+
+        if !touched.contains_key(&sender_spk) {
+            let s = read_account_state(smt_overlay, state_store, parent_root, &sender_spk)?;
+            touched.insert(sender_spk.clone(), s);
+        }
+        if !touched.contains_key(&recipient_spk) {
+            let s = read_account_state(smt_overlay, state_store, parent_root, &recipient_spk)?;
+            touched.insert(recipient_spk.clone(), s);
+        }
+
+        let flash_id = tx.flash_id();
+        if touched.get(&sender_spk).unwrap().recent_flashes.iter().any(|f| f.flash_id == flash_id) {
+            log::debug!("stark flash_id already in parent chain state, skipping: {:?}", flash_id);
+            continue;
+        }
+
+        let Some(total_debit) = tx.amount.checked_add(tx.fee) else { continue };
+        let sender_after = match touched.get(&sender_spk).unwrap().balance.checked_sub(total_debit) {
+            Some(v) => v,
+            None => {
+                log::debug!("stark flash tx skipped, insufficient balance: {:?}", flash_id);
+                continue;
+            }
+        };
+        let recipient_before = if sender_spk == recipient_spk { sender_after } else { touched.get(&recipient_spk).unwrap().balance };
+        if recipient_before.checked_add(tx.amount).is_none() {
+            continue;
+        }
+        let Some(new_fee_total) = applied_fee_total.checked_add(tx.fee) else { continue };
+        {
+            let sender = touched.get_mut(&sender_spk).unwrap();
+            sender.balance = sender_after;
+            sender.recent_flashes.push(FlashEntry { flash_id, expiry_daa_score: tx.expiry_daa_score, block_hash: Hash::default() });
         }
         {
             let recipient = touched.get_mut(&recipient_spk).unwrap();
@@ -188,11 +230,8 @@ pub fn compute_block_account_changes(
     // exactly by the miner and treasury credits: nothing is minted or burned.
     if applied_fee_total > 0 {
         if let Some(sinks) = fee_sinks {
-            let (miner_fee, treasury_fee) = if sinks.treasury.is_some() {
-                split_transaction_fees(applied_fee_total)
-            } else {
-                (applied_fee_total, 0)
-            };
+            let (miner_fee, treasury_fee) =
+                if sinks.treasury.is_some() { split_transaction_fees(applied_fee_total) } else { (applied_fee_total, 0) };
             let credits = [(Some(&sinks.miner), miner_fee), (sinks.treasury.as_ref(), treasury_fee)];
             for (spk, amount) in credits {
                 let Some(spk) = spk else { continue };
@@ -216,10 +255,7 @@ pub fn compute_block_account_changes(
             touched.insert(miner_spk.clone(), s);
         }
         let miner = touched.get_mut(miner_spk).unwrap();
-        miner.balance = miner
-            .balance
-            .checked_add(*amount)
-            .ok_or(AccountError::ArithmeticOverflow)?;
+        miner.balance = miner.balance.checked_add(*amount).ok_or(AccountError::ArithmeticOverflow)?;
     }
 
     // ── 3. Prune expired flashes on all touched accounts ───────
@@ -249,31 +285,19 @@ pub fn compute_block_account_changes(
 use crate::processes::coinbase::{CoinbaseManager, split_block_subsidy, split_transaction_fees};
 use sahyadri_consensus_core::tx::Transaction;
 
-/// Convert treasury pubkey hex ko SPK.
-/// Existing `commit_virtual_state` jaisa — `ScriptPublicKey::from_vec(0, raw_pubkey)`.
-fn treasury_spk_from_hex(hex: &str) -> Option<ScriptPublicKey> {
-    if hex.is_empty() {
+/// Convert 32-byte signatureless treasury address hex (64 hex chars) to SPK.
+pub(super) fn treasury_spk_from_hex(hex: &str) -> Option<ScriptPublicKey> {
+    if hex.len() != 64 {
         return None;
     }
-    // Dilithium pubkey size = 1952 bytes
-    let mut bytes = vec![0u8; 1952];
-    if faster_hex::hex_decode(hex.as_bytes(), &mut bytes).is_ok() {
-        Some(ScriptPublicKey::from_vec(0, bytes))
-    } else {
-        None
-    }
+    let mut addr32 = [0u8; 32];
+    if faster_hex::hex_decode(hex.as_bytes(), &mut addr32).is_ok() { Some(super::flash_tx::stark_addr_to_spk(&addr32)) } else { None }
 }
 
-/// Block ke txs se account-model effects nikalo.
-///
-/// **Ye function pure hai** — kuch mutate nahi karta.
 ///
 /// Returns:
-/// - `flash_txs`: block ke flash txs, canonical order me
 /// - `rewards`: `[(spk, amount)]` — miner + treasury credit
 ///
-/// DID txs aur legacy account txs **ignore** hote hain — ye SMT state ka
-/// part nahi hain (DID alag store me, legacy dead hai).
 pub fn extract_block_effects(
     txs: &[Transaction],
     coinbase_manager: &CoinbaseManager,
@@ -293,11 +317,7 @@ pub fn extract_block_effects(
     if let Ok(cb) = coinbase_manager.deserialize_coinbase_payload(&txs[0].payload) {
         let total = cb.subsidy;
         if total > 0 {
-            let (miner_reward, dev_fee) = if treasury_hex.is_empty() {
-                (total, 0)
-            } else {
-                split_block_subsidy(total)
-            };
+            let (miner_reward, dev_fee) = if treasury_hex.is_empty() { (total, 0) } else { split_block_subsidy(total) };
 
             rewards.push((cb.miner_data.script_public_key.clone(), miner_reward));
 
@@ -339,16 +359,13 @@ pub fn prove_account<S: NodeStore>(
     let key = account_key_hash(spk);
 
     // 1. SMT proof
-    let smt_proof = sahyadri_smt::prove(smt_store, root, &key)
-        .map_err(AccountError::Smt)?;
+    let smt_proof = sahyadri_smt::prove(smt_store, root, &key).map_err(AccountError::Smt)?;
 
     // 2. Translate into serde-friendly shape
     let siblings = smt_proof.siblings.clone();
     let terminal = match smt_proof.terminal {
         sahyadri_smt::Terminal::Empty => AccountProofTerminal::Empty,
-        sahyadri_smt::Terminal::Leaf { key, value } => {
-            AccountProofTerminal::Leaf { key, value }
-        }
+        sahyadri_smt::Terminal::Leaf { key, value } => AccountProofTerminal::Leaf { key, value },
     };
 
     // 3. Resolve account state via leaf value.
@@ -373,10 +390,7 @@ pub fn prove_account<S: NodeStore>(
                             recent_flashes: s
                                 .recent_flashes
                                 .iter()
-                                .map(|f| AccountProofFlashEntry {
-                                    flash_id: f.flash_id,
-                                    expiry_daa_score: f.expiry_daa_score,
-                                })
+                                .map(|f| AccountProofFlashEntry { flash_id: f.flash_id, expiry_daa_score: f.expiry_daa_score })
                                 .collect(),
                         }),
                         *value,
@@ -388,7 +402,7 @@ pub fn prove_account<S: NodeStore>(
     };
 
     Ok(AccountProof {
-        block_hash: Default::default(),   // caller sets
+        block_hash: Default::default(), // caller sets
         account_root: Hash::from_bytes(root),
         key,
         proof: AccountProofPayload { siblings, terminal },
@@ -396,7 +410,6 @@ pub fn prove_account<S: NodeStore>(
         state_hash,
     })
 }
-
 
 /// Accounts that receive the flash transaction fees of one block.
 #[derive(Clone, Debug)]
@@ -408,11 +421,7 @@ pub struct FeeSinks {
 /// Builds the fee recipients of a block from its coinbase payload. Returns
 /// `None` when the payload cannot be decoded (coinbase validation rejects
 /// such a block anyway).
-pub fn fee_sinks_for_block(
-    txs: &[Transaction],
-    coinbase_manager: &CoinbaseManager,
-    treasury_hex: &str,
-) -> Option<FeeSinks> {
+pub fn fee_sinks_for_block(txs: &[Transaction], coinbase_manager: &CoinbaseManager, treasury_hex: &str) -> Option<FeeSinks> {
     let cb = coinbase_manager.deserialize_coinbase_payload(&txs.first()?.payload).ok()?;
     let treasury = if treasury_hex.is_empty() { None } else { treasury_spk_from_hex(treasury_hex) };
     Some(FeeSinks { miner: cb.miner_data.script_public_key.clone(), treasury })
@@ -421,7 +430,7 @@ pub fn fee_sinks_for_block(
 #[cfg(test)]
 mod proof_generation_tests {
     use super::*;
-    use sahyadri_smt::{MemStore, EMPTY as SMT_EMPTY};
+    use sahyadri_smt::{EMPTY as SMT_EMPTY, MemStore};
     use std::collections::HashMap;
 
     /// In-memory mock of `AccountStatesStoreReader` for tests.
@@ -429,10 +438,7 @@ mod proof_generation_tests {
 
     impl AccountStatesStoreReader for MockStatesStore {
         fn get(&self, state_hash: Hash) -> Result<AccountState, StoreError> {
-            self.0
-                .get(&state_hash)
-                .cloned()
-                .ok_or_else(|| StoreError::DataInconsistency(format!("state not found: {state_hash}")))
+            self.0.get(&state_hash).cloned().ok_or_else(|| StoreError::DataInconsistency(format!("state not found: {state_hash}")))
         }
     }
 
@@ -445,10 +451,7 @@ mod proof_generation_tests {
     }
 
     /// Insert an account into a fresh SMT, return (store, root, state_hash, state_store).
-    fn setup_one_account(
-        spk: &ScriptPublicKey,
-        balance: u64,
-    ) -> (MemStore, H256, Hash, MockStatesStore) {
+    fn setup_one_account(spk: &ScriptPublicKey, balance: u64) -> (MemStore, H256, Hash, MockStatesStore) {
         let mut smt = MemStore::default();
         let key = account_key_hash(spk);
         let state = test_state(balance);
@@ -466,9 +469,7 @@ mod proof_generation_tests {
             siblings: p.siblings.clone(),
             terminal: match &p.terminal {
                 AccountProofTerminal::Empty => sahyadri_smt::Terminal::Empty,
-                AccountProofTerminal::Leaf { key, value } => {
-                    sahyadri_smt::Terminal::Leaf { key: *key, value: *value }
-                }
+                AccountProofTerminal::Leaf { key, value } => sahyadri_smt::Terminal::Leaf { key: *key, value: *value },
             },
         }
     }
@@ -495,10 +496,7 @@ mod proof_generation_tests {
         // Cryptographic verification
         let value: [u8; 32] = state_hash.as_bytes().try_into().unwrap();
         let smt_proof = to_smt_proof(&proof.proof);
-        assert!(
-            sahyadri_smt::verify_inclusion(&root, &proof.key, &value, &smt_proof),
-            "inclusion proof must verify against root"
-        );
+        assert!(sahyadri_smt::verify_inclusion(&root, &proof.key, &value, &smt_proof), "inclusion proof must verify against root");
     }
 
     #[test]
@@ -525,10 +523,7 @@ mod proof_generation_tests {
 
         // Cryptographic verification (handles both exclusion cases).
         let smt_proof = to_smt_proof(&proof.proof);
-        assert!(
-            sahyadri_smt::verify_exclusion(&root, &proof.key, &smt_proof),
-            "exclusion proof must verify against root"
-        );
+        assert!(sahyadri_smt::verify_exclusion(&root, &proof.key, &smt_proof), "exclusion proof must verify against root");
     }
 
     #[test]
@@ -568,4 +563,12 @@ mod fee_policy_tests {
             assert!(super::treasury_spk_from_hex(hex).is_some());
         }
     }
+}
+
+/// Extract all `FLASH_STARK` transactions from a block's transaction list (skipping coinbase).
+pub fn extract_stark_flash_txs(txs: &[Transaction]) -> Vec<StarkFlashTransaction> {
+    if txs.is_empty() {
+        return Vec::new();
+    }
+    txs.iter().skip(1).filter_map(StarkFlashTransaction::from_transaction).collect()
 }

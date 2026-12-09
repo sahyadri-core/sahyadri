@@ -121,7 +121,8 @@ impl Monitor {
 
                 let pending_registry_unit_info =
                     if pending_registry_unit_count > 0 { format!("({pending_registry_unit_count} pending)") } else { "".to_string() };
-                let registry_unit_info = style(format!("{mature_registry_unit_count} REGISTRY_UNITs {pending_registry_unit_info}")).dim();
+                let registry_unit_info =
+                    style(format!("{mature_registry_unit_count} REGISTRY_UNITs {pending_registry_unit_info}")).dim();
 
                 tprintln!(ctx, "{} {id}: {balance_strings}   {registry_unit_info}", style("balance".pad_to_width(8)).blue());
             }

@@ -18,8 +18,8 @@ use p3_field::{Field, PrimeCharacteristicRing};
 use p3_matrix::dense::RowMajorMatrix;
 use p3_multi_stark::config::MultiStarkConfig;
 use p3_multi_stark::{
-    prove, setup, verify, ProverInstance, ProverInstances,
-    VerifierInstance, VerifierInstances, ProvingKey, VerifyingKey,
+    ProverInstance, ProverInstances, ProvingKey, VerifierInstance, VerifierInstances, VerifyingKey,
+    prove, setup, verify,
 };
 use p3_poseidon2b::poseidon2b_permutation;
 use p3_sumcheck::layout::{Layout, SuffixProver, Table};
@@ -35,7 +35,9 @@ type M = GroupedCodewordMmcs<InnerMmcs>;
 type ME = GroupedCodewordMmcs<InnerMmcs>;
 type Ch = blake3::LevelChallenger<F>;
 
-fn blk(n: u128) -> F { F::from_le_bytes(n.to_le_bytes()) }
+fn blk(n: u128) -> F {
+    F::from_le_bytes(n.to_le_bytes())
+}
 
 // Same layout as Session A/B
 pub const A_FOLD_LO: usize = 0;
@@ -84,7 +86,9 @@ fn compute_lagrange_coeffs() -> [[F; 5]; 5] {
         let mut deg = 0;
         let mut denom = F::ONE;
         for j in 0..5 {
-            if i == j { continue; }
+            if i == j {
+                continue;
+            }
             let xj = blk(j as u128);
             let xi = blk(i as u128);
             denom = denom * (xi + xj);
@@ -92,8 +96,12 @@ fn compute_lagrange_coeffs() -> [[F; 5]; 5] {
             for k in 0..=deg + 1 {
                 if k < 5 {
                     let mut v = F::ZERO;
-                    if k >= 1 { v = v + poly[k - 1]; }
-                    if k <= deg { v = v + xj * poly[k]; }
+                    if k >= 1 {
+                        v = v + poly[k - 1];
+                    }
+                    if k <= deg {
+                        v = v + xj * poly[k];
+                    }
                     new_poly[k] = v;
                 }
             }
@@ -101,7 +109,9 @@ fn compute_lagrange_coeffs() -> [[F; 5]; 5] {
             deg += 1;
         }
         let denom_inv = denom.try_inverse().expect("distinct");
-        for k in 0..5 { result[i][k] = poly[k] * denom_inv; }
+        for k in 0..5 {
+            result[i][k] = poly[k] * denom_inv;
+        }
     }
     result
 }
@@ -112,7 +122,9 @@ fn lagrange_eval_native(h: [F; 5], alpha: F) -> F {
     let mut alpha_pow = F::ONE;
     for k in 0..5 {
         let mut ck = F::ZERO;
-        for i in 0..5 { ck = ck + h[i] * coeffs[i][k]; }
+        for i in 0..5 {
+            ck = ck + h[i] * coeffs[i][k];
+        }
         result = result + ck * alpha_pow;
         alpha_pow = alpha_pow * alpha;
     }
@@ -121,8 +133,13 @@ fn lagrange_eval_native(h: [F; 5], alpha: F) -> F {
 
 fn sumcheck_interp<AB: AirBuilder<F = BinaryField128>>(
     b: &mut AB,
-    e0: AB::Expr, e1: AB::Expr, e2: AB::Expr, e3: AB::Expr,
-    run_in: AB::Expr, chal: AB::Expr, run_out: AB::Expr,
+    e0: AB::Expr,
+    e1: AB::Expr,
+    e2: AB::Expr,
+    e3: AB::Expr,
+    run_in: AB::Expr,
+    chal: AB::Expr,
+    run_out: AB::Expr,
 ) {
     let h: [AB::Expr; 5] = [e0.clone(), run_in.clone() + e0, e1, e2, e3];
     let lagrange = compute_lagrange_coeffs();
@@ -154,8 +171,12 @@ fn commit_hash(left: F, right: F) -> F {
 
 pub struct ComposeAir;
 impl<Fb> BaseAir<Fb> for ComposeAir {
-    fn width(&self) -> usize { WIDTH }
-    fn num_public_values(&self) -> usize { NUM_PUBLIC }
+    fn width(&self) -> usize {
+        WIDTH
+    }
+    fn num_public_values(&self) -> usize {
+        NUM_PUBLIC
+    }
 }
 
 impl<AB: AirBuilder<F = BinaryField128>> Air<AB> for ComposeAir {
@@ -291,7 +312,9 @@ fn build_compose_trace(left: &Node, right: &Node) -> RowMajorMatrix<F> {
         values[r * WIDTH + A_SC_RUN_IN] = rin;
         values[r * WIDTH + A_SC_RUN_OUT] = rout;
         values[r * WIDTH + A_SC_CHAL] = chal;
-        if r == 2 { values[r * WIDTH + A_SC_IS_LAST] = F::ONE; }
+        if r == 2 {
+            values[r * WIDTH + A_SC_IS_LAST] = F::ONE;
+        }
         prev = rout;
     }
     values[3 * WIDTH + A_SC_IS_LAST] = F::ONE;
@@ -329,7 +352,9 @@ fn build_compose_trace(left: &Node, right: &Node) -> RowMajorMatrix<F> {
         values[r * WIDTH + B_SC_RUN_IN] = rin;
         values[r * WIDTH + B_SC_RUN_OUT] = rout;
         values[r * WIDTH + B_SC_CHAL] = chal;
-        if r == 6 { values[r * WIDTH + B_SC_IS_LAST] = F::ONE; }
+        if r == 6 {
+            values[r * WIDTH + B_SC_IS_LAST] = F::ONE;
+        }
         prev = rout;
     }
 
@@ -343,26 +368,46 @@ fn build_compose_trace(left: &Node, right: &Node) -> RowMajorMatrix<F> {
     RowMajorMatrix::new(values, WIDTH)
 }
 
-struct Cfg { pcs: BinaryPcs<F, E, M, ME> }
+struct Cfg {
+    pcs: BinaryPcs<F, E, M, ME>,
+}
 impl MultiStarkConfig for Cfg {
-    type Val = F; type Challenge = E; type Challenger = Ch;
+    type Val = F;
+    type Challenge = E;
+    type Challenger = Ch;
     type Pcs = BinaryPcs<F, E, M, ME>;
-    fn pcs(&self) -> &Self::Pcs { &self.pcs }
-    fn min_num_variables(&self) -> usize { 1 }
+    fn pcs(&self) -> &Self::Pcs {
+        &self.pcs
+    }
+    fn min_num_variables(&self) -> usize {
+        1
+    }
     fn build_witness(&self, tables: Vec<Table<F>>) -> p3_sumcheck::layout::Witness<F> {
         SuffixProver::<F, E>::new_witness(tables, 0)
     }
-    fn committed_table<'a>(&self, data: &'a p3_binary_pcs::BinaryPcsProverData<F, E, M>, index: usize) -> &'a Table<F> {
+    fn committed_table<'a>(
+        &self,
+        data: &'a p3_binary_pcs::BinaryPcsProverData<F, E, M>,
+        index: usize,
+    ) -> &'a Table<F> {
         data.table(index)
     }
 }
 
-fn make_ch() -> Ch { Ch::from_hasher(vec![], blake3::byte_hash()) }
+fn make_ch() -> Ch {
+    Ch::from_hasher(vec![], blake3::byte_hash())
+}
 
 fn build_pcs(arity: usize) -> BinaryPcs<F, E, M, ME> {
     let cfg = BinaryPcsConfig::try_new::<F, E>(
-        arity, BinaryPcsParams { log_inv_rate: 2, pow_bits: 0, security_level: 40 },
-    ).unwrap();
+        arity,
+        BinaryPcsParams {
+            log_inv_rate: 2,
+            pow_bits: 0,
+            security_level: 40,
+        },
+    )
+    .unwrap();
     let mmcs = Poseidon2bMmcs::new();
     let round = Poseidon2bMmcs::new();
     BinaryPcs::new(cfg, M::new(mmcs, 8), ME::for_folding(round, &cfg)).unwrap()
@@ -383,21 +428,38 @@ impl BatchProver {
         // Single trace: 8 rows × batch_size instances
         let total_cells = 8 * WIDTH * batch_size;
         let arity = total_cells.next_power_of_two().trailing_zeros() as usize;
-        let config = Cfg { pcs: build_pcs(arity) };
+        let config = Cfg {
+            pcs: build_pcs(arity),
+        };
         let air = ComposeAir;
         // Airs: batch_size instances of same AIR (same arity, shared setup)
         let airs: Vec<&ComposeAir> = (0..batch_size).map(|_| &air).collect();
         let mut ch_s = make_ch();
         let (pk, vk) = setup(&config, &airs, &mut ch_s).unwrap();
-        println!("Batch setup (size {}): {:.0}ms", batch_size, start.elapsed().as_secs_f64() * 1000.0);
-        Self { config, pk, vk, air, log_h: 3 }
+        println!(
+            "Batch setup (size {}): {:.0}ms",
+            batch_size,
+            start.elapsed().as_secs_f64() * 1000.0
+        );
+        Self {
+            config,
+            pk,
+            vk,
+            air,
+            log_h: 3,
+        }
     }
 
     fn compose_batch(&self, pairs: &[(Node, Node)]) -> Vec<(Node, usize)> {
         let mut instances = Vec::new();
         for (l, r) in pairs {
             let trace = build_compose_trace(l, r);
-            instances.push(ProverInstance::new(&self.air, Table::new(trace.transpose()), &self.pk, &[]));
+            instances.push(ProverInstance::new(
+                &self.air,
+                Table::new(trace.transpose()),
+                &self.pk,
+                &[],
+            ));
         }
         let mut ch_p = make_ch();
         let proof = prove(&self.config, ProverInstances::new(instances), 0, &mut ch_p).unwrap();
@@ -412,7 +474,14 @@ impl BatchProver {
             verifs.push(VerifierInstance::new(&self.air, &self.vk, self.log_h, &[]));
         }
         let mut ch_v = make_ch();
-        verify(&self.config, VerifierInstances::new(verifs), &proof, 0, &mut ch_v).unwrap();
+        verify(
+            &self.config,
+            VerifierInstances::new(verifs),
+            &proof,
+            0,
+            &mut ch_v,
+        )
+        .unwrap();
 
         // New nodes
         let mut next = Vec::new();
@@ -422,7 +491,12 @@ impl BatchProver {
                 l.fold_state.3,
                 r.fold_state.3,
                 commit_hash(l.fold_state.2, r.fold_state.2),
-                fold(l.fold_state.3, r.fold_state.3, commit_hash(l.fold_state.2, r.fold_state.2), blk(0)),
+                fold(
+                    l.fold_state.3,
+                    r.fold_state.3,
+                    commit_hash(l.fold_state.2, r.fold_state.2),
+                    blk(0),
+                ),
             );
             let e0 = commit_hash(l.sc_state.0, r.sc_state.0);
             let e1 = commit_hash(l.sc_state.1, r.sc_state.1);
@@ -433,7 +507,14 @@ impl BatchProver {
             let h: [F; 5] = [e0, rin + e0, e1, e2, e3];
             let rout = lagrange_eval_native(h, chal);
             let new_sc = (e0, e1, e2, e3, rin, rout, chal);
-            next.push((Node { fold_state: new_fold, sc_state: new_sc, commit: new_commit }, size));
+            next.push((
+                Node {
+                    fold_state: new_fold,
+                    sc_state: new_sc,
+                    commit: new_commit,
+                },
+                size,
+            ));
         }
         next
     }
@@ -441,11 +522,14 @@ impl BatchProver {
 
 fn build_tree_batched(n_leaves: usize, batch_size: usize) -> (Node, usize, std::time::Duration) {
     let start = Instant::now();
-    let mut level: Vec<Node> = (0..n_leaves).map(|i| make_leaf(0x1000 + i as u128 * 0x100)).collect();
+    let mut level: Vec<Node> = (0..n_leaves)
+        .map(|i| make_leaf(0x1000 + i as u128 * 0x100))
+        .collect();
     let mut last_size = 0;
 
     while level.len() > 1 {
-        let pairs: Vec<(Node, Node)> = level.chunks(2)
+        let pairs: Vec<(Node, Node)> = level
+            .chunks(2)
             .filter(|p| p.len() == 2)
             .map(|p| (p[0].clone(), p[1].clone()))
             .collect();
@@ -511,21 +595,24 @@ use rayon::prelude::*;
 
 fn build_tree_parallel(n_leaves: usize, batch_size: usize) -> (Node, usize, std::time::Duration) {
     let start = Instant::now();
-    let mut level: Vec<Node> = (0..n_leaves).map(|i| make_leaf(0x1000 + i as u128 * 0x100)).collect();
+    let mut level: Vec<Node> = (0..n_leaves)
+        .map(|i| make_leaf(0x1000 + i as u128 * 0x100))
+        .collect();
     let mut last_size = 0;
 
     while level.len() > 1 {
-        let pairs: Vec<(Node, Node)> = level.chunks(2)
+        let pairs: Vec<(Node, Node)> = level
+            .chunks(2)
             .filter(|p| p.len() == 2)
             .map(|p| (p[0].clone(), p[1].clone()))
             .collect();
 
         // Rayon-parallel batches within this level
-        let batches: Vec<Vec<(Node, Node)>> = pairs.chunks(batch_size)
-            .map(|c| c.to_vec())
-            .collect();
+        let batches: Vec<Vec<(Node, Node)>> =
+            pairs.chunks(batch_size).map(|c| c.to_vec()).collect();
 
-        let results: Vec<Vec<(Node, usize)>> = batches.par_iter()
+        let results: Vec<Vec<(Node, usize)>> = batches
+            .par_iter()
             .map(|batch| {
                 let prover = BatchProver::new(batch.len());
                 prover.compose_batch(batch)

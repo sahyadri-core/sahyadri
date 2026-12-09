@@ -5,24 +5,22 @@
 //! Reference: recursion/tests/binary_grouped_prepared_layer.rs (ConstantAir → Blake3)
 //! Reference: recursion/tests/blake3_bridge_test.rs (A2.3d, binary proof works)
 
-use p3_binary_field::{BinaryField128, BinaryField64};
+use p3_binary_field::{BinaryField64, BinaryField128};
+use p3_binary_pcs::{BinaryPcs, BinaryPcsConfig, BinaryPcsParams, GroupedCodewordMmcs};
 use p3_blake3_air::Blake3BinaryAir;
-use p3_binary_pcs::{
-    BinaryPcs, BinaryPcsConfig, BinaryPcsParams, GroupedCodewordMmcs,
-};
 use p3_circuit::ops::ByteHash;
+use p3_field::PrimeCharacteristicRing;
+use p3_matrix::Matrix;
 use p3_matrix::dense::RowMajorMatrix;
 use p3_multi_stark::config::MultiStarkConfig;
-use p3_multi_stark::{prove, setup, ProverInstance, ProverInstances};
+use p3_multi_stark::{ProverInstance, ProverInstances, prove, setup};
+use p3_recursion::ProveNextLayerParams;
 use p3_recursion::builtin_config::{FriConfigV1, SuiteIdV1, goldilocks_d2_poseidon2_binary};
 use p3_recursion::pcs::binary::BinaryCodewordGrouping;
 use p3_recursion::prepared::PreparedBinaryGroupedMultiStarkLayer;
 use p3_recursion::verifier::BinaryGroupedMultiStarkVerifier;
-use p3_recursion::ProveNextLayerParams;
 use p3_sumcheck::layout::{Layout, Table};
 use p3_test_utils::binary_field_params::blake3;
-use p3_matrix::Matrix;
-use p3_field::PrimeCharacteristicRing;
 
 // ── Types (from A2.3d, known good) ──
 type F = BinaryField64;
@@ -46,8 +44,12 @@ impl MultiStarkConfig for Blake3Config {
     type Challenge = E;
     type Challenger = Ch;
     type Pcs = BinaryPcs<F, E, M, ME>;
-    fn pcs(&self) -> &Self::Pcs { &self.pcs }
-    fn min_num_variables(&self) -> usize { 1 }
+    fn pcs(&self) -> &Self::Pcs {
+        &self.pcs
+    }
+    fn min_num_variables(&self) -> usize {
+        1
+    }
     fn build_witness(&self, tables: Vec<Table<F>>) -> p3_sumcheck::layout::Witness<F> {
         p3_sumcheck::layout::SuffixProver::<F, E>::new_witness(tables, 0)
     }
@@ -63,8 +65,13 @@ impl MultiStarkConfig for Blake3Config {
 fn build_blake3_pcs() -> (Blake3Config, Tree, RoundTree, BinaryPcsConfig) {
     let cfg = BinaryPcsConfig::try_new::<F, E>(
         17,
-        BinaryPcsParams { log_inv_rate: 2, pow_bits: 0, security_level: 40 },
-    ).unwrap();
+        BinaryPcsParams {
+            log_inv_rate: 2,
+            pow_bits: 0,
+            security_level: 40,
+        },
+    )
+    .unwrap();
     let mmcs = Tree::new(
         blake3::FieldHash::new(blake3::byte_hash()),
         blake3::Compress::new(blake3::byte_hash()),
@@ -76,7 +83,12 @@ fn build_blake3_pcs() -> (Blake3Config, Tree, RoundTree, BinaryPcsConfig) {
         0,
     );
     let config = Blake3Config {
-        pcs: BinaryPcs::new(cfg, M::new(mmcs.clone(), 8), ME::for_folding(round.clone(), &cfg)).unwrap(),
+        pcs: BinaryPcs::new(
+            cfg,
+            M::new(mmcs.clone(), 8),
+            ME::for_folding(round.clone(), &cfg),
+        )
+        .unwrap(),
     };
     (config, mmcs, round, cfg)
 }
@@ -114,7 +126,11 @@ fn blake3_binary_to_goldilocks() {
         }
     }
     let padded_trace = RowMajorMatrix::new(padded, padded_width);
-    println!("padded trace: {} x {}", padded_trace.height(), padded_trace.width());
+    println!(
+        "padded trace: {} x {}",
+        padded_trace.height(),
+        padded_trace.width()
+    );
 
     // ─── Blake3 PCS + proof (A2.3d) ───
     let (blake3_config, mmcs, round, cfg) = build_blake3_pcs();
@@ -130,7 +146,8 @@ fn blake3_binary_to_goldilocks() {
         ProverInstances::new(vec![instance]),
         0,
         &mut ch_prove,
-    ).unwrap();
+    )
+    .unwrap();
     println!("A2.3e step 1: MultiStarkProof generated");
 
     // ═══ Step 2: Output config — Goldilocks D2 binary ═══
@@ -139,10 +156,20 @@ fn blake3_binary_to_goldilocks() {
     let output_config = goldilocks_d2_poseidon2_binary(
         &FriConfigV1::new(
             SuiteIdV1::GoldilocksD2Poseidon2BinaryFri,
-            3, 0, 1, 60, 0, 20, 4, 0, 0, 0,
+            3,
+            0,
+            1,
+            60,
+            0,
+            20,
+            4,
+            0,
+            0,
+            0,
         ),
         &artifact_limits.verifier,
-    ).unwrap();
+    )
+    .unwrap();
     println!("A2.3e step 2: Goldilocks output config built");
 
     // ═══ Step 3: Build plan (BinaryGroupedMultiStarkVerifier) ═══
@@ -153,14 +180,18 @@ fn blake3_binary_to_goldilocks() {
     };
     let plan = BinaryGroupedMultiStarkVerifier::<F, E>::with_limits(
         &[&air],
-        &[3],                         // log2(8 rows) = 3
+        &[3], // log2(8 rows) = 3
         cfg,
         ByteHash::Keccak256,
-        0, 0, 16, 128,
+        0,
+        0,
+        16,
+        128,
         BinaryCodewordGrouping::Codeword(8),
         BinaryCodewordGrouping::Folding,
-        &plan_limits,                 // extra limits arg
-    ).unwrap();
+        &plan_limits, // extra limits arg
+    )
+    .unwrap();
     println!("A2.3e step 3: plan built");
 
     // ═══ Step 4: PreparedBinaryGroupedMultiStarkLayer (H2 bridge) ═══
@@ -177,7 +208,8 @@ fn blake3_binary_to_goldilocks() {
         output_config,
         ProveNextLayerParams::default(),
         &layer_limits,
-    ).unwrap();
+    )
+    .unwrap();
     println!("A2.3e step 4: layer built");
 
     // ═══ Step 5: import_native + prove → RecursionOutput<Goldilocks> ═══
@@ -191,10 +223,16 @@ fn blake3_binary_to_goldilocks() {
     let public_wrapped: Vec<Vec<F>> = vec![public.clone()];
     let output = layer.prove(&native_input, &public_wrapped).unwrap();
     println!("A2.3e step 5b: Goldilocks RecursionOutput produced");
-    println!("  output proof size: {} bytes (rough)", core::mem::size_of_val(&output.0));
+    println!(
+        "  output proof size: {} bytes (rough)",
+        core::mem::size_of_val(&output.0)
+    );
 
     // ═══ Step 6: verify the Goldilocks proof ═══
-    let expected = layer.statement_layout().pack::<p3_goldilocks::Goldilocks>(&public_wrapped).unwrap();
+    let expected = layer
+        .statement_layout()
+        .pack::<p3_goldilocks::Goldilocks>(&public_wrapped)
+        .unwrap();
     layer.verifier().verify(&output.0, &expected).unwrap();
     println!("A2.3e step 6: Goldilocks proof VERIFIED");
 

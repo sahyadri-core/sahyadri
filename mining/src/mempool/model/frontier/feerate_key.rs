@@ -102,7 +102,7 @@ pub(crate) mod tests {
     use super::*;
     use sahyadri_consensus_core::{
         subnets::SUBNETWORK_ID_NATIVE,
-        tx::{Transaction, TransactionInput, RegistryRef},
+        tx::{RegistryRef, Transaction, TransactionInput},
     };
     use sahyadri_hashes::{HasherBase, TransactionID};
     use std::sync::Arc;

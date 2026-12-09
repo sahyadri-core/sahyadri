@@ -23,7 +23,7 @@ use opcodes::codes::OpReturn;
 use opcodes::{OpCond, codes, to_small_int};
 use sahyadri_consensus_core::hashing::sighash::{SigHashReusedValues, SigHashReusedValuesUnsync, calc_signature_hash};
 use sahyadri_consensus_core::hashing::sighash_type::SigHashType;
-use sahyadri_consensus_core::tx::{ScriptPublicKey, TransactionInput, RegistryUnit, VerifiableTransaction};
+use sahyadri_consensus_core::tx::{RegistryUnit, ScriptPublicKey, TransactionInput, VerifiableTransaction};
 use sahyadri_txscript_errors::TxScriptError;
 use script_class::ScriptClass;
 
@@ -386,8 +386,8 @@ impl<'a, T: VerifiableTransaction, Reused: SigHashReusedValues> TxScriptEngine<'
         // try_for_each quits only if an error occurred. So, we always run over all scripts if
         // each is successful
         scripts.iter().enumerate().filter(|(_, s)| !s.is_empty()).try_for_each(|(idx, s)| {
-            let verify_only_push =
-                idx == 0 && matches!(self.script_source, ScriptSource::TxInput { tx: _, input: _, idx: _, registry_unit_entry: _, is_p2sh: _ });
+            let verify_only_push = idx == 0
+                && matches!(self.script_source, ScriptSource::TxInput { tx: _, input: _, idx: _, registry_unit_entry: _, is_p2sh: _ });
             // Save script in p2sh
             if is_p2sh && idx == 1 {
                 saved_stack = Some(self.dstack.clone());
@@ -591,8 +591,7 @@ impl<'a, T: VerifiableTransaction, Reused: SigHashReusedValues> TxScriptEngine<'
         // one (for example SIGHASH_ALL), allowing outputs to be rewritten
         // after signing.
         let embedded = match sig.last() {
-            Some(&b) => SigHashType::from_u8(b)
-                .map_err(|_| TxScriptError::InvalidSigHashType(b))?,
+            Some(&b) => SigHashType::from_u8(b).map_err(|_| TxScriptError::InvalidSigHashType(b))?,
             None => return Err(TxScriptError::InvalidSignature("empty sig blob".into())),
         };
         if embedded.to_u8() != hash_type.to_u8() {
@@ -627,7 +626,7 @@ mod tests {
     use sahyadri_consensus_core::hashing::sighash::SigHashReusedValuesUnsync;
     use sahyadri_consensus_core::hashing::sighash_type::SIG_HASH_ALL;
     use sahyadri_consensus_core::tx::{
-        MutableTransaction, PopulatedTransaction, ScriptPublicKey, Transaction, TransactionId, RegistryRef, TransactionOutput,
+        MutableTransaction, PopulatedTransaction, RegistryRef, ScriptPublicKey, Transaction, TransactionId, TransactionOutput,
     };
     use smallvec::SmallVec;
 
@@ -683,7 +682,8 @@ mod tests {
 
             let populated_tx = PopulatedTransaction::new(&tx, vec![registry_unit_entry.clone()]);
 
-            let mut vm = TxScriptEngine::from_transaction_input(&populated_tx, &input, 0, &registry_unit_entry, &reused_values, &sig_cache);
+            let mut vm =
+                TxScriptEngine::from_transaction_input(&populated_tx, &input, 0, &registry_unit_entry, &reused_values, &sig_cache);
             assert_eq!(vm.execute(), test.expected_result);
         }
     }
@@ -1282,7 +1282,7 @@ mod bitcoind_tests {
     use sahyadri_consensus_core::constants::MAX_TX_IN_SEQUENCE_NUM;
     use sahyadri_consensus_core::hashing::sighash::SigHashReusedValuesUnsync;
     use sahyadri_consensus_core::tx::{
-        PopulatedTransaction, ScriptPublicKey, Transaction, TransactionId, RegistryRef, TransactionOutput,
+        PopulatedTransaction, RegistryRef, ScriptPublicKey, Transaction, TransactionId, TransactionOutput,
     };
 
     #[derive(PartialEq, Eq, Debug, Clone)]

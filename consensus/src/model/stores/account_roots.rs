@@ -2,7 +2,7 @@
 //! but keyed by block hash and storing the SMT root that block commits to.
 
 use rocksdb::WriteBatch;
-use sahyadri_database::prelude::{BatchDbWriter, CachePolicy, CachedDbAccess, StoreResult};
+use sahyadri_database::prelude::{BatchDbWriter, CachePolicy, CachedDbAccess, StoreError, StoreResult};
 use sahyadri_database::registry::DatabaseStorePrefixes;
 use sahyadri_hashes::Hash;
 use sahyadri_smt::H256;
@@ -27,25 +27,24 @@ impl DbAccountRootsStore {
     pub fn new(db: Arc<sahyadri_database::prelude::DB>, cache_size: u64) -> Self {
         Self {
             db: db.clone(),
-            access: CachedDbAccess::new(
-                db,
-                CachePolicy::Count(cache_size as usize),
-                DatabaseStorePrefixes::AccountRoots.into(),
-            ),
+            access: CachedDbAccess::new(db, CachePolicy::Count(cache_size as usize), DatabaseStorePrefixes::AccountRoots.into()),
         }
     }
 
     /// SAHYADRI GC: iterate all block hashes that have a stored root.
     pub fn iter_block_hashes(&self) -> impl Iterator<Item = Hash> + '_ {
-        self.access.iterator().filter_map(|res| {
-            res.ok().and_then(|(k, _v)| {
-                if k.len() == 32 {
-                    Some(Hash::from_slice(&k))
-                } else {
-                    None
-                }
-            })
-        })
+        self.access
+            .iterator()
+            .filter_map(|res| res.ok().and_then(|(k, _v)| if k.len() == 32 { Some(Hash::from_slice(&k)) } else { None }))
+    }
+
+    /// Commit a caller-owned batch containing SyncWave snapshot records.
+    ///
+    /// The stores contributing writes to this batch must share this
+    /// underlying RocksDB database.
+    pub fn commit_batch(&self, batch: WriteBatch) -> Result<(), StoreError> {
+        self.db.write(batch)?;
+        Ok(())
     }
 
     /// SAHYADRI: synchronously persist a single account root.
@@ -74,10 +73,7 @@ impl DbAccountRootsStore {
 impl AccountRootsStoreReader for DbAccountRootsStore {
     fn get(&self, block_hash: Hash) -> StoreResult<H256> {
         let bytes = self.access.read(block_hash)?;
-        let arr: [u8; 32] = bytes
-            .as_slice()
-            .try_into()
-            .expect("account_roots invariant: stored value is always 32 bytes");
+        let arr: [u8; 32] = bytes.as_slice().try_into().expect("account_roots invariant: stored value is always 32 bytes");
         Ok(arr)
     }
 }

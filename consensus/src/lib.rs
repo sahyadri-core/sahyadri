@@ -59,7 +59,6 @@ pub mod pipeline;
 pub mod processes;
 pub mod test_helpers;
 
-
 // ─── Global signal: worker → P2P broadcast ────────────────────────
 //
 // Worker thread signals when a root proof is stored in `proof_roots_store`.

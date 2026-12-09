@@ -25,8 +25,7 @@ use p3_field::PrimeCharacteristicRing;
 use p3_matrix::dense::RowMajorMatrix;
 use p3_multi_stark::config::MultiStarkConfig;
 use p3_multi_stark::{
-    prove, setup, verify, ProverInstance, ProverInstances,
-    VerifierInstance, VerifierInstances,
+    ProverInstance, ProverInstances, VerifierInstance, VerifierInstances, prove, setup, verify,
 };
 use p3_poseidon2b::{generate_poseidon2b_trace, poseidon2b_permutation, trace::WIDTH as P2B_WIDTH};
 use p3_sumcheck::layout::{Layout, SuffixProver, Table};
@@ -34,14 +33,14 @@ use p3_test_utils::binary_field_params::blake3;
 use sahyadri_fri_binius::poseidon2b_compression::MERKLE_DOMAIN;
 use std::time::Instant;
 
-use p3_recursion::frost_gkr::poseidon2b_bus_air::Poseidon2bBusAir;
-use p3_recursion::frost_gkr::binary_verifier_air::{
-    COL_PAIR0, COL_PAIR1, COL_ALPHA, COL_NEXT, COL_SEL, COL_IS_LAST,
-    COL_S0, COL_MERKLE_SIB_BASE, COL_MERKLE_PARENT_BASE,
-};
 use p3_recursion::frost_gkr::binary_aggregation_air::{
-    BinaryAggregationBusAir, AGG_WIDTH, AGG_PUBLIC,
+    AGG_PUBLIC, AGG_WIDTH, BinaryAggregationBusAir,
 };
+use p3_recursion::frost_gkr::binary_verifier_air::{
+    COL_ALPHA, COL_IS_LAST, COL_MERKLE_PARENT_BASE, COL_MERKLE_SIB_BASE, COL_NEXT, COL_PAIR0,
+    COL_PAIR1, COL_S0, COL_SEL,
+};
+use p3_recursion::frost_gkr::poseidon2b_bus_air::Poseidon2bBusAir;
 
 type F = BinaryField128;
 type E = BinaryField128;
@@ -55,7 +54,9 @@ const COMBINED_WIDTH: usize = 1024;
 const TRACE_ROWS: usize = 4;
 const FRI_HALF_COLS: usize = 18;
 
-fn blk(n: u128) -> F { F::from_le_bytes(n.to_le_bytes()) }
+fn blk(n: u128) -> F {
+    F::from_le_bytes(n.to_le_bytes())
+}
 
 #[derive(Clone, Copy)]
 pub enum CombinedAir {
@@ -90,31 +91,60 @@ where
     }
 }
 
-struct Cfg { pcs: BinaryPcs<F, E, M, ME> }
+struct Cfg {
+    pcs: BinaryPcs<F, E, M, ME>,
+}
 
 impl MultiStarkConfig for Cfg {
-    type Val = F; type Challenge = E; type Challenger = Ch;
+    type Val = F;
+    type Challenge = E;
+    type Challenger = Ch;
     type Pcs = BinaryPcs<F, E, M, ME>;
-    fn pcs(&self) -> &Self::Pcs { &self.pcs }
-    fn min_num_variables(&self) -> usize { 1 }
+    fn pcs(&self) -> &Self::Pcs {
+        &self.pcs
+    }
+    fn min_num_variables(&self) -> usize {
+        1
+    }
     fn build_witness(&self, tables: Vec<Table<F>>) -> p3_sumcheck::layout::Witness<F> {
         SuffixProver::<F, E>::new_witness(tables, 0)
     }
-    fn committed_table<'a>(&self, data: &'a p3_binary_pcs::BinaryPcsProverData<F, E, M>, index: usize) -> &'a Table<F> {
+    fn committed_table<'a>(
+        &self,
+        data: &'a p3_binary_pcs::BinaryPcsProverData<F, E, M>,
+        index: usize,
+    ) -> &'a Table<F> {
         data.table(index)
     }
 }
 
-fn make_ch() -> Ch { Ch::from_hasher(vec![], blake3::byte_hash()) }
+fn make_ch() -> Ch {
+    Ch::from_hasher(vec![], blake3::byte_hash())
+}
 
 fn build_config(arity: usize) -> Cfg {
     let cfg = BinaryPcsConfig::try_new::<F, E>(
         arity,
-        BinaryPcsParams { log_inv_rate: 2, pow_bits: 0, security_level: 40 },
-    ).unwrap();
-    let mmcs = Tree::new(blake3::FieldHash::new(blake3::byte_hash()), blake3::Compress::new(blake3::byte_hash()), 0);
-    let round = RoundTree::new(blake3::FieldHash::new(blake3::byte_hash()), blake3::Compress::new(blake3::byte_hash()), 0);
-    Cfg { pcs: BinaryPcs::new(cfg, M::new(mmcs, 8), ME::for_folding(round, &cfg)).unwrap() }
+        BinaryPcsParams {
+            log_inv_rate: 2,
+            pow_bits: 0,
+            security_level: 40,
+        },
+    )
+    .unwrap();
+    let mmcs = Tree::new(
+        blake3::FieldHash::new(blake3::byte_hash()),
+        blake3::Compress::new(blake3::byte_hash()),
+        0,
+    );
+    let round = RoundTree::new(
+        blake3::FieldHash::new(blake3::byte_hash()),
+        blake3::Compress::new(blake3::byte_hash()),
+        0,
+    );
+    Cfg {
+        pcs: BinaryPcs::new(cfg, M::new(mmcs, 8), ME::for_folding(round, &cfg)).unwrap(),
+    }
 }
 
 fn merkle_parent(curr: F, sib: F) -> F {
@@ -130,25 +160,49 @@ fn make_producer(curr: F, sib: F) -> (RowMajorMatrix<F>, Vec<F>) {
     poseidon2b_permutation(&mut state_out);
     let base = generate_poseidon2b_trace(state_in);
     let mut values = Vec::with_capacity(TRACE_ROWS * P2B_WIDTH);
-    for _ in 0..TRACE_ROWS { values.extend_from_slice(&base.values); }
+    for _ in 0..TRACE_ROWS {
+        values.extend_from_slice(&base.values);
+    }
     let trace = RowMajorMatrix::new(values, COMBINED_WIDTH);
     let public = vec![
-        state_in[0], state_in[1], state_in[2], state_in[3],
-        state_out[0], state_out[1], state_out[2], state_out[3],
+        state_in[0],
+        state_in[1],
+        state_in[2],
+        state_in[3],
+        state_out[0],
+        state_out[1],
+        state_out[2],
+        state_out[3],
     ];
     (trace, public)
 }
 
-fn build_half_trace(pair0: F, pair1: F, alpha: F, sel: F, sibs: [F; 4], parents: [F; 4], fp_idx: usize) -> Vec<Vec<F>> {
+fn build_half_trace(
+    pair0: F,
+    pair1: F,
+    alpha: F,
+    sel: F,
+    sibs: [F; 4],
+    parents: [F; 4],
+    fp_idx: usize,
+) -> Vec<Vec<F>> {
     let fold_out = pair0 + sel * (pair0 + pair1) + alpha * (pair1 + sel * (pair0 + pair1));
     let mut rows = Vec::with_capacity(TRACE_ROWS);
     for r in 0..TRACE_ROWS {
         let mut row = vec![F::ZERO; FRI_HALF_COLS];
-        row[COL_PAIR0] = pair0; row[COL_PAIR1] = pair1; row[COL_ALPHA] = alpha;
-        row[COL_NEXT] = fold_out; row[COL_SEL] = sel;
+        row[COL_PAIR0] = pair0;
+        row[COL_PAIR1] = pair1;
+        row[COL_ALPHA] = alpha;
+        row[COL_NEXT] = fold_out;
+        row[COL_SEL] = sel;
         row[COL_IS_LAST] = if r == TRACE_ROWS - 1 { F::ONE } else { F::ZERO };
-        if r == TRACE_ROWS - 1 { row[COL_S0 + fp_idx] = F::ONE; }
-        for i in 0..4 { row[COL_MERKLE_SIB_BASE + i] = sibs[i]; row[COL_MERKLE_PARENT_BASE + i] = parents[i]; }
+        if r == TRACE_ROWS - 1 {
+            row[COL_S0 + fp_idx] = F::ONE;
+        }
+        for i in 0..4 {
+            row[COL_MERKLE_SIB_BASE + i] = sibs[i];
+            row[COL_MERKLE_PARENT_BASE + i] = parents[i];
+        }
         rows.push(row);
     }
     rows
@@ -156,14 +210,20 @@ fn build_half_trace(pair0: F, pair1: F, alpha: F, sel: F, sibs: [F; 4], parents:
 
 fn interleave_halves(a: Vec<Vec<F>>, b: Vec<Vec<F>>) -> RowMajorMatrix<F> {
     let mut values = Vec::with_capacity(TRACE_ROWS * AGG_WIDTH);
-    for r in 0..TRACE_ROWS { values.extend_from_slice(&a[r]); values.extend_from_slice(&b[r]); }
+    for r in 0..TRACE_ROWS {
+        values.extend_from_slice(&a[r]);
+        values.extend_from_slice(&b[r]);
+    }
     RowMajorMatrix::new(values, AGG_WIDTH)
 }
 
 fn build_chain(leaf: F, sibs: [F; 4]) -> [F; 4] {
     let mut parents = [F::ZERO; 4];
     let mut curr = leaf;
-    for i in 0..4 { parents[i] = merkle_parent(curr, sibs[i]); curr = parents[i]; }
+    for i in 0..4 {
+        parents[i] = merkle_parent(curr, sibs[i]);
+        curr = parents[i];
+    }
     parents
 }
 
@@ -174,7 +234,10 @@ struct Leaf {
     root: F,
     sibs: [F; 4],
     parents: [F; 4],
-    pair0: F, pair1: F, alpha: F, sel: F,
+    pair0: F,
+    pair1: F,
+    alpha: F,
+    sel: F,
     fp_idx: usize,
 }
 
@@ -183,21 +246,40 @@ fn make_leaf(seed: u128) -> Leaf {
     let pair1 = blk(seed ^ 0x1111);
     let alpha = blk(seed ^ 0x2222);
     let sel = F::ONE;
-    let sibs = [blk(seed ^ 0xA0), blk(seed ^ 0xA1), blk(seed ^ 0xA2), blk(seed ^ 0xA3)];
+    let sibs = [
+        blk(seed ^ 0xA0),
+        blk(seed ^ 0xA1),
+        blk(seed ^ 0xA2),
+        blk(seed ^ 0xA3),
+    ];
     let parents = build_chain(pair0, sibs);
     let fold = pair0 + sel * (pair0 + pair1) + alpha * (pair1 + sel * (pair0 + pair1));
     let fp_idx = (seed as usize) % 4;
     let mut fp = [F::ZERO; 4];
     fp[fp_idx] = fold;
-    Leaf { fp, root: parents[3], sibs, parents, pair0, pair1, alpha, sel, fp_idx }
+    Leaf {
+        fp,
+        root: parents[3],
+        sibs,
+        parents,
+        pair0,
+        pair1,
+        alpha,
+        sel,
+        fp_idx,
+    }
 }
 
 /// Prove aggregation over 2 leaves. Returns (proof_size_bytes, root_of_proof).
 ///
 /// "root_of_proof" = synthetic hash of proof — the "child root" for next level.
 fn aggregate_pair(la: &Leaf, lb: &Leaf) -> (usize, F) {
-    let trace_a = build_half_trace(la.pair0, la.pair1, la.alpha, la.sel, la.sibs, la.parents, la.fp_idx);
-    let trace_b = build_half_trace(lb.pair0, lb.pair1, lb.alpha, lb.sel, lb.sibs, lb.parents, lb.fp_idx);
+    let trace_a = build_half_trace(
+        la.pair0, la.pair1, la.alpha, la.sel, la.sibs, la.parents, la.fp_idx,
+    );
+    let trace_b = build_half_trace(
+        lb.pair0, lb.pair1, lb.alpha, lb.sel, lb.sibs, lb.parents, lb.fp_idx,
+    );
     let consumer_trace = interleave_halves(trace_a, trace_b);
 
     let mut public = Vec::with_capacity(AGG_PUBLIC);
@@ -209,9 +291,15 @@ fn aggregate_pair(la: &Leaf, lb: &Leaf) -> (usize, F) {
     // 8 producers
     let mut producers = Vec::with_capacity(8);
     let mut curr = la.pair0;
-    for i in 0..4 { producers.push(make_producer(curr, la.sibs[i])); curr = la.parents[i]; }
+    for i in 0..4 {
+        producers.push(make_producer(curr, la.sibs[i]));
+        curr = la.parents[i];
+    }
     let mut curr = lb.pair0;
-    for i in 0..4 { producers.push(make_producer(curr, lb.sibs[i])); curr = lb.parents[i]; }
+    for i in 0..4 {
+        producers.push(make_producer(curr, lb.sibs[i]));
+        curr = lb.parents[i];
+    }
 
     // Arity: 1 consumer (4×36) + 8 producers (4×1024 each)
     let total = TRACE_ROWS * AGG_WIDTH + 8 * TRACE_ROWS * COMBINED_WIDTH;
@@ -228,9 +316,19 @@ fn aggregate_pair(la: &Leaf, lb: &Leaf) -> (usize, F) {
     let (pk, vk) = setup(&config, &airs, &mut ch_setup).unwrap();
 
     let mut instances = Vec::new();
-    instances.push(ProverInstance::new(&consumer_air, Table::new(consumer_trace.transpose()), &pk, &public));
+    instances.push(ProverInstance::new(
+        &consumer_air,
+        Table::new(consumer_trace.transpose()),
+        &pk,
+        &public,
+    ));
     for (t, p) in &producers {
-        instances.push(ProverInstance::new(&producer_air, Table::new(t.transpose()), &pk, p));
+        instances.push(ProverInstance::new(
+            &producer_air,
+            Table::new(t.transpose()),
+            &pk,
+            p,
+        ));
     }
 
     let mut ch_prove = make_ch();
@@ -258,7 +356,15 @@ fn aggregate_pair(la: &Leaf, lb: &Leaf) -> (usize, F) {
 fn make_synthetic_child_from_root(parent_root: F, seed_salt: u128) -> Leaf {
     // Simple deterministic mix — not cryptographic, just ensures level-2 leaves
     // depend on level-1 roots (so the tree is "structurally" connected).
-    let mixed: u128 = { let dbg = format!("{:?}", parent_root); let b = dbg.as_bytes(); let mut m: u128 = seed_salt; for (i, byte) in b.iter().enumerate() { m = m.wrapping_mul(0x100000001B3) ^ ((*byte as u128) << ((i % 16) * 8)); } m };
+    let mixed: u128 = {
+        let dbg = format!("{:?}", parent_root);
+        let b = dbg.as_bytes();
+        let mut m: u128 = seed_salt;
+        for (i, byte) in b.iter().enumerate() {
+            m = m.wrapping_mul(0x100000001B3) ^ ((*byte as u128) << ((i % 16) * 8));
+        }
+        m
+    };
     make_leaf(mixed)
 }
 
@@ -275,15 +381,30 @@ fn t1_2a_four_leaf_tree() {
 
     // Level 1: 2 aggregations
     let (sz01, root01) = aggregate_pair(&l0, &l1);
-    println!("Level 1 (0,1) done: {}B root={:?} {:?}", sz01, root01, start.elapsed());
+    println!(
+        "Level 1 (0,1) done: {}B root={:?} {:?}",
+        sz01,
+        root01,
+        start.elapsed()
+    );
     let (sz23, root23) = aggregate_pair(&l2, &l3);
-    println!("Level 1 (2,3) done: {}B root={:?} {:?}", sz23, root23, start.elapsed());
+    println!(
+        "Level 1 (2,3) done: {}B root={:?} {:?}",
+        sz23,
+        root23,
+        start.elapsed()
+    );
 
     // Level 2: 1 root aggregation over synthetic children
     let child_l = make_synthetic_child_from_root(root01, 0xE1);
     let child_r = make_synthetic_child_from_root(root23, 0xE2);
     let (root_sz, root_final) = aggregate_pair(&child_l, &child_r);
-    println!("Level 2 (root) done: {}B root={:?} {:?}", root_sz, root_final, start.elapsed());
+    println!(
+        "Level 2 (root) done: {}B root={:?} {:?}",
+        root_sz,
+        root_final,
+        start.elapsed()
+    );
 
     println!("\n=== T1.2a PASS ===");
     println!("Levels: 2 (4 leaves → 1 root)");

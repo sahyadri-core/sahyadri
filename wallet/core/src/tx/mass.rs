@@ -311,7 +311,8 @@ impl MassCalculator {
         registry_units: &[RegistryUnitRef],
         minimum_signatures: u16,
     ) -> Result<u64> {
-        let storage_mass = self.calc_storage_mass_for_transaction_parts(registry_units, &tx.outputs).ok_or(Error::MassCalculationError)?;
+        let storage_mass =
+            self.calc_storage_mass_for_transaction_parts(registry_units, &tx.outputs).ok_or(Error::MassCalculationError)?;
         let compute_mass = self.calc_compute_mass_for_unsigned_consensus_transaction(tx, minimum_signatures);
         Ok(self.combine_mass(compute_mass, storage_mass))
     }
@@ -322,11 +323,7 @@ impl MassCalculator {
         Ok(self.calc_storage_mass_for_transaction_parts(&registry_units, &outputs))
     }
 
-    pub fn calc_storage_mass_for_transaction_parts(
-        &self,
-        inputs: &[RegistryUnitRef],
-        outputs: &[TransactionOutput],
-    ) -> Option<u64> {
+    pub fn calc_storage_mass_for_transaction_parts(&self, inputs: &[RegistryUnitRef], outputs: &[TransactionOutput]) -> Option<u64> {
         consensus_calc_storage_mass(
             false,
             inputs.iter().map(|entry| entry.into()),

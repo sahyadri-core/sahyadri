@@ -23,11 +23,12 @@ use p3_binary_pcs::{
 };
 use p3_circuit::ops::ByteHash;
 use p3_field::PrimeCharacteristicRing;
-use p3_matrix::dense::RowMajorMatrix;
 use p3_matrix::Matrix;
+use p3_matrix::dense::RowMajorMatrix;
 use p3_merkle_tree::MerkleTreeMmcs;
 use p3_multi_stark::config::MultiStarkConfig;
-use p3_multi_stark::{prove, setup, ProverInstance, ProverInstances};
+use p3_multi_stark::{ProverInstance, ProverInstances, prove, setup};
+use p3_recursion::ProveNextLayerParams;
 use p3_recursion::artifact::ArtifactLimits;
 use p3_recursion::builtin_config::{FriConfigV1, SuiteIdV1, baby_bear_d4_poseidon2_binary};
 use p3_recursion::frost_gkr::binary_verifier_air_v2::{
@@ -36,7 +37,6 @@ use p3_recursion::frost_gkr::binary_verifier_air_v2::{
 use p3_recursion::pcs::binary::BinaryCodewordGrouping;
 use p3_recursion::prepared::PreparedBinaryGroupedMultiStarkLayer;
 use p3_recursion::verifier::BinaryGroupedMultiStarkVerifier;
-use p3_recursion::ProveNextLayerParams;
 use p3_sumcheck::layout::{Layout, SuffixProver, Table};
 use p3_test_utils::binary_field_params::blake3;
 
@@ -162,8 +162,8 @@ fn bridge_v2_import_and_prove() {
 
     let (cfg, cfg_full, raw_mmcs, raw_round) = build_cfg(arity);
     let air = BinaryVerifierAirV2;
-    let v2_public: Vec<F> = vec![];              // V2 has 0 public values (for ProverInstance)
-    let publics: Vec<Vec<F>> = vec![vec![]];    // 1 AIR × 0 values (for import_native/layer)
+    let v2_public: Vec<F> = vec![]; // V2 has 0 public values (for ProverInstance)
+    let publics: Vec<Vec<F>> = vec![vec![]]; // 1 AIR × 0 values (for import_native/layer)
 
     let mut ch_setup = make_ch();
     let (pk, _vk) = setup(&cfg_full, &[&air], &mut ch_setup).unwrap();
@@ -172,22 +172,27 @@ fn bridge_v2_import_and_prove() {
     let inst = ProverInstance::new(&air, Table::new(trace.transpose()), &pk, &v2_public);
     let mut ch_prove = make_ch();
     let start = std::time::Instant::now();
-    let v2_proof = prove(&cfg_full, ProverInstances::new(vec![inst]), 0, &mut ch_prove)
-        .expect("V2 prove with Poseidon2b MMCS");
+    let v2_proof = prove(
+        &cfg_full,
+        ProverInstances::new(vec![inst]),
+        0,
+        &mut ch_prove,
+    )
+    .expect("V2 prove with Poseidon2b MMCS");
     println!("V2 PROVE OK {:?}", start.elapsed());
 
     // 2. Build verifier plan
-    let hash = ByteHash::Poseidon2b;  // matches Poseidon2b MMCS
+    let hash = ByteHash::Poseidon2b; // matches Poseidon2b MMCS
     let v2_log_h = trace.height().trailing_zeros() as usize;
     let verifier = BinaryGroupedMultiStarkVerifier::<F, E>::new(
         &[&air],
         &[v2_log_h],
         cfg.clone(),
         hash,
-        0,     // cap_height
-        0,     // pow_bits
-        128,   // max_tau_draws (was 4 — security_level 40 needs more)
-        1024,  // max_query_draws (was 64 — log_blowup 2 needs more)
+        0,    // cap_height
+        0,    // pow_bits
+        128,  // max_tau_draws (was 4 — security_level 40 needs more)
+        1024, // max_query_draws (was 64 — log_blowup 2 needs more)
         BinaryCodewordGrouping::Codeword(8),
         BinaryCodewordGrouping::Folding,
     )
@@ -199,7 +204,16 @@ fn bridge_v2_import_and_prove() {
     let output_config = baby_bear_d4_poseidon2_binary(
         &FriConfigV1::new(
             SuiteIdV1::BabyBearD4Poseidon2BinaryFri,
-            1, 0, 2, 2, 0, 0, 0, 0, 0, 0,
+            1,
+            0,
+            2,
+            2,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
         ),
         &artifact_limits.verifier,
     )
@@ -221,23 +235,18 @@ fn bridge_v2_import_and_prove() {
     // 5. Import native
     let mut ch_import = make_ch();
     let native_input = verifier
-        .import_native(
-            &raw_mmcs,
-            &raw_round,
-            &publics,
-            &v2_proof,
-            &mut ch_import,
-        )
+        .import_native(&raw_mmcs, &raw_round, &publics, &v2_proof, &mut ch_import)
         .expect("import_native");
     println!("import_native OK");
 
     // 6. Prove → Goldilocks
     let start = std::time::Instant::now();
-    let goldilocks_output = layer
-        .prove(&native_input, &publics)
-        .expect("layer.prove");
-    println!("BRIDGE PROVE OK {:?}, ~{}B",
-        start.elapsed(), std::mem::size_of_val(&goldilocks_output.0));
+    let goldilocks_output = layer.prove(&native_input, &publics).expect("layer.prove");
+    println!(
+        "BRIDGE PROVE OK {:?}, ~{}B",
+        start.elapsed(),
+        std::mem::size_of_val(&goldilocks_output.0)
+    );
 
     // 7. Verify
     let expected: Vec<BabyBear> = layer

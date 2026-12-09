@@ -3,7 +3,7 @@ use crate::convert::header::Versioned;
 use crate::pb as protowire;
 use sahyadri_consensus_core::{
     BlockHashMap, BlueWorkType, HashMapCustomHasher, KType,
-    trusted::{ExternalSahyadriConsensusData, TrustedHeader, TrustedSahyadriConsensusData},
+    trusted::{ExternalAshwaConsensusData, ExternalSahyadriConsensusData, TrustedHeader, TrustedSahyadriConsensusData},
 };
 use sahyadri_hashes::Hash;
 use std::sync::Arc;
@@ -68,9 +68,134 @@ impl TryFrom<protowire::BlockSahyadriConsensusDataHashPair> for TrustedSahyadriC
 
 impl TryFrom<Versioned<protowire::DaaBlockV4>> for TrustedHeader {
     type Error = ConversionError;
+
     fn try_from(value: Versioned<protowire::DaaBlockV4>) -> Result<Self, Self::Error> {
         let Versioned(header_format, b) = value;
         let header = b.header.ok_or(ConversionError::NoneValue)?;
-        Ok(TrustedHeader::new(Versioned(header_format, header).try_into().map(Arc::new)?, b.sahyadri_consensus_data.try_into_ex()?))
+        let header = Versioned(header_format, header).try_into().map(Arc::new)?;
+        let sahyadri_consensus = b.sahyadri_consensus_data.try_into_ex()?;
+
+        let ashwa_consensus = match b.ashwa_consensus_data {
+            Some(data) => {
+                let chain_parent = data.chain_parent.map(Hash::try_from).transpose()?;
+                Some(ExternalAshwaConsensusData::new(chain_parent))
+            }
+            None => None,
+        };
+
+        Ok(TrustedHeader::new_with_ashwa(header, sahyadri_consensus, ashwa_consensus))
+    }
+}
+
+#[cfg(test)]
+mod ashwa_wire_roundtrip_tests {
+    use super::*;
+    use crate::convert::header::HeaderFormat;
+    use prost::Message;
+    use sahyadri_consensus_core::header::Header;
+
+    fn sample_trusted_header(ashwa_consensus: Option<ExternalAshwaConsensusData>) -> TrustedHeader {
+        let header = Header::new_finalized(
+            1,
+            vec![vec![1u64.into()]].try_into().expect("valid parent levels"),
+            Default::default(),
+            Default::default(),
+            Default::default(),
+            234,
+            23,
+            567,
+            0,
+            0u64.into(),
+            0,
+            Default::default(),
+        );
+
+        let sahyadri_consensus = ExternalSahyadriConsensusData {
+            blue_score: 7,
+            blue_work: 0u64.into(),
+            selected_parent: 1u64.into(),
+            mergeset_blues: vec![2u64.into()],
+            mergeset_reds: vec![3u64.into()],
+            blues_anticone_sizes: BlockHashMap::default(),
+        };
+
+        TrustedHeader::new_with_ashwa(Arc::new(header), sahyadri_consensus, ashwa_consensus)
+    }
+
+    fn protobuf_round_trip(message: protowire::DaaBlockV4) -> protowire::DaaBlockV4 {
+        let encoded = message.encode_to_vec();
+
+        protowire::DaaBlockV4::decode(encoded.as_slice()).expect("DaaBlockV4 protobuf decode should succeed")
+    }
+
+    #[test]
+    fn round_trips_non_genesis_ashwa_chain_parent() {
+        let expected_parent: Hash = 42u64.into();
+
+        let original = sample_trusted_header(Some(ExternalAshwaConsensusData::new(Some(expected_parent))));
+
+        let wire: protowire::DaaBlockV4 = (HeaderFormat::Compressed, &original).into();
+
+        let decoded_wire = protobuf_round_trip(wire);
+
+        assert!(decoded_wire.ashwa_consensus_data.is_some(), "Ashwa metadata must be present on the wire");
+
+        let recovered =
+            TrustedHeader::try_from(Versioned(HeaderFormat::Compressed, decoded_wire)).expect("valid Ashwa metadata should convert");
+
+        assert_eq!(recovered.ashwa_consensus, original.ashwa_consensus);
+        assert_eq!(recovered.header.hash, original.header.hash);
+    }
+
+    #[test]
+    fn round_trips_synthetic_origin_with_no_chain_parent() {
+        let original = sample_trusted_header(Some(ExternalAshwaConsensusData::new(None)));
+
+        let wire: protowire::DaaBlockV4 = (HeaderFormat::Compressed, &original).into();
+
+        let decoded_wire = protobuf_round_trip(wire);
+
+        let ashwa_wire = decoded_wire.ashwa_consensus_data.as_ref().expect("ORIGIN must carry an Ashwa metadata message");
+
+        assert!(ashwa_wire.chain_parent.is_none(), "ORIGIN metadata must preserve an absent chain parent");
+
+        let recovered =
+            TrustedHeader::try_from(Versioned(HeaderFormat::Compressed, decoded_wire)).expect("ORIGIN metadata should convert");
+
+        assert_eq!(recovered.ashwa_consensus, Some(ExternalAshwaConsensusData::new(None)),);
+    }
+
+    #[test]
+    fn accepts_legacy_message_without_ashwa_metadata() {
+        let original = sample_trusted_header(None);
+
+        let wire: protowire::DaaBlockV4 = (HeaderFormat::Legacy, &original).into();
+
+        assert!(wire.ashwa_consensus_data.is_none(), "legacy message should omit the Ashwa metadata field");
+
+        let decoded_wire = protobuf_round_trip(wire);
+
+        assert!(decoded_wire.ashwa_consensus_data.is_none());
+
+        let recovered = TrustedHeader::try_from(Versioned(HeaderFormat::Legacy, decoded_wire))
+            .expect("legacy message without Ashwa metadata should convert");
+
+        assert!(recovered.ashwa_consensus.is_none());
+    }
+
+    #[test]
+    fn rejects_malformed_ashwa_chain_parent_hash() {
+        let original = sample_trusted_header(None);
+
+        let mut wire: protowire::DaaBlockV4 = (HeaderFormat::Compressed, &original).into();
+
+        wire.ashwa_consensus_data =
+            Some(protowire::AshwaConsensusData { chain_parent: Some(protowire::Hash { bytes: vec![0u8; 31] }) });
+
+        let decoded_wire = protobuf_round_trip(wire);
+
+        let result = TrustedHeader::try_from(Versioned(HeaderFormat::Compressed, decoded_wire));
+
+        assert!(result.is_err(), "a 31-byte chain-parent hash must be rejected");
     }
 }

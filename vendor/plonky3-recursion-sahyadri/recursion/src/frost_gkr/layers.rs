@@ -26,12 +26,11 @@
 //! `Poseidon2bPermutation::permute_mut(state_in)`. G1b builds the
 //! sumcheck on top.
 
-use alloc::vec::Vec;
-use crate::frost_gkr::core::tower::Block128;
 use crate::frost_gkr::core::native::permutation::{
     F_ROUNDS, MDS_FULL, MDS_PARTIAL, N_ROUNDS, P_ROUNDS, ROUND_CONSTANTS, STATE_SIZE,
 };
-
+use crate::frost_gkr::core::tower::Block128;
+use alloc::vec::Vec;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RoundKind {
@@ -207,4 +206,3 @@ pub fn apply_mds_partial(input: [Block128; STATE_SIZE]) -> [Block128; STATE_SIZE
     }
     out
 }
-

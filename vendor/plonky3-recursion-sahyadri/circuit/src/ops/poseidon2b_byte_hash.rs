@@ -28,7 +28,6 @@ use alloc::vec::Vec;
 use p3_binary_field::BinaryField128;
 use p3_poseidon2b::poseidon2b_permutation;
 
-
 /// Merkle domain tag matching `sahyadri_fri_binius::poseidon2b_compression::MERKLE_DOMAIN`.
 pub const MERKLE_DOMAIN: u128 = 0x4D45_524B_4C45_0001;
 
@@ -111,14 +110,23 @@ impl Poseidon2bByteHashCircuitRow {
         } else {
             // Start with leaf of first element, then fold pairwise
             let zero = BinaryField128::from_le_bytes([0u8; 16]);
-            let mut acc = (field_compress(fields[0], zero), field_compress(zero, fields[0]));
+            let mut acc = (
+                field_compress(fields[0], zero),
+                field_compress(zero, fields[0]),
+            );
             let mut i = 1;
             while i + 1 < fields.len() {
-                acc = (field_compress(acc.0, fields[i]), field_compress(acc.1, fields[i + 1]));
+                acc = (
+                    field_compress(acc.0, fields[i]),
+                    field_compress(acc.1, fields[i + 1]),
+                );
                 i += 2;
             }
             if i < fields.len() {
-                acc = (field_compress(acc.0, fields[i]), field_compress(acc.1, zero));
+                acc = (
+                    field_compress(acc.0, fields[i]),
+                    field_compress(acc.1, zero),
+                );
             }
             acc
         };
@@ -157,8 +165,12 @@ mod tests {
     #[test]
     fn field_compress_matches_poseidon2b_hasher() {
         // Verify field_compress matches Poseidon2bFieldCompress lane 0
-        let a = BinaryField128::from_le_bytes(0x1234_5678_9ABC_DEF0_1111_2222_3333_4444u128.to_le_bytes());
-        let b = BinaryField128::from_le_bytes(0xAAAA_BBBB_CCCC_DDDD_EEEE_FFFF_0000_9999u128.to_le_bytes());
+        let a = BinaryField128::from_le_bytes(
+            0x1234_5678_9ABC_DEF0_1111_2222_3333_4444u128.to_le_bytes(),
+        );
+        let b = BinaryField128::from_le_bytes(
+            0xAAAA_BBBB_CCCC_DDDD_EEEE_FFFF_0000_9999u128.to_le_bytes(),
+        );
         let expected = field_compress(a, b);
 
         // Two consecutive calls must be deterministic

@@ -12,10 +12,10 @@ use std::cmp::max;
 use crate::matrix::Matrix;
 use crate::memory_loop::MemoryLoop;
 use sahyadri_consensus_core::{BlockLevel, hashing, header::Header};
-use sahyadri_hashes::PowHash;
 use sahyadri_hashes::Hash;
-use std::sync::{Mutex, OnceLock};
+use sahyadri_hashes::PowHash;
 use std::collections::HashMap;
+use std::sync::{Mutex, OnceLock};
 
 const POW_CACHE_MAX: usize = 10_000;
 

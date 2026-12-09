@@ -6,25 +6,16 @@
 //! verified against the same public inputs.
 
 use p3_binary_field::BinaryField128;
-use p3_binary_pcs::{
-    BinaryPcs, BinaryPcsConfig, BinaryPcsParams, BinaryPcsProverData, GroupedCodewordMmcs,
-};
-use p3_blake3_air::{
-    generate_binary_trace_rows, Blake3BinaryAir, Blake3CompressionInput,
-};
+use p3_binary_pcs::{BinaryPcs, BinaryPcsConfig, BinaryPcsParams, BinaryPcsProverData, GroupedCodewordMmcs};
+use p3_blake3_air::{generate_binary_trace_rows, Blake3BinaryAir, Blake3CompressionInput};
 use p3_matrix::Matrix;
 use p3_multi_stark::config::MultiStarkConfig;
 use p3_multi_stark::proof::MultiStarkProof;
-use p3_multi_stark::{
-    prove, setup, verify, ProverInstance, ProverInstances, VerifierInstance,
-    VerifierInstances,
-};
+use p3_multi_stark::{prove, setup, verify, ProverInstance, ProverInstances, VerifierInstance, VerifierInstances};
 use p3_sumcheck::layout::{Layout, SuffixProver, Table, Witness};
 use p3_util::{log2_ceil_usize, log2_strict_usize};
 
-use crate::sahyadrix_pow::binary_field_config::{
-    challenger, level_mmcs, BinaryChallenger128, BinaryMmcs,
-};
+use crate::sahyadrix_pow::binary_field_config::{challenger, level_mmcs, BinaryChallenger128, BinaryMmcs};
 
 /// Number of binary columns in a Blake3 compression trace.
 pub const BLAKE3_BINARY_AIR_WIDTH: usize = 11_536;
@@ -105,16 +96,10 @@ fn extract_public_limbs(input: &Blake3CompressionInput) -> Vec<u16> {
 }
 
 /// Builds the binary PCS configuration.
-fn build_binary_pcs(
-    num_variables: usize,
-) -> Result<BinaryPcs<BinaryField128, BinaryField128, M, M>, String> {
+fn build_binary_pcs(num_variables: usize) -> Result<BinaryPcs<BinaryField128, BinaryField128, M, M>, String> {
     let config = BinaryPcsConfig::try_new::<BinaryField128, BinaryField128>(
         num_variables,
-        BinaryPcsParams {
-            log_inv_rate: 2,
-            pow_bits: 0,
-            security_level: 40,
-        },
+        BinaryPcsParams { log_inv_rate: 2, pow_bits: 0, security_level: 40 },
     )
     .map_err(|e| format!("config error: {:?}", e))?
     .try_with_folding(1)
@@ -123,11 +108,8 @@ fn build_binary_pcs(
     let base_mmcs = GroupedCodewordMmcs::new(level_mmcs::<BinaryField128>(), 8);
     let round_mmcs = GroupedCodewordMmcs::for_folding(level_mmcs::<BinaryField128>(), &config);
 
-    BinaryPcs::new(config, base_mmcs, round_mmcs)
-        .map_err(|e| format!("pcs error: {:?}", e))
+    BinaryPcs::new(config, base_mmcs, round_mmcs).map_err(|e| format!("pcs error: {:?}", e))
 }
-
-
 
 /// Pads a Blake3 binary trace to a power-of-two width.
 ///
@@ -206,13 +188,7 @@ pub fn prove_blake3_binary(input: &Blake3CompressionInput) -> Option<Vec<u8>> {
     let trace = trace.transpose();
     let table = Table::new(trace);
     let instance = ProverInstance::new(&air, table, &pk, &[]);
-    let proof = prove(
-        &native,
-        ProverInstances::new(vec![instance]),
-        0,
-        &mut ch,
-    )
-    .ok()?;
+    let proof = prove(&native, ProverInstances::new(vec![instance]), 0, &mut ch).ok()?;
 
     bincode::serialize(&proof).ok()
 }
@@ -223,11 +199,10 @@ pub fn prove_blake3_binary(input: &Blake3CompressionInput) -> Option<Vec<u8>> {
 /// AIR and PCS configuration. Production code should serialize the verifying
 /// key alongside the proof and load it during verification.
 pub fn verify_blake3_binary(proof_bytes: &[u8], input: &Blake3CompressionInput) -> bool {
-    let proof: MultiStarkProof<Blake3BinaryConfig> =
-        match bincode::deserialize(proof_bytes) {
-            Ok(p) => p,
-            Err(_) => return false,
-        };
+    let proof: MultiStarkProof<Blake3BinaryConfig> = match bincode::deserialize(proof_bytes) {
+        Ok(p) => p,
+        Err(_) => return false,
+    };
 
     let trace = generate_binary_trace_rows::<BinaryField128>(vec![*input], 0);
     let trace = pad_trace_to_power_of_two_width(trace);
@@ -241,7 +216,6 @@ pub fn verify_blake3_binary(proof_bytes: &[u8], input: &Blake3CompressionInput) 
         Err(_) => return false,
     };
     let native = Blake3BinaryConfig { pcs };
-
 
     let air = Blake3BinaryAir::default();
     let air_refs: [&Blake3BinaryAir; 1] = [&air];
@@ -276,9 +250,7 @@ mod tests {
 
     #[test]
     fn pack_public_inputs_round_trip() {
-        let limbs: Vec<u16> = (0..BLAKE3_BINARY_PUBLIC_LIMBS)
-            .map(|i| (i as u16).wrapping_mul(3))
-            .collect();
+        let limbs: Vec<u16> = (0..BLAKE3_BINARY_PUBLIC_LIMBS).map(|i| (i as u16).wrapping_mul(3)).collect();
         let packed = pack_binary_public_inputs(&limbs);
         assert_eq!(packed.len(), BLAKE3_BINARY_PUBLIC_LIMBS);
     }
@@ -286,24 +258,14 @@ mod tests {
     #[test]
     fn prove_and_verify_blake3_single_block() {
         const SINGLE_BLOCK_FLAGS: u32 = 1 | 2 | 8;
-        const BLAKE3_IV: [u32; 8] = [
-            0x6A09_E667, 0xBB67_AE85, 0x3C6E_F372, 0xA54F_F53A,
-            0x510E_527F, 0x9B05_688C, 0x1F83_D9AB, 0x5BE0_CD19,
-        ];
+        const BLAKE3_IV: [u32; 8] =
+            [0x6A09_E667, 0xBB67_AE85, 0x3C6E_F372, 0xA54F_F53A, 0x510E_527F, 0x9B05_688C, 0x1F83_D9AB, 0x5BE0_CD19];
 
-        let input = Blake3CompressionInput {
-            chaining_value: BLAKE3_IV,
-            block: [0; 16],
-            counter: 0,
-            block_len: 0,
-            flags: SINGLE_BLOCK_FLAGS,
-        };
+        let input =
+            Blake3CompressionInput { chaining_value: BLAKE3_IV, block: [0; 16], counter: 0, block_len: 0, flags: SINGLE_BLOCK_FLAGS };
 
         let proof_bytes = prove_blake3_binary(&input).expect("proof generation failed");
         assert!(!proof_bytes.is_empty(), "proof is empty");
-        assert!(
-            verify_blake3_binary(&proof_bytes, &input),
-            "verification failed"
-        );
+        assert!(verify_blake3_binary(&proof_bytes, &input), "verification failed");
     }
 }

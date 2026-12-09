@@ -5,8 +5,8 @@
 //! The byte hash used is Keccak-256. A Blake3 variant follows once a published
 //! Blake3 hasher is available.
 
-use p3_binary_field::{BinaryField128, TowerLevel};
 use p3_binary_field::BinaryChallenger;
+use p3_binary_field::{BinaryField128, TowerLevel};
 use p3_challenger::HashChallenger;
 use p3_keccak::Keccak256Hash;
 use p3_merkle_tree::MerkleTreeMmcs;
@@ -95,8 +95,7 @@ use p3_blake3::Blake3;
 
 pub type Blake3ByteHash = Blake3;
 
-pub type Blake3LevelChallenger<L> =
-    BinaryChallenger<L, HashChallenger<u8, Blake3ByteHash, DIGEST_BYTES>>;
+pub type Blake3LevelChallenger<L> = BinaryChallenger<L, HashChallenger<u8, Blake3ByteHash, DIGEST_BYTES>>;
 
 pub type Blake3Challenger128 = Blake3LevelChallenger<BinaryField128>;
 

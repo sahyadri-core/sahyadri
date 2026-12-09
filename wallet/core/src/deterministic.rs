@@ -177,6 +177,24 @@ pub(crate) fn from_keypair<const N: usize>(prv_key_data_id: &PrvKeyDataId, data:
     make_hashes(hashable)
 }
 
+/// Create deterministic hashes from a Signatureless STARK account.
+pub(crate) fn from_signatureless_stark<const N: usize>(prv_key_data_id: &PrvKeyDataId, address: &[u8; 32]) -> [Hash; N] {
+    let account_kind: AccountKind = "sahyadri-signatureless-stark-standard".into();
+
+    let prv_key_data_ids = Some([*prv_key_data_id]);
+
+    let hashable = DeterministicHashData {
+        account_kind: &account_kind,
+        prv_key_data_ids: &prv_key_data_ids,
+        ecdsa: None,
+        account_index: None,
+        dilithium_public_key: None,
+        data: Some(address.to_vec()),
+    };
+
+    make_hashes(hashable)
+}
+
 /// Create deterministic hashes from a public key.
 pub fn from_public_key<const N: usize>(account_kind: &AccountKind, public_key: &PublicKey) -> [Hash; N] {
     let hashable: DeterministicHashData<[PrvKeyDataId; 0]> = DeterministicHashData {

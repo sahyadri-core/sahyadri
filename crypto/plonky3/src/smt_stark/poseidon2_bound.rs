@@ -9,8 +9,8 @@ use p3_air::{Air, AirBuilder, BaseAir, WindowAccess};
 use p3_field::PrimeCharacteristicRing;
 use p3_goldilocks::poseidon1::GOLDILOCKS_S_BOX_DEGREE;
 use p3_goldilocks::{
-    GenericPoseidon2LinearLayersGoldilocks, Poseidon2Goldilocks,
-    GOLDILOCKS_POSEIDON2_HALF_FULL_ROUNDS, GOLDILOCKS_POSEIDON2_PARTIAL_ROUNDS_8,
+    GenericPoseidon2LinearLayersGoldilocks, Poseidon2Goldilocks, GOLDILOCKS_POSEIDON2_HALF_FULL_ROUNDS,
+    GOLDILOCKS_POSEIDON2_PARTIAL_ROUNDS_8,
 };
 use p3_matrix::dense::RowMajorMatrix;
 use p3_poseidon2_air::{generate_trace_rows, Poseidon2Air};
@@ -35,10 +35,7 @@ const PARTIAL_ROUNDS: usize = GOLDILOCKS_POSEIDON2_PARTIAL_ROUNDS_8;
 //   beginning_full_rounds : HALF_FULL_ROUNDS * WIDTH
 //   partial_rounds        : PARTIAL_ROUNDS * 1
 //   ending_full_rounds    : HALF_FULL_ROUNDS * WIDTH
-const FINAL_POST_OFFSET: usize = WIDTH
-    + HALF_FULL_ROUNDS * WIDTH
-    + PARTIAL_ROUNDS
-    + (HALF_FULL_ROUNDS - 1) * WIDTH;
+const FINAL_POST_OFFSET: usize = WIDTH + HALF_FULL_ROUNDS * WIDTH + PARTIAL_ROUNDS + (HALF_FULL_ROUNDS - 1) * WIDTH;
 
 /// Poseidon2 AIR with input and output exposed as public values.
 pub struct Poseidon2BoundAir {
@@ -48,9 +45,7 @@ pub struct Poseidon2BoundAir {
 impl Poseidon2BoundAir {
     pub fn new() -> Self {
         let constants = build_round_constants();
-        Self {
-            inner: Poseidon2Air::new(constants),
-        }
+        Self { inner: Poseidon2Air::new(constants) }
     }
 }
 
@@ -106,6 +101,7 @@ where
 }
 
 /// A bound single-permutation proof.
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct Poseidon2BoundProof {
     pub proof: Proof<SahyadriStarkConfig>,
     pub input: [F; WIDTH],
@@ -124,10 +120,7 @@ fn native_permute(input: [F; WIDTH]) -> [F; WIDTH] {
 }
 
 /// Prove that one Poseidon2 permutation maps input to output.
-pub fn prove_single_bound(
-    config: &SahyadriStarkConfig,
-    input: [F; WIDTH],
-) -> Poseidon2BoundProof {
+pub fn prove_single_bound(config: &SahyadriStarkConfig, input: [F; WIDTH]) -> Poseidon2BoundProof {
     let output = native_permute(input);
 
     // Build padded inputs (minimum 2 rows for FRI).
@@ -149,22 +142,17 @@ pub fn prove_single_bound(
     public.extend_from_slice(&output);
 
     let air = Poseidon2BoundAir::new();
-    let proof = prove(config, &air, trace, &public)
-        .expect("Poseidon2 single-bound proving failed");
+    let proof = prove(config, &air, trace, &public).expect("Poseidon2 single-bound proving failed");
 
     Poseidon2BoundProof { proof, input, output }
 }
 
 /// Verify a bound single-permutation proof.
-pub fn verify_single_bound(
-    config: &SahyadriStarkConfig,
-    proof: &Poseidon2BoundProof,
-) -> Result<(), String> {
+pub fn verify_single_bound(config: &SahyadriStarkConfig, proof: &Poseidon2BoundProof) -> Result<(), String> {
     let mut public: Vec<F> = Vec::with_capacity(WIDTH * 2);
     public.extend_from_slice(&proof.input);
     public.extend_from_slice(&proof.output);
 
     let air = Poseidon2BoundAir::new();
-    verify(config, &air, &proof.proof, &public)
-        .map_err(|e| format!("Poseidon2 bound verification failed: {:?}", e))
+    verify(config, &air, &proof.proof, &public).map_err(|e| format!("Poseidon2 bound verification failed: {:?}", e))
 }

@@ -21,9 +21,7 @@ impl Stream128 {
         let mut hasher = Shake128::default();
         hasher.update(seed);
         hasher.update(&nonce.to_le_bytes());
-        Self {
-            reader: hasher.finalize_xof(),
-        }
+        Self { reader: hasher.finalize_xof() }
     }
 
     /// Squeeze bytes from the stream.
@@ -44,9 +42,7 @@ impl Stream256 {
         let mut hasher = Shake256::default();
         hasher.update(seed);
         hasher.update(&nonce.to_le_bytes());
-        Self {
-            reader: hasher.finalize_xof(),
-        }
+        Self { reader: hasher.finalize_xof() }
     }
 
     /// Squeeze bytes from the stream.
@@ -77,9 +73,7 @@ impl Shake256State {
     /// Create new SHAKE256 state.
     #[must_use]
     pub fn new() -> Self {
-        Self {
-            hasher: Shake256::default(),
-        }
+        Self { hasher: Shake256::default() }
     }
 
     /// Absorb data.
@@ -90,9 +84,7 @@ impl Shake256State {
     /// Finalize and return reader for squeezing.
     #[must_use]
     pub fn finalize(self) -> Shake256Reader {
-        Shake256Reader {
-            reader: self.hasher.finalize_xof(),
-        }
+        Shake256Reader { reader: self.hasher.finalize_xof() }
     }
 }
 

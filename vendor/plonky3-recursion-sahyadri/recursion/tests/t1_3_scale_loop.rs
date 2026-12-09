@@ -23,31 +23,24 @@ use p3_field::{Field, PrimeCharacteristicRing};
 use p3_matrix::dense::RowMajorMatrix;
 use p3_multi_stark::config::MultiStarkConfig;
 use p3_multi_stark::{
-    prove, setup, verify, ProverInstance, ProverInstances,
-    VerifierInstance, VerifierInstances,
+    ProverInstance, ProverInstances, VerifierInstance, VerifierInstances, prove, setup, verify,
 };
 use p3_sumcheck::layout::{Layout, SuffixProver, Table};
 use p3_test_utils::binary_field_params::blake3;
 use std::time::Instant;
 
+use p3_recursion::frost_gkr::binary_verifier_air::{
+    BinaryVerifierAir, COL_ALPHA as FRI_ALPHA, COL_NEXT as FRI_NEXT, COL_PAIR0 as FRI_PAIR0,
+    COL_PAIR1 as FRI_PAIR1, COL_SEL as FRI_SEL, WIDTH as FRI_WIDTH,
+};
 use p3_recursion::frost_gkr::compressed_sumcheck_air::{
-    CompressedSumcheckAir, WIDTH as CS_WIDTH,
-    COL_EVALS0, COL_EVALS1, COL_EVALS2, COL_EVALS3,
-    COL_RUNNING_IN, COL_RUNNING_OUT, COL_CHALLENGE,
-    COL_IS_FIRST, COL_IS_LAST,
+    COL_CHALLENGE, COL_EVALS0, COL_EVALS1, COL_EVALS2, COL_EVALS3, COL_IS_FIRST, COL_IS_LAST,
+    COL_RUNNING_IN, COL_RUNNING_OUT, CompressedSumcheckAir, WIDTH as CS_WIDTH,
 };
 use p3_recursion::frost_gkr::sumcheck_verifier_air::{
-    SumcheckVerifierAir,
-    COL_H0 as SC_H0, COL_H_INF as SC_H_INF, COL_ALPHA as SC_ALPHA,
-    COL_CLAIMED as SC_CLAIMED, COL_NEXT_CLAIMED as SC_NEXT,
-    COL_IS_FIRST as SC_IS_FIRST, COL_IS_LAST as SC_IS_LAST,
-    WIDTH as SC_WIDTH,
-};
-use p3_recursion::frost_gkr::binary_verifier_air::{
-    BinaryVerifierAir,
-    COL_PAIR0 as FRI_PAIR0, COL_PAIR1 as FRI_PAIR1, COL_ALPHA as FRI_ALPHA,
-    COL_NEXT as FRI_NEXT, COL_SEL as FRI_SEL,
-    WIDTH as FRI_WIDTH,
+    COL_ALPHA as SC_ALPHA, COL_CLAIMED as SC_CLAIMED, COL_H_INF as SC_H_INF, COL_H0 as SC_H0,
+    COL_IS_FIRST as SC_IS_FIRST, COL_IS_LAST as SC_IS_LAST, COL_NEXT_CLAIMED as SC_NEXT,
+    SumcheckVerifierAir, WIDTH as SC_WIDTH,
 };
 
 type F = BinaryField128;
@@ -58,7 +51,9 @@ type M = GroupedCodewordMmcs<Tree>;
 type ME = GroupedCodewordMmcs<RoundTree>;
 type Ch = blake3::LevelChallenger<F>;
 
-fn blk(n: u128) -> F { F::from_le_bytes(n.to_le_bytes()) }
+fn blk(n: u128) -> F {
+    F::from_le_bytes(n.to_le_bytes())
+}
 
 #[derive(Clone, Copy)]
 pub enum AssemblyAir {
@@ -97,39 +92,60 @@ where
     }
 }
 
-struct Cfg { pcs: BinaryPcs<F, E, M, ME> }
+struct Cfg {
+    pcs: BinaryPcs<F, E, M, ME>,
+}
 
 impl MultiStarkConfig for Cfg {
     type Val = F;
     type Challenge = E;
     type Challenger = Ch;
     type Pcs = BinaryPcs<F, E, M, ME>;
-    fn pcs(&self) -> &Self::Pcs { &self.pcs }
-    fn min_num_variables(&self) -> usize { 1 }
+    fn pcs(&self) -> &Self::Pcs {
+        &self.pcs
+    }
+    fn min_num_variables(&self) -> usize {
+        1
+    }
     fn build_witness(&self, tables: Vec<Table<F>>) -> p3_sumcheck::layout::Witness<F> {
         SuffixProver::<F, E>::new_witness(tables, 0)
     }
-    fn committed_table<'a>(&self, data: &'a p3_binary_pcs::BinaryPcsProverData<F, E, M>, index: usize) -> &'a Table<F> {
+    fn committed_table<'a>(
+        &self,
+        data: &'a p3_binary_pcs::BinaryPcsProverData<F, E, M>,
+        index: usize,
+    ) -> &'a Table<F> {
         data.table(index)
     }
 }
 
-fn make_ch() -> Ch { Ch::from_hasher(vec![], blake3::byte_hash()) }
+fn make_ch() -> Ch {
+    Ch::from_hasher(vec![], blake3::byte_hash())
+}
 
 fn build_config(arity: usize) -> Cfg {
     let cfg = BinaryPcsConfig::try_new::<F, E>(
         arity,
-        BinaryPcsParams { log_inv_rate: 2, pow_bits: 0, security_level: 40 },
-    ).unwrap();
+        BinaryPcsParams {
+            log_inv_rate: 2,
+            pow_bits: 0,
+            security_level: 40,
+        },
+    )
+    .unwrap();
     let mmcs = Tree::new(
         blake3::FieldHash::new(blake3::byte_hash()),
-        blake3::Compress::new(blake3::byte_hash()), 0,
+        blake3::Compress::new(blake3::byte_hash()),
+        0,
     );
     let round = RoundTree::new(
         blake3::FieldHash::new(blake3::byte_hash()),
-        blake3::Compress::new(blake3::byte_hash()), 0,
+        blake3::Compress::new(blake3::byte_hash()),
+        0,
     );
-    Cfg { pcs: BinaryPcs::new(cfg, M::new(mmcs, 8), ME::for_folding(round, &cfg)).unwrap() }
+    Cfg {
+        pcs: BinaryPcs::new(cfg, M::new(mmcs, 8), ME::for_folding(round, &cfg)).unwrap(),
+    }
 }
 
 fn sc_fold(h0: F, h_inf: F, alpha: F, claimed: F) -> F {
@@ -149,7 +165,9 @@ fn lagrange_eval(h: [F; 5], alpha: F) -> F {
         let mut num = F::ONE;
         let mut den = F::ONE;
         for j in 0..5 {
-            if i == j { continue; }
+            if i == j {
+                continue;
+            }
             let xj = blk(j as u128);
             let xi = blk(i as u128);
             num = num * (alpha + xj);
@@ -169,7 +187,10 @@ struct Leaf {
 }
 
 fn make_leaf(seed: u128) -> Leaf {
-    Leaf { seed, final_sum: blk(seed * 7 + 1) }
+    Leaf {
+        seed,
+        final_sum: blk(seed * 7 + 1),
+    }
 }
 
 /// Aggregation node: takes 2 leaves → new proof with real sumcheck data.
@@ -233,8 +254,12 @@ fn aggregate_pair(a: &Leaf, b: &Leaf) -> (Leaf, usize) {
         cs_values[r * CS_WIDTH + COL_RUNNING_IN] = running;
         cs_values[r * CS_WIDTH + COL_RUNNING_OUT] = r_out;
         cs_values[r * CS_WIDTH + COL_CHALLENGE] = alpha_r;
-        if r == 0 { cs_values[r * CS_WIDTH + COL_IS_FIRST] = F::ONE; }
-        if r == 1 { cs_values[r * CS_WIDTH + COL_IS_LAST] = F::ONE; }
+        if r == 0 {
+            cs_values[r * CS_WIDTH + COL_IS_FIRST] = F::ONE;
+        }
+        if r == 1 {
+            cs_values[r * CS_WIDTH + COL_IS_LAST] = F::ONE;
+        }
         running = r_out;
     }
     let cs_trace = RowMajorMatrix::new(cs_values, CS_WIDTH);
@@ -252,9 +277,20 @@ fn aggregate_pair(a: &Leaf, b: &Leaf) -> (Leaf, usize) {
 
     let sc_i = ProverInstance::new(&sc_air, Table::new(sc_trace.transpose()), &pk, &sc_public);
     let cs_i = ProverInstance::new(&cs_air, Table::new(cs_trace.transpose()), &pk, &cs_public);
-    let fri_i = ProverInstance::new(&fri_air, Table::new(fri_trace.transpose()), &pk, &fri_public);
+    let fri_i = ProverInstance::new(
+        &fri_air,
+        Table::new(fri_trace.transpose()),
+        &pk,
+        &fri_public,
+    );
     let mut ch_p = make_ch();
-    let proof = prove(&config, ProverInstances::new(vec![sc_i, cs_i, fri_i]), 0, &mut ch_p).unwrap();
+    let proof = prove(
+        &config,
+        ProverInstances::new(vec![sc_i, cs_i, fri_i]),
+        0,
+        &mut ch_p,
+    )
+    .unwrap();
 
     let verif = vec![
         VerifierInstance::new(&sc_air, &vk, 1, &sc_public),
@@ -265,7 +301,10 @@ fn aggregate_pair(a: &Leaf, b: &Leaf) -> (Leaf, usize) {
     verify(&config, VerifierInstances::new(verif), &proof, 0, &mut ch_v)
         .expect("aggregation must verify");
 
-    let new_leaf = Leaf { seed: a.seed ^ b.seed ^ 0xAA, final_sum: running };
+    let new_leaf = Leaf {
+        seed: a.seed ^ b.seed ^ 0xAA,
+        final_sum: running,
+    };
     let size = core::mem::size_of_val(&proof);
     (new_leaf, size)
 }
@@ -290,7 +329,10 @@ fn t1_3_two_level_tree() {
     println!("Level 2 (root) {}B, {:?}", root_sz, start.elapsed());
 
     println!("\n=== T1.3 two-level tree PASS ===");
-    assert_eq!(root_sz, 832, "root proof size_of_val is 832B (struct header); serialized ~200 KB");
+    assert_eq!(
+        root_sz, 832,
+        "root proof size_of_val is 832B (struct header); serialized ~200 KB"
+    );
 }
 
 #[test]
@@ -310,7 +352,12 @@ fn t1_3_eight_leaf_tree() {
         }
         level = next;
         depth += 1;
-        println!("Level {}: {} nodes, {:?}", depth, level.len(), start.elapsed());
+        println!(
+            "Level {}: {} nodes, {:?}",
+            depth,
+            level.len(),
+            start.elapsed()
+        );
     }
 
     println!("\n=== T1.3 8-leaf tree PASS (depth {}) ===", depth);

@@ -3,8 +3,8 @@
 //! Parallel to `account_states.rs`. Keyed by `did_content_hash(doc)`.
 //! Reorg unwind goes through the SMT root pointer (in `account_roots`),
 //! not through this store. This store never deletes on reorg.
-use sahyadri_database::prelude::StoreError;
 use rocksdb::WriteBatch;
+use sahyadri_database::prelude::StoreError;
 use sahyadri_database::prelude::{BatchDbWriter, CachePolicy, CachedDbAccess, StoreResult};
 use sahyadri_database::registry::DatabaseStorePrefixes;
 use sahyadri_hashes::Hash;
@@ -30,11 +30,7 @@ impl DbDidStatesStore {
     pub fn new(db: Arc<sahyadri_database::prelude::DB>, cache_size: u64) -> Self {
         Self {
             db: db.clone(),
-            access: CachedDbAccess::new(
-                db,
-                CachePolicy::Count(cache_size as usize),
-                DatabaseStorePrefixes::DidStates.into(),
-            ),
+            access: CachedDbAccess::new(db, CachePolicy::Count(cache_size as usize), DatabaseStorePrefixes::DidStates.into()),
         }
     }
 
@@ -43,26 +39,16 @@ impl DbDidStatesStore {
     /// Content-addressed (keyed by `state_hash`), so this is idempotent.
     pub fn insert_sync(&self, state_hash: Hash, state: &DidDocument) -> StoreResult<()> {
         let mut batch = rocksdb::WriteBatch::default();
-        self.access.write(
-            BatchDbWriter::new(&mut batch),
-            state_hash,
-            state.clone(),
-        )?;
+        self.access.write(BatchDbWriter::new(&mut batch), state_hash, state.clone())?;
         self.db.write(batch)?;
         Ok(())
     }
 
     /// SAHYADRI GC: iterate all state hashes.
     pub fn iter_hashes(&self) -> impl Iterator<Item = Hash> + '_ {
-        self.access.iterator().filter_map(|res| {
-            res.ok().and_then(|(k, _v)| {
-                if k.len() == 32 {
-                    Some(Hash::from_slice(&k))
-                } else {
-                    None
-                }
-            })
-        })
+        self.access
+            .iterator()
+            .filter_map(|res| res.ok().and_then(|(k, _v)| if k.len() == 32 { Some(Hash::from_slice(&k)) } else { None }))
     }
 
     /// SAHYADRI GC: batch-delete states by hash.

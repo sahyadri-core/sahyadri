@@ -58,16 +58,16 @@
 //!
 
 use crate::imports::*;
+use crate::registry_unit::{NetworkParams, RegistryUnitContext, RegistryUnitRef};
 use crate::result::Result;
 use crate::tx::{
     Fees, GeneratorSettings, GeneratorSummary, PaymentDestination, PendingTransaction, PendingTransactionIterator,
     PendingTransactionStream, mass::*,
 };
-use crate::registry_unit::{NetworkParams, RegistryUnitContext, RegistryUnitRef};
 use sahyadri_consensus_client::RegistryUnit;
 use sahyadri_consensus_core::constants::UNACCEPTED_DAA_SCORE;
 use sahyadri_consensus_core::subnets::SUBNETWORK_ID_NATIVE;
-use sahyadri_consensus_core::tx::{Transaction, TransactionInput, RegistryRef, TransactionOutput};
+use sahyadri_consensus_core::tx::{RegistryRef, Transaction, TransactionInput, TransactionOutput};
 use sahyadri_txscript::pay_to_address_script;
 use std::collections::VecDeque;
 
@@ -434,9 +434,11 @@ impl Generator {
             return Err(Error::GeneratorTransactionOutputsAreTooHeavy { mass: mass_sanity_check, kind: "compute mass" });
         }
 
-        let priority_registry_unit_entry_filter = priority_registry_unit_entries.as_ref().map(|entries| entries.iter().cloned().collect());
+        let priority_registry_unit_entry_filter =
+            priority_registry_unit_entries.as_ref().map(|entries| entries.iter().cloned().collect());
         // remap to VecDeque as this list gets drained
-        let priority_registry_unit_entries = priority_registry_unit_entries.map(|entries| entries.into_iter().collect::<VecDeque<_>>());
+        let priority_registry_unit_entries =
+            priority_registry_unit_entries.map(|entries| entries.into_iter().collect::<VecDeque<_>>());
 
         let context = Mutex::new(Context {
             registry_unit_source_iterator: registry_unit_iterator,
@@ -589,7 +591,9 @@ impl Generator {
         context
             .registry_unit_stash
             .pop_front()
-            .or_else(|| stage.registry_unit_iterator.as_mut().and_then(|registry_unit_stage_iterator| registry_unit_stage_iterator.next()))
+            .or_else(|| {
+                stage.registry_unit_iterator.as_mut().and_then(|registry_unit_stage_iterator| registry_unit_stage_iterator.next())
+            })
             .or_else(|| context.priority_registry_unit_entries.as_mut().and_then(|entries| entries.pop_front()))
             .or_else(|| {
                 loop {
@@ -656,21 +660,22 @@ impl Generator {
                 abortable.check()?;
             }
 
-            let registry_unit_entry_reference = if let Some(registry_unit_entry_reference) = self.get_registry_unit_entry(context, stage) {
-                registry_unit_entry_reference
-            } else {
-                // REGISTRY_UNIT sources are depleted
-                if let Some(final_transaction) = &self.inner.final_transaction {
-                    // reject transaction
-                    return Err(Error::InsufficientFunds {
-                        additional_needed: final_transaction.value_with_priority_fee.saturating_sub(stage.aggregate_input_value),
-                        origin: "accumulator",
-                    });
+            let registry_unit_entry_reference =
+                if let Some(registry_unit_entry_reference) = self.get_registry_unit_entry(context, stage) {
+                    registry_unit_entry_reference
                 } else {
-                    // finish sweep processing
-                    return self.finish_relay_stage_processing(context, stage, data);
-                }
-            };
+                    // REGISTRY_UNIT sources are depleted
+                    if let Some(final_transaction) = &self.inner.final_transaction {
+                        // reject transaction
+                        return Err(Error::InsufficientFunds {
+                            additional_needed: final_transaction.value_with_priority_fee.saturating_sub(stage.aggregate_input_value),
+                            origin: "accumulator",
+                        });
+                    } else {
+                        // finish sweep processing
+                        return self.finish_relay_stage_processing(context, stage, data);
+                    }
+                };
 
             if let Some(node) = self.aggregate_registry_unit(context, calc, stage, &mut data, registry_unit_entry_reference) {
                 return Ok((node, data));
@@ -1147,8 +1152,12 @@ impl Generator {
                 context.aggregate_mass += transaction_mass;
                 context.number_of_transactions += 1;
 
-                let previous_batch_registry_unit_entry_reference =
-                    Self::create_batch_registry_unit_entry_reference(tx.id(), output_value, script_public_key, &self.inner.change_address);
+                let previous_batch_registry_unit_entry_reference = Self::create_batch_registry_unit_entry_reference(
+                    tx.id(),
+                    output_value,
+                    script_public_key,
+                    &self.inner.change_address,
+                );
 
                 match kind {
                     DataKind::Node => {

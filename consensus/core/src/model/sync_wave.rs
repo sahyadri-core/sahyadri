@@ -36,6 +36,9 @@ pub struct SyncWaveMetadata {
     pub chunk_size: u32,
     /// Total number of chunks.
     pub total_chunks: u32,
+    /// Optional O(1) recursive `ChainProofWire` bytes attesting genesis -> checkpoint continuity.
+    #[serde(default)]
+    pub chain_proof_wire: Option<Vec<u8>>,
 }
 
 /// A single SMT node in the snapshot. Mirrors `sahyadri_smt::Node`.
@@ -66,6 +69,12 @@ impl SyncWaveNode {
 pub struct SyncWaveState {
     pub balance: u64,
     pub recent_flashes: Vec<SyncWaveFlashEntry>,
+
+    /// Original ScriptPublicKey version used to derive the SMT leaf key.
+    pub script_public_key_version: u16,
+
+    /// Original ScriptPublicKey script bytes.
+    pub script_public_key: Vec<u8>,
 }
 
 /// DID state carried in the snapshot.
@@ -120,18 +129,10 @@ mod tests {
         let value = [0x22u8; 32];
 
         let leaf = SyncWaveNode::Leaf { key, value };
-        assert_eq!(
-            leaf.hash(),
-            sahyadri_smt::hash_leaf(&key, &value),
-            "leaf hash must match SMT crate"
-        );
+        assert_eq!(leaf.hash(), sahyadri_smt::hash_leaf(&key, &value), "leaf hash must match SMT crate");
 
         let branch = SyncWaveNode::Branch { left: key, right: value };
-        assert_eq!(
-            branch.hash(),
-            sahyadri_smt::hash_branch(&key, &value),
-            "branch hash must match SMT crate"
-        );
+        assert_eq!(branch.hash(), sahyadri_smt::hash_branch(&key, &value), "branch hash must match SMT crate");
     }
 }
 
@@ -162,6 +163,7 @@ pub enum SyncWaveError {
     NodeHashMismatch(H256),
     StateHashMismatch(Hash),
     DanglingReference(H256),
+    ChainProofInvalid(String),
 }
 
 impl std::fmt::Display for SyncWaveError {
@@ -185,6 +187,7 @@ impl std::fmt::Display for SyncWaveError {
             Self::NodeHashMismatch(h) => write!(f, "node content-address mismatch: {h:?}"),
             Self::StateHashMismatch(h) => write!(f, "state content-hash mismatch: {h}"),
             Self::DanglingReference(h) => write!(f, "dangling SMT reference: {h:?}"),
+            Self::ChainProofInvalid(msg) => write!(f, "O(1) chain proof verification failed: {msg}"),
         }
     }
 }

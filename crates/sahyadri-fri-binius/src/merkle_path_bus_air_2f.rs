@@ -71,9 +71,7 @@ impl<Fb> BaseAir<Fb> for MerklePathBusAir2F {
     }
 }
 
-impl<AB: AirBuilder<F = BinaryField128> + BusInteractionBuilder> Air<AB>
-    for MerklePathBusAir2F
-{
+impl<AB: AirBuilder<F = BinaryField128> + BusInteractionBuilder> Air<AB> for MerklePathBusAir2F {
     fn eval(&self, b: &mut AB) {
         let zero = AB::F::ZERO;
 
@@ -96,20 +94,10 @@ impl<AB: AirBuilder<F = BinaryField128> + BusInteractionBuilder> Air<AB>
         b.assert_eq(is_real.clone() * is_real.clone() + is_real.clone(), zero);
 
         // C1: Lane 0 Pull — (curr0, sib0, parent0) when is_real = 1.
-        b.push_bus_interaction(
-            MERKLE_COMPRESS,
-            BusDirection::Pull,
-            [curr0, sib0, parent0],
-            BusActivation::Boolean(is_real.clone()),
-        );
+        b.push_bus_interaction(MERKLE_COMPRESS, BusDirection::Pull, [curr0, sib0, parent0], BusActivation::Boolean(is_real.clone()));
 
         // C2: Lane 1 Pull — (curr1, sib1, parent1) when is_real = 1.
-        b.push_bus_interaction(
-            MERKLE_COMPRESS,
-            BusDirection::Pull,
-            [curr1, sib1, parent1],
-            BusActivation::Boolean(is_real),
-        );
+        b.push_bus_interaction(MERKLE_COMPRESS, BusDirection::Pull, [curr1, sib1, parent1], BusActivation::Boolean(is_real));
     }
 }
 

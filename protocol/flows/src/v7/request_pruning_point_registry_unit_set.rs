@@ -97,7 +97,9 @@ impl RequestPruningPointRegistryUnitSetFlow {
 
     async fn send_done_message(&mut self, expected_pp: Hash) -> Result<(), ProtocolError> {
         debug!("Finished sending REGISTRY_UNITs for pruning point {}", expected_pp);
-        self.router.enqueue(make_message!(Payload::DonePruningPointRegistryUnitSetChunks, DonePruningPointRegistryUnitSetChunksMessage {})).await?;
+        self.router
+            .enqueue(make_message!(Payload::DonePruningPointRegistryUnitSetChunks, DonePruningPointRegistryUnitSetChunksMessage {}))
+            .await?;
         Ok(())
     }
 }

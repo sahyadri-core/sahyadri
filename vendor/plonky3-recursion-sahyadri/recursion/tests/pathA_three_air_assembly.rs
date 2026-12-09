@@ -30,31 +30,24 @@ use p3_field::{Field, PrimeCharacteristicRing};
 use p3_matrix::dense::RowMajorMatrix;
 use p3_multi_stark::config::MultiStarkConfig;
 use p3_multi_stark::{
-    prove, setup, verify, ProverInstance, ProverInstances,
-    VerifierInstance, VerifierInstances,
+    ProverInstance, ProverInstances, VerifierInstance, VerifierInstances, prove, setup, verify,
 };
 use p3_sumcheck::layout::{Layout, SuffixProver, Table};
 use p3_test_utils::binary_field_params::blake3;
 use std::time::Instant;
 
+use p3_recursion::frost_gkr::binary_verifier_air::{
+    BinaryVerifierAir, COL_ALPHA as FRI_ALPHA, COL_NEXT as FRI_NEXT, COL_PAIR0 as FRI_PAIR0,
+    COL_PAIR1 as FRI_PAIR1, COL_SEL as FRI_SEL, WIDTH as FRI_WIDTH,
+};
 use p3_recursion::frost_gkr::compressed_sumcheck_air::{
-    CompressedSumcheckAir, WIDTH as CS_WIDTH,
-    COL_EVALS0, COL_EVALS1, COL_EVALS2, COL_EVALS3,
-    COL_RUNNING_IN, COL_RUNNING_OUT, COL_CHALLENGE,
-    COL_IS_FIRST, COL_IS_LAST,
+    COL_CHALLENGE, COL_EVALS0, COL_EVALS1, COL_EVALS2, COL_EVALS3, COL_IS_FIRST, COL_IS_LAST,
+    COL_RUNNING_IN, COL_RUNNING_OUT, CompressedSumcheckAir, WIDTH as CS_WIDTH,
 };
 use p3_recursion::frost_gkr::sumcheck_verifier_air::{
-    SumcheckVerifierAir,
-    COL_H0 as SC_H0, COL_H_INF as SC_H_INF, COL_ALPHA as SC_ALPHA,
-    COL_CLAIMED as SC_CLAIMED, COL_NEXT_CLAIMED as SC_NEXT,
-    COL_IS_FIRST as SC_IS_FIRST, COL_IS_LAST as SC_IS_LAST,
-    WIDTH as SC_WIDTH,
-};
-use p3_recursion::frost_gkr::binary_verifier_air::{
-    BinaryVerifierAir,
-    COL_PAIR0 as FRI_PAIR0, COL_PAIR1 as FRI_PAIR1, COL_ALPHA as FRI_ALPHA,
-    COL_NEXT as FRI_NEXT, COL_SEL as FRI_SEL,
-    WIDTH as FRI_WIDTH,
+    COL_ALPHA as SC_ALPHA, COL_CLAIMED as SC_CLAIMED, COL_H_INF as SC_H_INF, COL_H0 as SC_H0,
+    COL_IS_FIRST as SC_IS_FIRST, COL_IS_LAST as SC_IS_LAST, COL_NEXT_CLAIMED as SC_NEXT,
+    SumcheckVerifierAir, WIDTH as SC_WIDTH,
 };
 
 type F = BinaryField128;
@@ -68,7 +61,9 @@ type Ch = blake3::LevelChallenger<F>;
 const SC_ROWS: usize = 2;
 const FRI_ROWS: usize = 4;
 
-fn blk(n: u128) -> F { F::from_le_bytes(n.to_le_bytes()) }
+fn blk(n: u128) -> F {
+    F::from_le_bytes(n.to_le_bytes())
+}
 
 #[derive(Clone, Copy)]
 pub enum SrcAir {
@@ -146,39 +141,60 @@ where
     }
 }
 
-struct Cfg { pcs: BinaryPcs<F, E, M, ME> }
+struct Cfg {
+    pcs: BinaryPcs<F, E, M, ME>,
+}
 
 impl MultiStarkConfig for Cfg {
     type Val = F;
     type Challenge = E;
     type Challenger = Ch;
     type Pcs = BinaryPcs<F, E, M, ME>;
-    fn pcs(&self) -> &Self::Pcs { &self.pcs }
-    fn min_num_variables(&self) -> usize { 1 }
+    fn pcs(&self) -> &Self::Pcs {
+        &self.pcs
+    }
+    fn min_num_variables(&self) -> usize {
+        1
+    }
     fn build_witness(&self, tables: Vec<Table<F>>) -> p3_sumcheck::layout::Witness<F> {
         SuffixProver::<F, E>::new_witness(tables, 0)
     }
-    fn committed_table<'a>(&self, data: &'a p3_binary_pcs::BinaryPcsProverData<F, E, M>, index: usize) -> &'a Table<F> {
+    fn committed_table<'a>(
+        &self,
+        data: &'a p3_binary_pcs::BinaryPcsProverData<F, E, M>,
+        index: usize,
+    ) -> &'a Table<F> {
         data.table(index)
     }
 }
 
-fn make_ch() -> Ch { Ch::from_hasher(vec![], blake3::byte_hash()) }
+fn make_ch() -> Ch {
+    Ch::from_hasher(vec![], blake3::byte_hash())
+}
 
 fn build_config(arity: usize) -> Cfg {
     let cfg = BinaryPcsConfig::try_new::<F, E>(
         arity,
-        BinaryPcsParams { log_inv_rate: 2, pow_bits: 0, security_level: 40 },
-    ).unwrap();
+        BinaryPcsParams {
+            log_inv_rate: 2,
+            pow_bits: 0,
+            security_level: 40,
+        },
+    )
+    .unwrap();
     let mmcs = Tree::new(
         blake3::FieldHash::new(blake3::byte_hash()),
-        blake3::Compress::new(blake3::byte_hash()), 0,
+        blake3::Compress::new(blake3::byte_hash()),
+        0,
     );
     let round = RoundTree::new(
         blake3::FieldHash::new(blake3::byte_hash()),
-        blake3::Compress::new(blake3::byte_hash()), 0,
+        blake3::Compress::new(blake3::byte_hash()),
+        0,
     );
-    Cfg { pcs: BinaryPcs::new(cfg, M::new(mmcs, 8), ME::for_folding(round, &cfg)).unwrap() }
+    Cfg {
+        pcs: BinaryPcs::new(cfg, M::new(mmcs, 8), ME::for_folding(round, &cfg)).unwrap(),
+    }
 }
 
 fn sc_fold(h0: F, h_inf: F, alpha: F, claimed: F) -> F {
@@ -193,7 +209,9 @@ fn fri_fold(p0: F, p1: F, alpha: F, sel: F) -> F {
 }
 
 fn build_sc_trace() -> (RowMajorMatrix<F>, Vec<F>) {
-    let h0 = blk(2); let h_inf = blk(0); let alpha = blk(2);
+    let h0 = blk(2);
+    let h_inf = blk(0);
+    let alpha = blk(2);
     let claimed_0 = blk(1);
     let next_0 = sc_fold(h0, h_inf, alpha, claimed_0);
     let claimed_1 = next_0;
@@ -208,11 +226,16 @@ fn build_sc_trace() -> (RowMajorMatrix<F>, Vec<F>) {
     values[SC_WIDTH + SC_CLAIMED] = claimed_1;
     values[SC_WIDTH + SC_NEXT] = claimed_1;
     values[SC_WIDTH + SC_IS_LAST] = F::ONE;
-    (RowMajorMatrix::new(values, SC_WIDTH), vec![claimed_0, claimed_1])
+    (
+        RowMajorMatrix::new(values, SC_WIDTH),
+        vec![claimed_0, claimed_1],
+    )
 }
 
 fn build_fri_trace() -> (RowMajorMatrix<F>, Vec<F>) {
-    let p0 = blk(10); let p1 = blk(20); let alpha = blk(30);
+    let p0 = blk(10);
+    let p1 = blk(20);
+    let alpha = blk(30);
     let fold_out = fri_fold(p0, p1, alpha, F::ONE);
     let mut values = vec![F::ZERO; FRI_ROWS * FRI_WIDTH];
     values[FRI_PAIR0] = p0;
@@ -231,7 +254,9 @@ fn lagrange_eval_native(h: [F; 5], alpha: F) -> F {
         let mut num = F::ONE;
         let mut den = F::ONE;
         for j in 0..5 {
-            if i == j { continue; }
+            if i == j {
+                continue;
+            }
             let xj = blk(j as u128);
             let xi = blk(i as u128);
             num = num * (alpha + xj);
@@ -258,19 +283,44 @@ fn path_a_three_air_assembly() {
     let mut ch_s = make_ch();
     let (src_pk, _) = setup(&src_config, &[&sc_src, &fri_src], &mut ch_s).unwrap();
 
-    let sc_inst = ProverInstance::new(&sc_src, Table::new(sc_trace.transpose()), &src_pk, &sc_public);
-    let fri_inst = ProverInstance::new(&fri_src, Table::new(fri_trace.transpose()), &src_pk, &fri_public);
+    let sc_inst = ProverInstance::new(
+        &sc_src,
+        Table::new(sc_trace.transpose()),
+        &src_pk,
+        &sc_public,
+    );
+    let fri_inst = ProverInstance::new(
+        &fri_src,
+        Table::new(fri_trace.transpose()),
+        &src_pk,
+        &fri_public,
+    );
     let mut ch_p = make_ch();
-    let proof = prove(&src_config, ProverInstances::new(vec![sc_inst, fri_inst]), 0, &mut ch_p).unwrap();
-    println!("Real proof generated, ~{} B", core::mem::size_of_val(&proof));
+    let proof = prove(
+        &src_config,
+        ProverInstances::new(vec![sc_inst, fri_inst]),
+        0,
+        &mut ch_p,
+    )
+    .unwrap();
+    println!(
+        "Real proof generated, ~{} B",
+        core::mem::size_of_val(&proof)
+    );
 
     // ========== 2. Extract sumcheck + alphas ==========
     let num_rounds = proof.sumcheck.round_polys.len();
     let degree = proof.sumcheck.round_polys[0].len();
     let claimed = proof.sumcheck.claimed_sum;
     let mut ch_v = make_ch();
-    let (alphas_point, final_sum) = proof.sumcheck.verify(&mut ch_v, num_rounds, degree, 0).unwrap();
-    println!("Sumcheck: {} rounds, degree {}, claimed=0x0", num_rounds, degree);
+    let (alphas_point, final_sum) = proof
+        .sumcheck
+        .verify(&mut ch_v, num_rounds, degree, 0)
+        .unwrap();
+    println!(
+        "Sumcheck: {} rounds, degree {}, claimed=0x0",
+        num_rounds, degree
+    );
 
     // ========== 3. Build CS trace from extracted data ==========
     let mut cs_values = vec![F::ZERO; num_rounds * CS_WIDTH];
@@ -287,8 +337,12 @@ fn path_a_three_air_assembly() {
         cs_values[r * CS_WIDTH + COL_RUNNING_IN] = running;
         cs_values[r * CS_WIDTH + COL_RUNNING_OUT] = running_out;
         cs_values[r * CS_WIDTH + COL_CHALLENGE] = alpha;
-        if r == 0 { cs_values[r * CS_WIDTH + COL_IS_FIRST] = F::ONE; }
-        if r == num_rounds - 1 { cs_values[r * CS_WIDTH + COL_IS_LAST] = F::ONE; }
+        if r == 0 {
+            cs_values[r * CS_WIDTH + COL_IS_FIRST] = F::ONE;
+        }
+        if r == num_rounds - 1 {
+            cs_values[r * CS_WIDTH + COL_IS_LAST] = F::ONE;
+        }
         running = running_out;
     }
 
@@ -315,9 +369,19 @@ fn path_a_three_air_assembly() {
     let mut ch_setup = make_ch();
     let (pk, vk) = setup(&config, &[&sc_air, &cs_air, &fri_air], &mut ch_setup).unwrap();
 
-    let sc_inst = ProverInstance::new(&sc_air, Table::new(sc_trace_asm.transpose()), &pk, &sc_public_asm);
+    let sc_inst = ProverInstance::new(
+        &sc_air,
+        Table::new(sc_trace_asm.transpose()),
+        &pk,
+        &sc_public_asm,
+    );
     let cs_inst = ProverInstance::new(&cs_air, Table::new(cs_trace.transpose()), &pk, &cs_public);
-    let fri_inst = ProverInstance::new(&fri_air, Table::new(fri_trace_asm.transpose()), &pk, &fri_public_asm);
+    let fri_inst = ProverInstance::new(
+        &fri_air,
+        Table::new(fri_trace_asm.transpose()),
+        &pk,
+        &fri_public_asm,
+    );
 
     let mut ch_prove = make_ch();
     let start = Instant::now();
@@ -326,9 +390,14 @@ fn path_a_three_air_assembly() {
         ProverInstances::new(vec![sc_inst, cs_inst, fri_inst]),
         0,
         &mut ch_prove,
-    ).unwrap();
+    )
+    .unwrap();
     let prove_time = start.elapsed();
-    println!("ASSEMBLY PROVE {:?}, ~{} B", prove_time, core::mem::size_of_val(&asm_proof));
+    println!(
+        "ASSEMBLY PROVE {:?}, ~{} B",
+        prove_time,
+        core::mem::size_of_val(&asm_proof)
+    );
 
     // ========== 5. Verify ==========
     let sc_log_h = SC_ROWS.trailing_zeros() as usize;
@@ -342,8 +411,14 @@ fn path_a_three_air_assembly() {
     ];
     let mut ch_v = make_ch();
     let start = Instant::now();
-    verify(&config, VerifierInstances::new(verif), &asm_proof, 0, &mut ch_v)
-        .expect("Path A 3-AIR assembly must verify");
+    verify(
+        &config,
+        VerifierInstances::new(verif),
+        &asm_proof,
+        0,
+        &mut ch_v,
+    )
+    .expect("Path A 3-AIR assembly must verify");
     println!("ASSEMBLY VERIFY {:?}", start.elapsed());
 
     println!("\n=== Path A 3-AIR ASSEMBLY PASS ===");
@@ -364,16 +439,35 @@ fn path_a_assembly_rejects_tampered_cs() {
     let fri_src = SrcAir::FriVerifier;
     let mut ch_s = make_ch();
     let (src_pk, _) = setup(&src_config, &[&sc_src, &fri_src], &mut ch_s).unwrap();
-    let sc_inst = ProverInstance::new(&sc_src, Table::new(sc_trace.transpose()), &src_pk, &sc_public);
-    let fri_inst = ProverInstance::new(&fri_src, Table::new(fri_trace.transpose()), &src_pk, &fri_public);
+    let sc_inst = ProverInstance::new(
+        &sc_src,
+        Table::new(sc_trace.transpose()),
+        &src_pk,
+        &sc_public,
+    );
+    let fri_inst = ProverInstance::new(
+        &fri_src,
+        Table::new(fri_trace.transpose()),
+        &src_pk,
+        &fri_public,
+    );
     let mut ch_p = make_ch();
-    let proof = prove(&src_config, ProverInstances::new(vec![sc_inst, fri_inst]), 0, &mut ch_p).unwrap();
+    let proof = prove(
+        &src_config,
+        ProverInstances::new(vec![sc_inst, fri_inst]),
+        0,
+        &mut ch_p,
+    )
+    .unwrap();
 
     let num_rounds = proof.sumcheck.round_polys.len();
     let degree = proof.sumcheck.round_polys[0].len();
     let claimed = proof.sumcheck.claimed_sum;
     let mut ch_v = make_ch();
-    let (alphas_point, final_sum) = proof.sumcheck.verify(&mut ch_v, num_rounds, degree, 0).unwrap();
+    let (alphas_point, final_sum) = proof
+        .sumcheck
+        .verify(&mut ch_v, num_rounds, degree, 0)
+        .unwrap();
 
     let mut cs_values = vec![F::ZERO; num_rounds * CS_WIDTH];
     let mut running = claimed;
@@ -389,8 +483,12 @@ fn path_a_assembly_rejects_tampered_cs() {
         cs_values[r * CS_WIDTH + COL_RUNNING_IN] = running;
         cs_values[r * CS_WIDTH + COL_RUNNING_OUT] = running_out;
         cs_values[r * CS_WIDTH + COL_CHALLENGE] = alpha;
-        if r == 0 { cs_values[r * CS_WIDTH + COL_IS_FIRST] = F::ONE; }
-        if r == num_rounds - 1 { cs_values[r * CS_WIDTH + COL_IS_LAST] = F::ONE; }
+        if r == 0 {
+            cs_values[r * CS_WIDTH + COL_IS_FIRST] = F::ONE;
+        }
+        if r == num_rounds - 1 {
+            cs_values[r * CS_WIDTH + COL_IS_LAST] = F::ONE;
+        }
         running = running_out;
     }
     let cs_target_rows = num_rounds.next_power_of_two().max(2);
@@ -412,16 +510,27 @@ fn path_a_assembly_rejects_tampered_cs() {
     let mut ch_s2 = make_ch();
     let (pk, vk) = setup(&config, &[&sc_air, &cs_air, &fri_air], &mut ch_s2).unwrap();
 
-    let sc_inst = ProverInstance::new(&sc_air, Table::new(sc_trace_asm.transpose()), &pk, &sc_public_asm);
+    let sc_inst = ProverInstance::new(
+        &sc_air,
+        Table::new(sc_trace_asm.transpose()),
+        &pk,
+        &sc_public_asm,
+    );
     let cs_inst = ProverInstance::new(&cs_air, Table::new(cs_trace.transpose()), &pk, &cs_public);
-    let fri_inst = ProverInstance::new(&fri_air, Table::new(fri_trace_asm.transpose()), &pk, &fri_public_asm);
+    let fri_inst = ProverInstance::new(
+        &fri_air,
+        Table::new(fri_trace_asm.transpose()),
+        &pk,
+        &fri_public_asm,
+    );
     let mut ch_pp = make_ch();
     let asm_proof = prove(
         &config,
         ProverInstances::new(vec![sc_inst, cs_inst, fri_inst]),
         0,
         &mut ch_pp,
-    ).unwrap();
+    )
+    .unwrap();
 
     let sc_log_h = SC_ROWS.trailing_zeros() as usize;
     let cs_log_h = cs_target_rows.trailing_zeros() as usize;
@@ -432,7 +541,13 @@ fn path_a_assembly_rejects_tampered_cs() {
         VerifierInstance::new(&fri_air, &vk, fri_log_h, &fri_public_asm),
     ];
     let mut ch_vv = make_ch();
-    let result = verify(&config, VerifierInstances::new(verif), &asm_proof, 0, &mut ch_vv);
+    let result = verify(
+        &config,
+        VerifierInstances::new(verif),
+        &asm_proof,
+        0,
+        &mut ch_vv,
+    );
     assert!(result.is_err(), "tampered CS public must fail verify");
     println!("PASS: tampered CS public rejected: {:?}", result.err());
 }

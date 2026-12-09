@@ -1,7 +1,7 @@
 use borsh::{BorshDeserialize, BorshSerialize};
 use sahyadri_addresses::Address;
 use sahyadri_consensus_core::tx::{
-    ScriptPublicKey, TransactionId, TransactionIndexType, TransactionInput, RegistryRef, TransactionOutput, RegistryUnit,
+    RegistryRef, RegistryUnit, ScriptPublicKey, TransactionId, TransactionIndexType, TransactionInput, TransactionOutput,
 };
 use sahyadri_utils::{hex::ToHex, serde_bytes_fixed_ref};
 use serde::{Deserialize, Serialize};

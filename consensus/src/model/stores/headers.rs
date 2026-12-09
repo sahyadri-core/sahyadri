@@ -201,15 +201,11 @@ impl HeaderStoreReader for DbHeadersStore {
     }
 
     fn iter_block_hashes(&self) -> Box<dyn Iterator<Item = Hash> + '_> {
-        Box::new(self.compact_headers_access.iterator().filter_map(|res| {
-            res.ok().and_then(|(k, _v)| {
-                if k.len() == 32 {
-                    Some(Hash::from_slice(&k))
-                } else {
-                    None
-                }
-            })
-        }))
+        Box::new(
+            self.compact_headers_access
+                .iterator()
+                .filter_map(|res| res.ok().and_then(|(k, _v)| if k.len() == 32 { Some(Hash::from_slice(&k)) } else { None })),
+        )
     }
 }
 

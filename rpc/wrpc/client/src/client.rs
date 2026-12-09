@@ -8,7 +8,8 @@ use sahyadri_notify::{
     listener::ListenerLifespan,
     subscription::{MutationPolicies, RegistryChangedMutationPolicy, context::SubscriptionContext},
 };
-use sahyadri_rpc_core::{GetChainProofRequest, GetChainProofResponse, 
+use sahyadri_rpc_core::{
+    GetChainProofRequest, GetChainProofResponse,
     api::ctl::RpcCtl,
     notify::collector::{RpcCoreCollector, RpcCoreConverter},
 };
@@ -687,20 +688,22 @@ impl RpcApi for SahyadriRpcClient {
         self.submit_flash_transaction_call(None, request).await
     }
 
-
     // ── DID Operations (Web5 Decentralized Identifiers) ──
     async fn submit_did_create(&self, request: SubmitDidCreateRequest) -> RpcResult<SubmitDidCreateResponse> {
-        let response: ClientResult<SubmitDidCreateResponse> = self.inner.rpc_client.call(RpcApiOps::SubmitDidCreate, Serializable(request)).await;
+        let response: ClientResult<SubmitDidCreateResponse> =
+            self.inner.rpc_client.call(RpcApiOps::SubmitDidCreate, Serializable(request)).await;
         Ok(response.map_err(|e| e.to_string())?)
     }
 
     async fn submit_did_update(&self, request: SubmitDidUpdateRequest) -> RpcResult<SubmitDidUpdateResponse> {
-        let response: ClientResult<SubmitDidUpdateResponse> = self.inner.rpc_client.call(RpcApiOps::SubmitDidUpdate, Serializable(request)).await;
+        let response: ClientResult<SubmitDidUpdateResponse> =
+            self.inner.rpc_client.call(RpcApiOps::SubmitDidUpdate, Serializable(request)).await;
         Ok(response.map_err(|e| e.to_string())?)
     }
 
     async fn submit_did_deactivate(&self, request: SubmitDidDeactivateRequest) -> RpcResult<SubmitDidDeactivateResponse> {
-        let response: ClientResult<SubmitDidDeactivateResponse> = self.inner.rpc_client.call(RpcApiOps::SubmitDidDeactivate, Serializable(request)).await;
+        let response: ClientResult<SubmitDidDeactivateResponse> =
+            self.inner.rpc_client.call(RpcApiOps::SubmitDidDeactivate, Serializable(request)).await;
         Ok(response.map_err(|e| e.to_string())?)
     }
 
@@ -745,7 +748,6 @@ impl RpcApi for SahyadriRpcClient {
         // TODO: Implement via RPC call to node
         Err(sahyadri_rpc_core::RpcError::NotImplemented)
     }
-
 
     async fn relay_subscribe_call(
         &self,
@@ -813,14 +815,11 @@ impl RpcApi for SahyadriRpcClient {
         Ok(())
     }
 
-
     async fn get_chain_proof_call(
         &self,
         _connection: Option<&sahyadri_rpc_core::api::connection::DynRpcConnection>,
         _request: GetChainProofRequest,
     ) -> RpcResult<GetChainProofResponse> {
-        Err(sahyadri_rpc_core::RpcError::General(
-            "get_chain_proof not implemented in wrpc client (use gRPC client)".into(),
-        ))
+        Err(sahyadri_rpc_core::RpcError::General("get_chain_proof not implemented in wrpc client (use gRPC client)".into()))
     }
 }

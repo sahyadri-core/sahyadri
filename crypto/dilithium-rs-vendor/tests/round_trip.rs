@@ -68,13 +68,7 @@ fn test_ml_dsa_naming() {
     // Aliases should work identically
     let kp = MlDsaKeyPair::generate(ML_DSA_44).expect("keygen failed");
     let sig = kp.sign(b"hello", b"").expect("sign failed");
-    assert!(MlDsaKeyPair::verify(
-        kp.public_key(),
-        &sig,
-        b"hello",
-        b"",
-        ML_DSA_44
-    ));
+    assert!(MlDsaKeyPair::verify(kp.public_key(), &sig, b"hello", b"", ML_DSA_44));
 }
 
 #[test]
@@ -122,16 +116,10 @@ fn hash_round_trip_test(mode: DilithiumMode) {
     assert_eq!(sig.as_bytes().len(), mode.signature_bytes());
 
     // Verify with prehash
-    assert!(
-        DilithiumKeyPair::verify_prehash(kp.public_key(), &sig, msg, ctx, mode),
-        "HashML-DSA verification failed"
-    );
+    assert!(DilithiumKeyPair::verify_prehash(kp.public_key(), &sig, msg, ctx, mode), "HashML-DSA verification failed");
 
     // Cross-mode: prehash sig should NOT verify with pure verify
-    assert!(
-        !DilithiumKeyPair::verify(kp.public_key(), &sig, msg, ctx, mode),
-        "HashML-DSA sig should not pass pure ML-DSA verify"
-    );
+    assert!(!DilithiumKeyPair::verify(kp.public_key(), &sig, msg, ctx, mode), "HashML-DSA sig should not pass pure ML-DSA verify");
 
     // Wrong message should fail
     assert!(
@@ -147,8 +135,7 @@ fn hash_round_trip_test(mode: DilithiumMode) {
 #[test]
 fn test_key_validation_valid() {
     let kp = DilithiumKeyPair::generate(DilithiumMode::Dilithium2).expect("keygen failed");
-    let result =
-        DilithiumKeyPair::from_keys(kp.private_key(), kp.public_key(), DilithiumMode::Dilithium2);
+    let result = DilithiumKeyPair::from_keys(kp.private_key(), kp.public_key(), DilithiumMode::Dilithium2);
     assert!(result.is_ok());
 }
 

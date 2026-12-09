@@ -2,9 +2,9 @@ use sahyadri_notify::{scope::Scope, subscription::Command};
 
 use crate::protowire::{
     NotifyBlockAddedRequestMessage, NotifyFinalityConflictRequestMessage, NotifyNewBlockTemplateRequestMessage,
-    NotifyPruningPointRegistryUnitSetOverrideRequestMessage, NotifySinkBlueScoreChangedRequestMessage, NotifyRegistryChangedRequestMessage,
-    NotifyVirtualChainChangedRequestMessage, NotifyVirtualDaaScoreChangedRequestMessage, SahyadridRequest, SahyadridResponse,
-    sahyadrid_request, sahyadrid_response,
+    NotifyPruningPointRegistryUnitSetOverrideRequestMessage, NotifyRegistryChangedRequestMessage,
+    NotifySinkBlueScoreChangedRequestMessage, NotifyVirtualChainChangedRequestMessage, NotifyVirtualDaaScoreChangedRequestMessage,
+    SahyadridRequest, SahyadridResponse, sahyadrid_request, sahyadrid_response,
 };
 
 impl SahyadridRequest {
@@ -45,10 +45,12 @@ impl sahyadrid_request::Payload {
                     command: command.into(),
                 })
             }
-            Scope::RegistryChanged(scope) => sahyadrid_request::Payload::NotifyRegistryChangedRequest(NotifyRegistryChangedRequestMessage {
-                addresses: scope.addresses.iter().map(|x| x.into()).collect::<Vec<String>>(),
-                command: command.into(),
-            }),
+            Scope::RegistryChanged(scope) => {
+                sahyadrid_request::Payload::NotifyRegistryChangedRequest(NotifyRegistryChangedRequestMessage {
+                    addresses: scope.addresses.iter().map(|x| x.into()).collect::<Vec<String>>(),
+                    command: command.into(),
+                })
+            }
             Scope::SinkBlueScoreChanged(_) => {
                 sahyadrid_request::Payload::NotifySinkBlueScoreChangedRequest(NotifySinkBlueScoreChangedRequestMessage {
                     command: command.into(),
@@ -60,9 +62,9 @@ impl sahyadrid_request::Payload {
                 })
             }
             Scope::PruningPointRegistryUnitSetOverride(_) => {
-                sahyadrid_request::Payload::NotifyPruningPointRegistryUnitSetOverrideRequest(NotifyPruningPointRegistryUnitSetOverrideRequestMessage {
-                    command: command.into(),
-                })
+                sahyadrid_request::Payload::NotifyPruningPointRegistryUnitSetOverrideRequest(
+                    NotifyPruningPointRegistryUnitSetOverrideRequestMessage { command: command.into() },
+                )
             }
         }
     }

@@ -25,8 +25,8 @@ use p3_air::{Air, AirBuilder, BaseAir};
 use p3_binary_field::BinaryField128;
 use p3_bus::BusInteractionBuilder;
 
-use sahyadri_fri_binius::merkle_path_bus_air::MerklePathBusAir;
 use super::poseidon2b_bus_air::Poseidon2bBusAir;
+use sahyadri_fri_binius::merkle_path_bus_air::MerklePathBusAir;
 
 /// Combined width = Poseidon2bAir's width (1024).
 /// MerklePath traces are padded to this width.
@@ -61,7 +61,10 @@ where
     fn eval(&self, b: &mut AB) {
         match self {
             Self::Poseidon2b => Poseidon2bBusAir.eval(b),
-            Self::MerklePath => MerklePathBusAir { depth: MERKLE_DEPTH }.eval(b),
+            Self::MerklePath => MerklePathBusAir {
+                depth: MERKLE_DEPTH,
+            }
+            .eval(b),
         }
     }
 }

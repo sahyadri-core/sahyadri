@@ -505,6 +505,38 @@ pub struct AccountsSendRequest {
     pub payload: Option<Vec<u8>>,
 }
 
+/// Request to submit a signatureless SAQAS FLASH_STARK transfer.
+#[derive(Clone, Debug, Serialize, Deserialize, BorshSerialize, BorshDeserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AccountsSendFlashStarkRequest {
+    pub account_id: AccountId,
+    pub wallet_secret: Secret,
+    pub payment_secret: Option<Secret>,
+    pub recipient: Address,
+    pub amount: u64,
+    pub fee: u64,
+    pub expiry_daa_score: u64,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, BorshSerialize, BorshDeserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AccountsSendFlashStarkResponse {
+    pub transaction_id: String,
+}
+
+/// Request the node's current account-store balance for a SAQAS account.
+#[derive(Clone, Debug, Serialize, Deserialize, BorshSerialize, BorshDeserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AccountsGetSignaturelessStarkBalanceRequest {
+    pub account_id: AccountId,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, BorshSerialize, BorshDeserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AccountsGetSignaturelessStarkBalanceResponse {
+    pub balance: u64,
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize, BorshSerialize, BorshDeserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AccountsSendResponse {

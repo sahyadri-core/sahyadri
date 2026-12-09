@@ -265,8 +265,7 @@ impl SuiteIdV1 {
             Self::KoalaBearD5Poseidon1BinaryFri => PermConfig::poseidon1(P1::KOALA_BEAR_D1_W16),
             Self::BabyBearD4Poseidon2QuaternaryFri => PermConfig::poseidon2(P2::BABY_BEAR_D4_W32),
             Self::KoalaBearD4Poseidon2QuaternaryFri => PermConfig::poseidon2(P2::KOALA_BEAR_D4_W32),
-            Self::GoldilocksD2Poseidon2QuaternaryFri
-            | Self::GoldilocksD2Poseidon2Whir => {
+            Self::GoldilocksD2Poseidon2QuaternaryFri | Self::GoldilocksD2Poseidon2Whir => {
                 PermConfig::poseidon2(P2::GOLDILOCKS_D2_W16)
             }
             Self::KoalaBearD5Poseidon2QuaternaryFri => PermConfig::poseidon2(P2::KOALA_BEAR_D1_W32),

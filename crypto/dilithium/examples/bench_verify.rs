@@ -15,9 +15,7 @@ fn main() {
     let sig_bytes = sig.as_bytes();
 
     // Correct API: verify_signature_bytes(message: &str, sig_bytes: &[u8], pk: &[u8]) -> bool
-    let verify = |sig: &[u8], msg: &str, pk: &[u8]| -> bool {
-        sahyadri_dilithium::verify_signature_bytes(msg, sig, pk)
-    };
+    let verify = |sig: &[u8], msg: &str, pk: &[u8]| -> bool { sahyadri_dilithium::verify_signature_bytes(msg, sig, pk) };
 
     // Warmup
     for _ in 0..100 {
@@ -43,10 +41,7 @@ fn main() {
     println!("Throughput:      {:.0} verify/sec (1 thread)", n as f64 / elapsed.as_secs_f64());
 
     // Extrapolate with available threads
-    let threads = std::thread::available_parallelism()
-        .map(|n| n.get() - 1)
-        .unwrap_or(1)
-        .max(1);
+    let threads = std::thread::available_parallelism().map(|n| n.get() - 1).unwrap_or(1).max(1);
     let single_thread_sec = elapsed.as_secs_f64() / n as f64;
     let multi_thread_sec = single_thread_sec / threads as f64;
 

@@ -1,8 +1,8 @@
 use crate::{
     RpcAcceptanceDataVerbosity, RpcDataVerbosityLevel, RpcError, RpcHeaderVerbosity, RpcMergesetBlockAcceptanceDataVerbosity,
-    RpcTransactionInputVerboseDataVerbosity, RpcTransactionInputVerbosity, RpcTransactionOutputVerboseDataVerbosity,
-    RpcTransactionOutputVerbosity, RpcTransactionVerboseDataVerbosity, RpcTransactionVerbosity, RpcRegistryUnitVerboseDataVerbosity,
-    RpcRegistryUnitVerbosity,
+    RpcRegistryUnitVerboseDataVerbosity, RpcRegistryUnitVerbosity, RpcTransactionInputVerboseDataVerbosity,
+    RpcTransactionInputVerbosity, RpcTransactionOutputVerboseDataVerbosity, RpcTransactionOutputVerbosity,
+    RpcTransactionVerboseDataVerbosity, RpcTransactionVerbosity,
 };
 
 macro_rules! impl_verbosity_from {

@@ -15,12 +15,7 @@ fn make_input(seed: u8) -> SmtTraceInput {
     key[0] = seed;
     let mut value = [0u8; 32];
     value[0] = seed.wrapping_mul(7);
-    SmtTraceInput {
-        siblings: vec![],
-        key,
-        value,
-        is_absent: false,
-    }
+    SmtTraceInput { siblings: vec![], key, value, is_absent: false }
 }
 
 #[test]
@@ -38,13 +33,8 @@ fn chain_blob_aggregation_roundtrip() {
     // Step 2: Aggregate via aggregate_pair (UniStark path)
     println!("Aggregating via aggregate_pair...");
     let t = Instant::now();
-    let combined = aggregate_pair(
-        &proof_a.proof,
-        &proof_a.public.to_vec(),
-        &proof_b.proof,
-        &proof_b.public.to_vec(),
-        &SmtAir,
-    ).expect("aggregate_pair failed");
+    let combined = aggregate_pair(&proof_a.proof, &proof_a.public.to_vec(), &proof_b.proof, &proof_b.public.to_vec(), &SmtAir)
+        .expect("aggregate_pair failed");
     println!("  Aggregated in {:.2}s", t.elapsed().as_secs_f64());
 
     // Step 3: Verify combined proof
@@ -54,11 +44,7 @@ fn chain_blob_aggregation_roundtrip() {
     println!("  Verified in {:.2}s", t.elapsed().as_secs_f64());
 
     // Step 4: Wrap in ChainProofBlob and serialize
-    let blob = ChainProofBlob {
-        proof: combined.0,
-        chain_depth: 2,
-        chain_commitment: [0xAAu8; 32],
-    };
+    let blob = ChainProofBlob { proof: combined.0, chain_depth: 2, chain_commitment: [0xAAu8; 32] };
     let bytes = blob.to_bytes();
     println!("  Chain blob size: {} KB", bytes.len() / 1024);
 

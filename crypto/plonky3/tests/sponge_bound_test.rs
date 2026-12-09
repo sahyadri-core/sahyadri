@@ -4,9 +4,7 @@ use p3_field::PrimeCharacteristicRing;
 use p3_goldilocks::Goldilocks;
 
 use sahyadri_plonky3::config::build_stark_config;
-use sahyadri_plonky3::smt_stark::sponge_bound::{
-    branch_chunks, leaf_chunks, prove_sponge_hash, verify_sponge_hash,
-};
+use sahyadri_plonky3::smt_stark::sponge_bound::{branch_chunks, leaf_chunks, prove_sponge_hash, verify_sponge_hash};
 use sahyadri_plonky3::smt_stark::trace::limbs_to_h256;
 
 type F = Goldilocks;

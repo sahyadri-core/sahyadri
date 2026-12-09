@@ -3,16 +3,15 @@
 use p3_field::{PrimeCharacteristicRing, PrimeField64};
 use p3_matrix::dense::RowMajorMatrix;
 
-use sahyadri_smt::{hash_branch, hash_leaf, H256, Terminal};
+use sahyadri_smt::{hash_branch, hash_leaf, Terminal, H256};
 
 use crate::config::F;
 use crate::smt_stark::air::{
-    ALPHA_U64, COL_CURRENT_HASH, COL_DIRECTION, COL_FOLD, COL_HASH,
-    COL_IS_ABSENT, COL_IS_BRANCH, COL_IS_LEAF, COL_IS_PADDING, COL_KEY,
-    COL_SIBLING_HASH, COL_VALUE, HASH_LIMBS, NUM_TRACE_COLS,
-    SMT_DEPTH,
+    ALPHA_U64, COL_CURRENT_HASH, COL_DIRECTION, COL_FOLD, COL_HASH, COL_IS_ABSENT, COL_IS_BRANCH, COL_IS_LEAF, COL_IS_PADDING,
+    COL_KEY, COL_SIBLING_HASH, COL_VALUE, HASH_LIMBS, NUM_TRACE_COLS, SMT_DEPTH,
 };
 
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct SmtTraceInput {
     pub siblings: Vec<H256>,
     pub key: H256,
@@ -23,18 +22,14 @@ pub struct SmtTraceInput {
 impl SmtTraceInput {
     pub fn from_native(key: H256, proof: &sahyadri_smt::Proof) -> Self {
         match &proof.terminal {
-            Terminal::Empty => Self {
-                siblings: proof.siblings.clone(),
-                key,
-                value: [0u8; 32],
-                is_absent: true,
-            },
-            Terminal::Leaf { value, .. } => Self {
-                siblings: proof.siblings.clone(),
-                key,
-                value: *value,
-                is_absent: false,
-            },
+            Terminal::Empty => Self { siblings: proof.siblings.clone(), key, value: [0u8; 32], is_absent: true },
+            Terminal::Leaf { key: terminal_key, value } => {
+                assert_eq!(
+                    *terminal_key, key,
+                    "SmtTraceInput cannot represent compressed-leaf exclusion: terminal leaf key differs from queried key"
+                );
+                Self { siblings: proof.siblings.clone(), key, value: *value, is_absent: false }
+            }
         }
     }
 }
@@ -65,23 +60,14 @@ fn key_bit(key: &H256, i: usize) -> bool {
 
 pub fn generate_smt_trace(input: &SmtTraceInput) -> RowMajorMatrix<F> {
     let num_siblings = input.siblings.len();
-    assert!(
-        num_siblings <= SMT_DEPTH,
-        "siblings length {} exceeds SMT_DEPTH {}",
-        num_siblings,
-        SMT_DEPTH,
-    );
+    assert!(num_siblings <= SMT_DEPTH, "siblings length {} exceeds SMT_DEPTH {}", num_siblings, SMT_DEPTH,);
 
     let required_rows = num_siblings + 1;
     let trace_rows = required_rows.next_power_of_two().max(2);
     let mut data = vec![F::ZERO; trace_rows * NUM_TRACE_COLS];
 
     // Row 0: leaf row
-    let leaf_hash: H256 = if input.is_absent {
-        [0u8; 32]
-    } else {
-        hash_leaf(&input.key, &input.value)
-    };
+    let leaf_hash: H256 = if input.is_absent { [0u8; 32] } else { hash_leaf(&input.key, &input.value) };
     let leaf_limbs = h256_to_limbs(&leaf_hash);
     let key_limbs = h256_to_limbs(&input.key);
     let value_limbs = h256_to_limbs(&input.value);
@@ -110,11 +96,7 @@ pub fn generate_smt_trace(input: &SmtTraceInput) -> RowMajorMatrix<F> {
         let sib_limbs = h256_to_limbs(&sib_h256);
         let dir_bit = key_bit(&input.key, sib_idx);
 
-        let (left, right) = if dir_bit {
-            (sib_h256, limbs_to_h256(&current))
-        } else {
-            (limbs_to_h256(&current), sib_h256)
-        };
+        let (left, right) = if dir_bit { (sib_h256, limbs_to_h256(&current)) } else { (limbs_to_h256(&current), sib_h256) };
         let new_hash = hash_branch(&left, &right);
         let new_limbs = h256_to_limbs(&new_hash);
 

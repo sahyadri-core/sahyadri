@@ -137,5 +137,4 @@ macro_rules! impl_hasher {
     };
 }
 
-use {impl_hasher, sha256_hasher, sha3_hasher};
-
+use {impl_hasher, sha3_hasher, sha256_hasher};
