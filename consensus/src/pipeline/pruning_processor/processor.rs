@@ -334,10 +334,28 @@ impl PruningProcessor {
         info!("Header and Block pruning: preparing proof and anticone data...");
 
         let proof = self.pruning_proof_manager.get_pruning_point_proof();
-        let data = self
-            .pruning_proof_manager
-            .get_pruning_point_anticone_and_trusted_data()
-            .expect("insufficient depth error is unexpected here");
+        // ASHWA_PRUNE_WAIT_V1: the stored virtual state can lag the sink that triggered pruning by one
+        // update. Wait (bounded) for the finalization depth instead of aborting the node.
+        let wait_start = std::time::Instant::now();
+        let data = loop {
+            match self.pruning_proof_manager.get_pruning_point_anticone_and_trusted_data() {
+                Ok(d) => {
+                    if wait_start.elapsed().as_millis() > 0 {
+                        eprintln!("ASHWA_PRUNE_WAIT waited_ms={}", wait_start.elapsed().as_millis());
+                    }
+                    break d;
+                }
+                Err(e) if format!("{e:?}").contains("PruningPointInsufficientDepth")
+                    && wait_start.elapsed() < std::time::Duration::from_secs(30) =>
+                {
+                    std::thread::sleep(std::time::Duration::from_millis(50));
+                }
+                Err(e) => {
+                    warn!("Pruning deferred, anticone/trusted data unavailable for {}: {:?}", new_pruning_point, e);
+                    return;
+                }
+            }
+        };
 
         let genesis = self.past_pruning_points_store.get(0).unwrap();
 

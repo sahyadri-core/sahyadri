@@ -1217,19 +1217,47 @@ fn compose_chain_proof_archives(left: &ChainProofArchive, right: &ChainProofArch
     let output_config = build_chain_recursion_config()?;
     let backend = FriRecursionBackend::<8, 4, _>::new(Poseidon2Config::GOLDILOCKS_D2_W8).for_extension_degree::<2>();
 
-    let owner = TrustedPreparedAggregation::<RecursionConfig, RecursionConfig, BatchOnly, BatchOnly, _, 2>::new_state_transition(
-        left_imported.as_source(),
-        right_imported.as_source(),
-        output_config,
-        backend,
-        ProveNextLayerParams::default(),
-        layout,
-    )
-    .map_err(|e| format!("prepare archived frontier composition: {e:?}"))?;
+    type ArchivePairProver = Box<
+        dyn Fn(
+            TrustedPreparedInput<'_, RecursionConfig>,
+            TrustedPreparedInput<'_, RecursionConfig>,
+        ) -> Result<BatchStarkProof<RecursionConfig>, String>,
+    >;
+    thread_local! {
+        static ARCHIVE_COMPOSE_CACHE: std::cell::RefCell<
+            Option<(Vec<u8>, Vec<u8>, CircuitVerifier<RecursionConfig>, ArchivePairProver)>,
+        > = std::cell::RefCell::new(None);
+    }
 
-    let output = owner
-        .prove(left_imported.as_input(), right_imported.as_input())
-        .map_err(|e| format!("prove archived frontier composition: {e:?}"))?;
+    let (proof, verifier) = ARCHIVE_COMPOSE_CACHE.with(|cell| -> Result<(BatchStarkProof<RecursionConfig>, CircuitVerifier<RecursionConfig>), String> {
+        let mut cache = cell.borrow_mut();
+        let hit = cache
+            .as_ref()
+            .map(|(lk, rk, _, _)| *lk == left.verifier_artifact && *rk == right.verifier_artifact)
+            .unwrap_or(false);
+        if !hit {
+            let owner = TrustedPreparedAggregation::<RecursionConfig, RecursionConfig, BatchOnly, BatchOnly, _, 2>::new_state_transition(
+                left_imported.as_source(),
+                right_imported.as_source(),
+                output_config,
+                backend,
+                ProveNextLayerParams::default(),
+                layout,
+            )
+            .map_err(|e| format!("prepare archived frontier composition: {e:?}"))?;
+            let verifier = owner.verifier();
+            let prove_fn: ArchivePairProver = Box::new(move |li, ri| {
+                owner
+                    .prove(li, ri)
+                    .map(|out| out.0)
+                    .map_err(|e| format!("prove archived frontier composition: {e:?}"))
+            });
+            *cache = Some((left.verifier_artifact.clone(), right.verifier_artifact.clone(), verifier, prove_fn));
+        }
+        let (_, _, verifier, prove_fn) = cache.as_ref().expect("cached archive composer");
+        let proof = prove_fn(left_imported.as_input(), right_imported.as_input())?;
+        Ok((proof, verifier.clone()))
+    })?;
 
     let combined_statement = RecursiveChainStatement {
         order_tag: left.wire.statement.order_tag,
@@ -1244,7 +1272,7 @@ fn compose_chain_proof_archives(left: &ChainProofArchive, right: &ChainProofArch
         step_count: checked_chain_step_count(left.wire.statement.step_count, right.wire.statement.step_count)?,
     };
 
-    let node = ChainProofNode { proof: output.0, statement: combined_statement, verifier: owner.verifier() };
+    let node = ChainProofNode { proof, statement: combined_statement, verifier };
 
     node.verify().map_err(|e| format!("verify composed frontier node: {e}"))?;
 
@@ -2983,55 +3011,89 @@ impl UnifiedBlockProver {
             return Err("unified bind: genesis block must have 0 state steps".into());
         }
 
-        let output_config = build_chain_recursion_config()?;
-        let backend = FriRecursionBackend::<8, 4, _>::new(Poseidon2Config::GOLDILOCKS_D2_W8).for_extension_degree::<2>();
+        type UnifiedBinderFn = Box<
+            dyn Fn(
+                &BatchStarkProof<RecursionConfig>,
+                &[F; HEADER_STEP_STATEMENT_LEN],
+                &BatchStarkProof<RecursionConfig>,
+                &[F; crate::account_state_circuit::BLOCK_STATE_STATEMENT_LEN],
+            ) -> Result<BatchStarkProof<RecursionConfig>, String>,
+        >;
+        thread_local! {
+            static UNIFIED_BINDER_CACHE: std::cell::RefCell<
+                Option<(Vec<u8>, Vec<u8>, CircuitVerifier<RecursionConfig>, UnifiedBinderFn)>,
+            > = std::cell::RefCell::new(None);
+        }
+
+        let left_vk = header_proof
+            .verifier
+            .encode_verifier_artifact(ArtifactLimits::default())
+            .map_err(|e| format!("encode header verifier artifact: {e}"))?;
+        let right_vk = state_node
+            .verifier
+            .encode_verifier_artifact(ArtifactLimits::default())
+            .map_err(|e| format!("encode state verifier artifact: {e}"))?;
         let left_stmt = header_proof.to_base_fields();
         let right_stmt = state_node.statement.to_base_fields();
 
-        let owner = TrustedPreparedAggregation::<RecursionConfig, RecursionConfig, BatchOnly, BatchOnly, _, 2>::new_custom_composition(
-            TrustedPreparedSource::BatchStark { verifier: header_proof.verifier.clone(), proof: &header_proof.proof, statement: &left_stmt },
-            TrustedPreparedSource::BatchStark { verifier: state_node.verifier.clone(), proof: &state_node.proof, statement: &right_stmt },
-            output_config,
-            backend,
-            ProveNextLayerParams::default(),
-            p3_circuit::StatementSchema::try_new(vec![p3_circuit::StatementField::Base; CHAIN_STATEMENT_LEN]).map_err(|e| format!("unified statement schema: {e:?}"))?,
-            |builder: &mut CircuitBuilder<EF>, left_pis: &[ExprId], right_pis: &[ExprId]| {
-                let one = builder.define_const(EF::ONE);
-                for k in 0..4 {
-                    let d_start = builder.sub(left_pis[14 + k], right_pis[k]);
-                    builder.assert_zero(d_start);
-                    let d_end = builder.sub(left_pis[32 + k], right_pis[10 + k]);
-                    builder.assert_zero(d_end);
-                }
-                // Escrow balanced (0 -> 0) and coinbase_start == 0.
-                // Route through ALU `x + x = 0` so Public inputs never DSU-merge with Const(0)
-                // (merging Public with Const double-emits on the WitnessChecks bus).
-                for &idx in &[4usize, 5, 14, 15, 6, 7] {
-                    let twice = builder.add(right_pis[idx], right_pis[idx]);
-                    builder.assert_zero(twice);
-                }
-                // Authenticated header.daa_score == state.daa_score (DAA O(1) assert wire)
-                let d_daa_lo = builder.sub(left_pis[37], right_pis[8]);
-                builder.assert_zero(d_daa_lo);
-                let d_daa_hi = builder.sub(left_pis[38], right_pis[9]);
-                builder.assert_zero(d_daa_hi);
-                // Identity chain step (step_count == 0) cannot carry state steps
-                let is_id = builder.sub(one, left_pis[36]);
-                let id_steps = builder.mul(is_id, right_pis[20]);
-                builder.assert_zero(id_steps);
-                Ok(left_pis[..CHAIN_STATEMENT_LEN].to_vec())
-            },
-        )
-        .map_err(|e| format!("prepare unified block composition: {e:?}"))?;
+        let (proof, verifier) = UNIFIED_BINDER_CACHE.with(|cell| -> Result<(BatchStarkProof<RecursionConfig>, CircuitVerifier<RecursionConfig>), String> {
+            let mut cache = cell.borrow_mut();
+            let hit = cache.as_ref().map(|(lk, rk, _, _)| *lk == left_vk && *rk == right_vk).unwrap_or(false);
+            if !hit {
+                let output_config = build_chain_recursion_config()?;
+                let backend = FriRecursionBackend::<8, 4, _>::new(Poseidon2Config::GOLDILOCKS_D2_W8).for_extension_degree::<2>();
+                let owner = TrustedPreparedAggregation::<RecursionConfig, RecursionConfig, BatchOnly, BatchOnly, _, 2>::new_custom_composition(
+                    TrustedPreparedSource::BatchStark { verifier: header_proof.verifier.clone(), proof: &header_proof.proof, statement: &left_stmt },
+                    TrustedPreparedSource::BatchStark { verifier: state_node.verifier.clone(), proof: &state_node.proof, statement: &right_stmt },
+                    output_config,
+                    backend,
+                    ProveNextLayerParams::default(),
+                    p3_circuit::StatementSchema::try_new(vec![p3_circuit::StatementField::Base; CHAIN_STATEMENT_LEN]).map_err(|e| format!("unified statement schema: {e:?}"))?,
+                    |builder: &mut CircuitBuilder<EF>, left_pis: &[ExprId], right_pis: &[ExprId]| {
+                        let one = builder.define_const(EF::ONE);
+                        for k in 0..4 {
+                            let d_start = builder.sub(left_pis[14 + k], right_pis[k]);
+                            builder.assert_zero(d_start);
+                            let d_end = builder.sub(left_pis[32 + k], right_pis[10 + k]);
+                            builder.assert_zero(d_end);
+                        }
+                        // Escrow balanced (0 -> 0) and coinbase_start == 0.
+                        // Route through ALU `x + x = 0` so Public inputs never DSU-merge with Const(0).
+                        for &idx in &[4usize, 5, 14, 15, 6, 7] {
+                            let twice = builder.add(right_pis[idx], right_pis[idx]);
+                            builder.assert_zero(twice);
+                        }
+                        // Authenticated header.daa_score == state.daa_score (DAA O(1) assert wire)
+                        let d_daa_lo = builder.sub(left_pis[37], right_pis[8]);
+                        builder.assert_zero(d_daa_lo);
+                        let d_daa_hi = builder.sub(left_pis[38], right_pis[9]);
+                        builder.assert_zero(d_daa_hi);
+                        // Identity chain step (step_count == 0) cannot carry state steps
+                        let is_id = builder.sub(one, left_pis[36]);
+                        let id_steps = builder.mul(is_id, right_pis[20]);
+                        builder.assert_zero(id_steps);
+                        Ok(left_pis[..CHAIN_STATEMENT_LEN].to_vec())
+                    },
+                )
+                .map_err(|e| format!("prepare unified block composition: {e:?}"))?;
+                let verifier = owner.verifier();
+                let prove_fn: UnifiedBinderFn = Box::new(move |lp, ls, rp, rs| {
+                    owner
+                        .prove(
+                            TrustedPreparedInput::BatchStark { proof: lp, statement: ls },
+                            TrustedPreparedInput::BatchStark { proof: rp, statement: rs },
+                        )
+                        .map(|out| out.0)
+                        .map_err(|e| format!("prove unified block composition: {e:?}"))
+                });
+                *cache = Some((left_vk, right_vk, verifier, prove_fn));
+            }
+            let (_, _, verifier, prove_fn) = cache.as_ref().expect("cached unified binder");
+            let proof = prove_fn(&header_proof.proof, &left_stmt, &state_node.proof, &right_stmt)?;
+            Ok((proof, verifier.clone()))
+        })?;
 
-        let output = owner
-            .prove(
-                TrustedPreparedInput::BatchStark { proof: &header_proof.proof, statement: &left_stmt },
-                TrustedPreparedInput::BatchStark { proof: &state_node.proof, statement: &right_stmt },
-            )
-            .map_err(|e| format!("prove unified block composition: {e:?}"))?;
-
-        let node = ChainProofNode { proof: output.0, statement: header_proof.statement.clone(), verifier: owner.verifier() };
+        let node = ChainProofNode { proof, statement: header_proof.statement.clone(), verifier };
         node.verify()?;
         Ok(node)
     }
@@ -4206,8 +4268,8 @@ mod tests {
             &did_prover,
             vec![],
             vec![],
-            2,
-            2,
+            0,
+            0,
             [0u8; 32],
             0,
         )
@@ -4240,8 +4302,8 @@ mod tests {
             &did_prover,
             vec![],
             vec![],
-            2,
-            2,
+            0,
+            0,
             sr1,
             10,
         )
@@ -4299,8 +4361,8 @@ mod tests {
             &did_prover,
             vec![],
             vec![],
-            2,
-            2,
+            0,
+            0,
             sr1,
             20,
         )
@@ -4346,8 +4408,8 @@ mod tests {
             &did_prover,
             vec![],
             vec![],
-            2,
-            2,
+            0,
+            0,
             sr1,
             999,
         )
@@ -4363,8 +4425,8 @@ mod tests {
             &did_prover,
             vec![],
             vec![],
-            2,
-            2,
+            0,
+            0,
             sr1,
             10,
         )
@@ -4405,8 +4467,8 @@ mod tests {
             &did_prover,
             vec![],
             vec![],
-            2,
-            2,
+            0,
+            0,
             bad_comm,
             20,
         )

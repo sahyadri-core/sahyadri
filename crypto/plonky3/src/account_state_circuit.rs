@@ -1430,28 +1430,63 @@ pub fn compose_two_block_state_nodes(left: &BlockStateProofNode, right: &BlockSt
         .checked_add(right.statement.step_count)
         .ok_or_else(|| "block state step_count overflow".to_string())?;
 
-    let layout = block_state_transition_layout()?;
-    let output_config = build_chain_recursion_config()?;
-    let backend = FriRecursionBackend::<8, 4, _>::new(Poseidon2Config::GOLDILOCKS_D2_W8).for_extension_degree::<2>();
+    type StatePairProver = Box<
+        dyn Fn(
+            &BatchStarkProof<RecursionConfig>,
+            &[F; BLOCK_STATE_STATEMENT_LEN],
+            &BatchStarkProof<RecursionConfig>,
+            &[F; BLOCK_STATE_STATEMENT_LEN],
+        ) -> Result<BatchStarkProof<RecursionConfig>, String>,
+    >;
+    thread_local! {
+        static STATE_COMPOSE_CACHE: std::cell::RefCell<
+            Option<(Vec<u8>, Vec<u8>, CircuitVerifier<RecursionConfig>, StatePairProver)>,
+        > = std::cell::RefCell::new(None);
+    }
+
+    let left_vk = left
+        .verifier
+        .encode_verifier_artifact(p3_recursion::artifact::ArtifactLimits::default())
+        .map_err(|e| format!("encode left state verifier: {e}"))?;
+    let right_vk = right
+        .verifier
+        .encode_verifier_artifact(p3_recursion::artifact::ArtifactLimits::default())
+        .map_err(|e| format!("encode right state verifier: {e}"))?;
     let left_stmt = left.statement.to_base_fields();
     let right_stmt = right.statement.to_base_fields();
 
-    let owner = TrustedPreparedAggregation::<RecursionConfig, RecursionConfig, BatchOnly, BatchOnly, _, 2>::new_state_transition(
-        TrustedPreparedSource::BatchStark { verifier: left.verifier.clone(), proof: &left.proof, statement: &left_stmt },
-        TrustedPreparedSource::BatchStark { verifier: right.verifier.clone(), proof: &right.proof, statement: &right_stmt },
-        output_config,
-        backend,
-        ProveNextLayerParams::default(),
-        layout,
-    )
-    .map_err(|e| format!("prepare block state composition: {e:?}"))?;
-
-    let output = owner
-        .prove(
-            TrustedPreparedInput::BatchStark { proof: &left.proof, statement: &left_stmt },
-            TrustedPreparedInput::BatchStark { proof: &right.proof, statement: &right_stmt },
-        )
-        .map_err(|e| format!("prove block state composition: {e:?}"))?;
+    let (proof, verifier) = STATE_COMPOSE_CACHE.with(|cell| -> Result<(BatchStarkProof<RecursionConfig>, CircuitVerifier<RecursionConfig>), String> {
+        let mut cache = cell.borrow_mut();
+        let hit = cache.as_ref().map(|(lk, rk, _, _)| *lk == left_vk && *rk == right_vk).unwrap_or(false);
+        if !hit {
+            let layout = block_state_transition_layout()?;
+            let output_config = build_chain_recursion_config()?;
+            let backend = FriRecursionBackend::<8, 4, _>::new(Poseidon2Config::GOLDILOCKS_D2_W8).for_extension_degree::<2>();
+            let owner = TrustedPreparedAggregation::<RecursionConfig, RecursionConfig, BatchOnly, BatchOnly, _, 2>::new_state_transition(
+                TrustedPreparedSource::BatchStark { verifier: left.verifier.clone(), proof: &left.proof, statement: &left_stmt },
+                TrustedPreparedSource::BatchStark { verifier: right.verifier.clone(), proof: &right.proof, statement: &right_stmt },
+                output_config,
+                backend,
+                ProveNextLayerParams::default(),
+                layout,
+            )
+            .map_err(|e| format!("prepare block state composition: {e:?}"))?;
+            let verifier = owner.verifier();
+            let prove_fn: StatePairProver = Box::new(move |lp, ls, rp, rs| {
+                owner
+                    .prove(
+                        TrustedPreparedInput::BatchStark { proof: lp, statement: ls },
+                        TrustedPreparedInput::BatchStark { proof: rp, statement: rs },
+                    )
+                    .map(|out| out.0)
+                    .map_err(|e| format!("prove block state composition: {e:?}"))
+            });
+            *cache = Some((left_vk, right_vk, verifier, prove_fn));
+        }
+        let (_, _, verifier, prove_fn) = cache.as_ref().expect("cached state composer");
+        let proof = prove_fn(&left.proof, &left_stmt, &right.proof, &right_stmt)?;
+        Ok((proof, verifier.clone()))
+    })?;
 
     let combined_stmt = BlockStateStatement {
         old_root: left.statement.old_root,
@@ -1464,7 +1499,7 @@ pub fn compose_two_block_state_nodes(left: &BlockStateProofNode, right: &BlockSt
         step_count,
     };
 
-    Ok(BlockStateProofNode { proof: output.0, statement: combined_stmt, verifier: owner.verifier() })
+    Ok(BlockStateProofNode { proof, statement: combined_stmt, verifier })
 }
 
 pub fn fold_block_state_nodes(mut nodes: Vec<BlockStateProofNode>) -> Result<BlockStateProofNode, String> {
