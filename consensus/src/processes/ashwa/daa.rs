@@ -1687,3 +1687,163 @@ mod tests {
         assert!(matches!(estimate_network_hashes_per_second(&window), Err(AshwaDaaError::HashrateWindowTooSmall(0))));
     }
 }
+
+#[cfg(test)]
+mod asert_wiring_tests {
+    use super::*;
+    use crate::processes::ashwa::daa_asert::asert_bits;
+    use std::collections::HashMap;
+
+    const T0: u64 = 1_000_000;
+    const GENESIS_BITS: u32 = 0x1e0f_ffff;
+
+    fn h(n: u64) -> Hash {
+        Hash::from_u64_word(n)
+    }
+
+    #[derive(Default)]
+    struct Chain {
+        parent: HashMap<Hash, Hash>,
+        header: HashMap<Hash, (u64, u32)>,
+        daa: HashMap<Hash, u64>,
+        mergeset: HashMap<Hash, Vec<Hash>>,
+    }
+
+    impl AshwaDaaReader for Chain {
+        fn get_chain_parent(&self, block: Hash) -> Result<Option<Hash>, StoreError> {
+            Ok(self.parent.get(&block).copied())
+        }
+        fn get_ordered_mergeset(&self, block: Hash) -> Result<Vec<Hash>, StoreError> {
+            Ok(self.mergeset.get(&block).cloned().unwrap_or_default())
+        }
+        fn get_metrics(&self, _block: Hash) -> Result<AshwaMetricsData, StoreError> {
+            unimplemented!("ASERT path must not read cumulative-work metrics")
+        }
+        fn get_daa_score(&self, block: Hash) -> Result<u64, StoreError> {
+            Ok(*self.daa.get(&block).expect("daa score present"))
+        }
+        fn get_header_time_and_bits(&self, block: Hash) -> Result<(u64, u32), StoreError> {
+            Ok(*self.header.get(&block).expect("header present"))
+        }
+    }
+
+    /// Blocks h(0)=genesis .. h(n), plus candidate h(n+1) whose chain parent is h(n).
+    fn chain(n: u64, spacing_ms: u64) -> Chain {
+        let mut c = Chain::default();
+        c.header.insert(h(0), (T0, GENESIS_BITS));
+        c.daa.insert(h(0), 0);
+        for i in 1..=n {
+            c.parent.insert(h(i), h(i - 1));
+            c.header.insert(h(i), (T0 + i * spacing_ms, GENESIS_BITS));
+            c.daa.insert(h(i), i);
+        }
+        c.parent.insert(h(n + 1), h(n));
+        c
+    }
+
+    fn params() -> AshwaDifficultyParams {
+        AshwaDifficultyParams {
+            genesis_hash: h(0),
+            genesis_bits: GENESIS_BITS,
+            anchor_timestamp: T0,
+            anchor_daa_score: 0,
+            max_difficulty_target: Uint256::from_compact_target_bits(GENESIS_BITS) << 8u32,
+            min_window_size: ASHWA_DAA_MIN_ACTIVATION_SAMPLES,
+            target_time_per_block: 1000,
+            sample_rate: 1,
+            network_type: NetworkType::Mainnet,
+        }
+    }
+
+    fn empty_window() -> AshwaDaaWindow {
+        AshwaDaaWindow { samples: Vec::new(), daa_score: 0, mergeset_non_daa: HashSet::new() }
+    }
+
+    fn bits_for(c: &Chain, n: u64, p: AshwaDifficultyParams) -> u32 {
+        calculate_difficulty_bits(c, h(n + 1), &empty_window(), p).unwrap()
+    }
+
+    fn target(bits: u32) -> Uint256 {
+        Uint256::from_compact_target_bits(bits)
+    }
+
+    #[test]
+    fn on_schedule_chain_keeps_genesis_bits() {
+        assert_eq!(bits_for(&chain(200, 1000), 200, params()), GENESIS_BITS);
+    }
+
+    #[test]
+    fn first_block_after_genesis_needs_no_window() {
+        assert_eq!(bits_for(&chain(0, 1000), 0, params()), GENESIS_BITS);
+    }
+
+    #[test]
+    fn fast_chain_lowers_target_slow_chain_raises_it() {
+        let p = params();
+        let fast = bits_for(&chain(200, 500), 200, params());
+        let slow = bits_for(&chain(200, 2000), 200, params());
+        assert!(target(fast) < target(GENESIS_BITS));
+        assert!(target(slow) > target(GENESIS_BITS));
+        assert!(target(slow) <= p.max_difficulty_target);
+    }
+
+    #[test]
+    fn long_stall_clamps_to_max_target() {
+        let p = params();
+        let bits = bits_for(&chain(5, 3_600_000), 5, params());
+        assert_eq!(bits, p.max_difficulty_target.compact_target_bits());
+    }
+
+    #[test]
+    fn testnet_floor_keeps_target_at_or_above_genesis() {
+        let mut p = params();
+        p.network_type = NetworkType::Testnet;
+        let bits = bits_for(&chain(200, 500), 200, p);
+        assert!(target(bits) >= target(GENESIS_BITS));
+    }
+
+    #[test]
+    fn reader_path_matches_pure_function_and_is_deterministic() {
+        let c = chain(77, 900);
+        let a = AsertParams {
+            anchor_bits: GENESIS_BITS,
+            anchor_timestamp: T0,
+            anchor_daa_score: 0,
+            ideal_ms_per_block: 1000,
+            tau_ms: ashwa_asert_tau_ms(),
+            pow_limit: params().max_difficulty_target,
+        };
+        let expected = asert_bits(&a, T0 + 77 * 900, 77);
+        assert_eq!(bits_for(&c, 77, params()), expected);
+        assert_eq!(bits_for(&c, 77, params()), expected);
+    }
+
+    #[test]
+    fn daa_score_is_parent_plus_one_plus_mergeset_size() {
+        let mut c = chain(10, 1000);
+        c.mergeset.insert(h(11), vec![h(100), h(101), h(102)]);
+        let p = AshwaDaaParams { genesis_hash: h(0), window_size: 1000, sample_rate: 1 };
+        let w = AshwaDaaWindowBuilder::build(&c, h(11), p).unwrap();
+        assert_eq!(w.daa_score, 10 + 1 + 3);
+        assert!(w.samples.is_empty());
+        assert!(w.mergeset_non_daa.is_empty());
+        assert_eq!(AshwaDaaWindowBuilder::build(&c, h(0), p).unwrap().daa_score, 0);
+    }
+
+    #[test]
+    fn duplicate_mergeset_block_is_rejected() {
+        let mut c = chain(10, 1000);
+        c.mergeset.insert(h(11), vec![h(100), h(100)]);
+        let p = AshwaDaaParams { genesis_hash: h(0), window_size: 1000, sample_rate: 1 };
+        assert!(matches!(AshwaDaaWindowBuilder::build(&c, h(11), p), Err(AshwaDaaError::DuplicateMergesetBlock(_))));
+    }
+
+    #[test]
+    fn pmt_is_median_of_eleven_chain_ancestors() {
+        let w = empty_window();
+        // candidate h(21): ancestors h(20)..h(10), median is h(15)
+        assert_eq!(calculate_past_median_time(&chain(20, 1000), h(21), &w).unwrap(), T0 + 15_000);
+        // short chain: ancestors h(3)..h(0), median index 2
+        assert_eq!(calculate_past_median_time(&chain(3, 1000), h(4), &w).unwrap(), T0 + 2_000);
+    }
+}
