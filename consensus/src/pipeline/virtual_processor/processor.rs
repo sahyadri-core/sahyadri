@@ -1138,8 +1138,14 @@ impl VirtualStateProcessor {
         // Its state context is still checked, but its state is not replayed
         // through the ordinary account-transition path.
         if block == self.genesis.hash {
+            // ASHWA_PRUNED_GENESIS_V1: after the pruning point moves past genesis its body is pruned
+            // (HeaderOnly). Everything below the pruning point is final and trusted via the pruning
+            // proof, so a pruned genesis is not re-validated.
+            if matches!(status, sahyadri_consensus_core::blockstatus::BlockStatus::StatusHeaderOnly) {
+                return Ok(true);
+            }
             if status != StatusStateValid {
-                return Err(format!("genesis {block} is not marked StateValid"));
+                return Err(format!("genesis {block} is not marked StateValid (status={status:?})"));
             }
 
             let stored = self
@@ -1152,6 +1158,26 @@ impl VirtualStateProcessor {
             }
 
             return Ok(true);
+        }
+
+        // ASHWA_PRUNED_ANCESTOR_V1: a HeaderOnly block at or below the pruning point DAA score has had
+        // its body pruned. Everything below the pruning point is final (trusted via the pruning proof),
+        // so it is neither replayed nor allowed to fail ancestor validation.
+        if matches!(status, sahyadri_consensus_core::blockstatus::BlockStatus::StatusHeaderOnly) {
+            let pruning_point = self
+                .pruning_point_store
+                .read()
+                .pruning_point()
+                .map_err(|error| format!("pruning point lookup while validating {block}: {error:?}"))?;
+            let pruning_daa = self
+                .headers_store
+                .get_daa_score(pruning_point)
+                .map_err(|error| format!("pruning point daa score for {pruning_point}: {error:?}"))?;
+            let block_daa =
+                self.headers_store.get_daa_score(block).map_err(|error| format!("daa score lookup for {block}: {error:?}"))?;
+            if block_daa <= pruning_daa {
+                return Ok(true);
+            }
         }
 
         // Never reinterpret an already committed block under a different
@@ -1188,7 +1214,7 @@ impl VirtualStateProcessor {
         // transaction-loading path.
         self.block_transactions_store
             .get(state_parent)
-            .map_err(|error| format!("projected state-parent transactions {state_parent} for {block}: {error:?}"))?;
+            .map_err(|error| format!("projected state-parent transactions {state_parent} for {block} (status={status:?}): {error:?}"))?;
 
         for merged_block in state_context.state_mergeset.iter().copied() {
             self.block_transactions_store

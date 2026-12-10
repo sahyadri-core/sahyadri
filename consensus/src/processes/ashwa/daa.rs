@@ -951,7 +951,11 @@ pub fn verify_persisted_daa_score<R: AshwaDaaReader>(
 const ASHWA_ASERT_TAU_MS: u64 = 30_000;
 
 fn ashwa_asert_tau_ms() -> u64 {
-    // TODO(pre-mainnet): make this a consensus constant and remove the env override.
+    // Test-only experiment knob: compiled out of every non-test build.
+    #[cfg(test)]
+    if let Some(v) = std::env::var("SAHYADRI_TEST_ASERT_TAU_MS").ok().and_then(|v| v.parse::<u64>().ok()).filter(|v| *v > 0) {
+        return v;
+    }
     ASHWA_ASERT_TAU_MS
 }
 

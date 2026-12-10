@@ -1013,6 +1013,8 @@ pub fn produce_o1_chain_proof_wire_with_preimages(
                 hashes
             },
             header_preimage: header_preimage.clone(),
+            state_root_prev: [0u8; 32],
+            state_root_new: if depth_prev == 0 { [0u8; 32] } else { sahyadri_plonky3::chain_recursion::parse_header_preimage_state_fields(header_preimage).map_err(ChainProofError::Serialize)?.1 },
             dag_auth: None,
         };
         let node = prover.prove_step(&witness).map_err(ChainProofError::Serialize)?;
@@ -1253,6 +1255,8 @@ pub fn build_ashwa_chain_step_witness(
         other_parent_links,
         other_parent_hashes,
         direct_parent_hashes,
+        state_root_prev: [0u8; 32],
+        state_root_new: if depth_prev == 0 { [0u8; 32] } else { sahyadri_plonky3::chain_recursion::parse_header_preimage_state_fields(&header_preimage).map_err(ChainProofError::Serialize)?.1 },
         header_preimage,
         dag_auth: None,
     })
@@ -1823,6 +1827,8 @@ pub fn produce_o1_dag_archive_for_block(
             other_parent_links: parent_links.iter().map(|(_, link)| *link).collect(),
             other_parent_hashes: parent_links.iter().map(|(hash, _)| *hash).collect(),
             direct_parent_hashes: direct_parents.iter().map(hash_to_array).collect(),
+            state_root_prev: state.frontier.tip_statement().map(|t| t.state_root_end).unwrap_or([0u8; 32]),
+            state_root_new: if state.count == 0 { [0u8; 32] } else { sahyadri_plonky3::chain_recursion::parse_header_preimage_state_fields(&header_preimage)?.1 },
             header_preimage,
             dag_auth: Some(DagAccumulatorWitness { block_link, parent_paths, insert_siblings: insert_siblings.clone() }),
         };

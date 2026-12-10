@@ -2380,3 +2380,123 @@ async fn indirect_parents_test() {
 
     consensus.shutdown(wait_handles);
 }
+
+
+#[cfg(test)]
+mod asert_end_to_end {
+    use super::*;
+
+    struct GenesisRef {
+        bits: u32,
+        timestamp: u64,
+        daa_score: u64,
+    }
+
+    fn bits_f64(bits: u32) -> f64 {
+        let exp = (bits >> 24) as i32;
+        let mant = (bits & 0x007f_ffff) as f64;
+        mant * 256f64.powi(exp - 3)
+    }
+
+    /// Adds one block on `parent` with timestamp parent+step_ms (never below the PMT bound),
+    /// checks the accepted bits against closed-form ASERT, returns (header, deviation_ms).
+    async fn add(consensus: &TestConsensus, g: &GenesisRef, parent: Hash, step_ms: u64) -> (Header, f64) {
+        let mut block = consensus.build_registry_unit_valid_block_with_parents(
+            new_unique(),
+            vec![parent],
+            MinerData::new(ScriptPublicKey::from_vec(0, vec![]), vec![]),
+            vec![],
+        );
+        let parent_ts = consensus.headers_store().get_timestamp(parent).unwrap();
+        // The harness template timestamp is wall-clock based; the Ashwa PMT is the real lower bound.
+        let pmt = consensus.ashwa_past_median_time_for_parents(&[parent]);
+        block.header.timestamp = (parent_ts + step_ms).max(pmt + 1);
+        let header = block.header.clone();
+        consensus
+            .validate_and_insert_block(block.to_immutable())
+            .virtual_state_task
+            .await
+            .unwrap_or_else(|e| panic!("ASERT block rejected: bits={:#x} ts={} err={e:?}", header.bits, header.timestamp));
+
+        let t = consensus.params().target_time_per_block() as f64;
+        let parent_daa = consensus.headers_store().get_daa_score(parent).unwrap();
+        let dev = (parent_ts as f64 - g.timestamp as f64) - (parent_daa as f64 - g.daa_score as f64) * t;
+        // tau must match ASHWA_ASERT_TAU_MS (30 s)
+        let expected = bits_f64(g.bits) * 2f64.powf(dev / 30_000.0);
+        let ratio = bits_f64(header.bits) / expected;
+        assert!((ratio - 1.0).abs() < 0.02, "bits {:#x} deviate from closed-form ASERT: dev_ms={dev} ratio={ratio}", header.bits);
+        (header, dev)
+    }
+
+    #[tokio::test]
+    async fn asert_end_to_end_difficulty_test() {
+        init_allocator_with_default_settings();
+        let config = ConfigBuilder::new(MAINNET_PARAMS).skip_proof_of_work().build();
+        let consensus = TestConsensus::new(&config);
+        let wait_handles = consensus.init();
+        let t = consensus.params().target_time_per_block();
+        let g = GenesisRef { bits: config.genesis.bits, timestamp: config.genesis.timestamp, daa_score: config.genesis.daa_score };
+
+        let mut tip = config.genesis.hash;
+        let mut last = None;
+        let mut dev = 0.0;
+
+        // Phase A: exactly on schedule -> difficulty stays at genesis.
+        for _ in 0..10 {
+            let (h, d) = add(&consensus, &g, tip, t).await;
+            tip = h.hash;
+            dev = d;
+            last = Some(h);
+        }
+        assert!(dev.abs() < 2.0 * t as f64, "phase A deviation {dev}");
+
+        // Phase B: faster than target -> target falls.
+        for _ in 0..30 {
+            let (h, d) = add(&consensus, &g, tip, t / 2).await;
+            tip = h.hash;
+            dev = d;
+            last = Some(h);
+        }
+        assert!(dev < -5000.0, "phase B deviation {dev}");
+        assert!(bits_f64(last.as_ref().unwrap().bits) < bits_f64(g.bits), "target must fall under fast blocks");
+
+        // Phase C: slower than target -> target rises above genesis.
+        for _ in 0..30 {
+            let (h, d) = add(&consensus, &g, tip, 3 * t).await;
+            tip = h.hash;
+            dev = d;
+            last = Some(h);
+        }
+        let last = last.unwrap();
+        assert!(dev > 0.0, "phase C deviation {dev}");
+        assert!(bits_f64(last.bits) > bits_f64(g.bits), "target must rise under slow blocks");
+        assert_eq!(last.daa_score, g.daa_score + 70, "linear chain: daa_score = genesis + blocks");
+
+        // Header validation must reject wrong bits and wrong daa_score.
+        let tip_ts = consensus.headers_store().get_timestamp(tip).unwrap();
+        for case in 0..2 {
+            let mut bad = consensus.build_registry_unit_valid_block_with_parents(
+                new_unique(),
+                vec![tip],
+                MinerData::new(ScriptPublicKey::from_vec(0, vec![]), vec![]),
+                vec![],
+            );
+            bad.header.timestamp = tip_ts + t;
+            if case == 0 {
+                bad.header.bits ^= 1;
+            } else {
+                bad.header.daa_score += 1;
+            }
+            let err = consensus
+                .validate_and_insert_block(bad.to_immutable())
+                .virtual_state_task
+                .await
+                .expect_err("tampered header must be rejected");
+            let msg = format!("{err:?}");
+            let want = if case == 0 { "UnexpectedDifficulty" } else { "UnexpectedHeaderDaaScore" };
+            assert!(msg.contains(want), "expected {want}, got {msg}");
+        }
+
+        consensus.shutdown(wait_handles);
+    }
+}

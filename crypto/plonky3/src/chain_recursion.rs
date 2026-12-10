@@ -23,6 +23,7 @@ use p3_circuit_prover::{
     BatchStarkProof, BatchStarkProver, CircuitVerifier, ConstraintProfile, Poseidon2Preprocessor, PreparedCircuitProver,
     RecomposePreprocessor, StatementAirBuilder, StatementPreprocessor, StatementProver, TablePacking,
 };
+use p3_field::Field;
 use p3_field::{BasedVectorSpace, PrimeCharacteristicRing, PrimeField64};
 use p3_symmetric::Permutation;
 use p3_recursion::artifact::{
@@ -44,11 +45,17 @@ use crate::smt_stark::chain_blob::RecursionConfig;
 /// Maximum direct parents per block inside the fixed-capacity leaf circuit.
 pub const MAX_CHAIN_PARENTS: usize = 16;
 
-/// Endpoint state width: `[order_tag(1), block_hash(8x u32), link(4), depth(1)]`.
-pub const CHAIN_STATE_WIDTH: usize = 14;
+/// Endpoint state width: `[order_tag(1), block_hash(8x u32), link(4), depth(1), state_root(4)]`.
+pub const CHAIN_STATE_WIDTH: usize = 18;
 
-/// Full transition statement length: `initial_state(14) || final_state(14) || step_count(1)`.
-pub const CHAIN_STATEMENT_LEN: usize = 29;
+/// Full transition statement length: `initial_state(18) || final_state(18) || step_count(1)`.
+pub const CHAIN_STATEMENT_LEN: usize = 37;
+
+/// Public inputs for `ChainHeaderStepProver`: 37-field `RecursiveChainStatement` + 2-limb `header.daa_score`.
+pub const HEADER_STEP_STATEMENT_LEN: usize = CHAIN_STATEMENT_LEN + 2;
+
+/// Max 8-byte words covered by `parents_by_level` inside `MAX_HEADER_PREIMAGE_BYTES`.
+pub const MAX_PARENTS_BY_LEVEL_WORDS: usize = 1275;
 
 /// Integer bit-width bound for `step_count` in `StateTransitionLayout`.
 pub const CHAIN_COUNT_BITS: u8 = 32;
@@ -131,9 +138,49 @@ pub struct ChainStepWitness {
     pub direct_parent_hashes: Vec<[u8; 32]>,
     /// Exact canonical byte preimage consumed by BlockHash (domain prefix is added in-circuit).
     pub header_preimage: Vec<u8>,
+    /// Prior combined Account+DID SMT root (`EMPTY` on genesis `depth_prev == 0`).
+    pub state_root_prev: [u8; 32],
+    /// New combined Account+DID SMT root (`EMPTY` on genesis `depth_prev == 0`, else `header.account_commitment`).
+    pub state_root_new: [u8; 32],
     /// Required when order_tag == DAG_ACCUMULATOR_ORDER_TAG. This changes the statement
     /// link fields from a selected-chain link to the old/new authenticated DAG roots.
     pub dag_auth: Option<DagAccumulatorWitness>,
+}
+
+/// Parse `parents_by_level` in a canonical header preimage and return `(end_word_index, account_commitment, daa_score)`.
+pub fn parse_header_preimage_state_fields(preimage: &[u8]) -> Result<(usize, [u8; 32], u64), String> {
+    if preimage.len() < 10 {
+        return Err(format!("header preimage too short ({} < 10)", preimage.len()));
+    }
+    let level_count = u64::from_le_bytes(preimage[2..10].try_into().unwrap());
+    if level_count > 255 {
+        return Err(format!("header parent_level_count {level_count} exceeds u8 range"));
+    }
+    let mut offset = 10usize;
+    for _ in 0..level_count {
+        if offset + 8 > preimage.len() {
+            return Err("header preimage truncated inside parents_by_level length".into());
+        }
+        let n = u64::from_le_bytes(preimage[offset..offset + 8].try_into().unwrap()) as usize;
+        offset = offset
+            .checked_add(8)
+            .and_then(|o| o.checked_add(n.checked_mul(32)?))
+            .ok_or_else(|| "header parents_by_level offset overflow".to_string())?;
+        if offset > preimage.len() {
+            return Err("header preimage truncated inside parents_by_level hashes".into());
+        }
+    }
+    let word_end = (offset - 10) / 8;
+    if word_end > MAX_PARENTS_BY_LEVEL_WORDS {
+        return Err(format!("header parents_by_level words {word_end} exceed {MAX_PARENTS_BY_LEVEL_WORDS}"));
+    }
+    if offset + 124 > preimage.len() {
+        return Err(format!("header preimage too short after parents_by_level (need {}, got {})", offset + 124, preimage.len()));
+    }
+    let mut account_commitment = [0u8; 32];
+    account_commitment.copy_from_slice(&preimage[offset + 64..offset + 96]);
+    let daa_score = u64::from_le_bytes(preimage[offset + 116..offset + 124].try_into().unwrap());
+    Ok((word_end, account_commitment, daa_score))
 }
 
 /// Native Poseidon2 sponge used by the DAG accumulator. Each round replaces the
@@ -349,9 +396,11 @@ pub struct RecursiveChainStatement {
     pub block_hash_start: Option<[u8; 32]>,
     pub link_start: Option<[u8; 32]>,
     pub depth_start: u32,
+    pub state_root_start: [u8; 32],
     pub block_hash_end: [u8; 32],
     pub link_end: [u8; 32],
     pub depth_end: u32,
+    pub state_root_end: [u8; 32],
     pub step_count: u32,
 }
 
@@ -362,9 +411,11 @@ impl RecursiveChainStatement {
             block_hash_start: w.block_hash_prev,
             link_start: w.link_prev,
             depth_start: w.depth_prev,
+            state_root_start: w.state_root_prev,
             block_hash_end: w.block_hash,
             link_end: w.link_new,
             depth_end: w.depth_new,
+            state_root_end: w.state_root_new,
             step_count: 1,
         }
     }
@@ -372,39 +423,25 @@ impl RecursiveChainStatement {
     pub fn to_base_fields(&self) -> [F; CHAIN_STATEMENT_LEN] {
         let start_hash = self.block_hash_start.as_ref().map(bytes32_to_eight_u32_fields).unwrap_or([F::ZERO; 8]);
         let start_link = self.link_start.as_ref().map(bytes32_to_four_fields).unwrap_or([F::ZERO; 4]);
+        let start_state = bytes32_to_four_fields(&self.state_root_start);
         let end_hash = bytes32_to_eight_u32_fields(&self.block_hash_end);
         let end_link = bytes32_to_four_fields(&self.link_end);
+        let end_state = bytes32_to_four_fields(&self.state_root_end);
         let tag = F::from_u64(self.order_tag as u64);
 
         [
             tag,
-            start_hash[0],
-            start_hash[1],
-            start_hash[2],
-            start_hash[3],
-            start_hash[4],
-            start_hash[5],
-            start_hash[6],
-            start_hash[7],
-            start_link[0],
-            start_link[1],
-            start_link[2],
-            start_link[3],
+            start_hash[0], start_hash[1], start_hash[2], start_hash[3],
+            start_hash[4], start_hash[5], start_hash[6], start_hash[7],
+            start_link[0], start_link[1], start_link[2], start_link[3],
             F::from_u64(self.depth_start as u64),
+            start_state[0], start_state[1], start_state[2], start_state[3],
             tag,
-            end_hash[0],
-            end_hash[1],
-            end_hash[2],
-            end_hash[3],
-            end_hash[4],
-            end_hash[5],
-            end_hash[6],
-            end_hash[7],
-            end_link[0],
-            end_link[1],
-            end_link[2],
-            end_link[3],
+            end_hash[0], end_hash[1], end_hash[2], end_hash[3],
+            end_hash[4], end_hash[5], end_hash[6], end_hash[7],
+            end_link[0], end_link[1], end_link[2], end_link[3],
             F::from_u64(self.depth_end as u64),
+            end_state[0], end_state[1], end_state[2], end_state[3],
             F::from_u64(self.step_count as u64),
         ]
     }
@@ -426,6 +463,7 @@ impl RecursiveChainStatement {
                 if self.depth_end != self.depth_start
                     || self.block_hash_start != Some(self.block_hash_end)
                     || self.link_start != Some(self.link_end)
+                    || self.state_root_start != self.state_root_end
                 {
                     return Err("DAG accumulator identity statement changed its endpoint".into());
                 }
@@ -450,6 +488,7 @@ impl RecursiveChainStatement {
                 || self.depth_end != self.depth_start
                 || self.block_hash_start != Some(self.block_hash_end)
                 || self.link_start != Some(self.link_end)
+                || self.state_root_start != self.state_root_end
             {
                 return Err("zero-step statement is not a canonical identity transition".into());
             }
@@ -479,6 +518,11 @@ impl RecursiveChainStatement {
             check_canonical(start, "link_start")?;
         }
         check_canonical(&self.link_end, "link_end")?;
+        check_canonical(&self.state_root_start, "state_root_start")?;
+        check_canonical(&self.state_root_end, "state_root_end")?;
+        if self.step_count > 0 && self.depth_start == 0 && self.state_root_start != [0u8; 32] {
+            return Err("genesis chain statement must start at EMPTY state_root".into());
+        }
         Ok(())
     }
 
@@ -959,6 +1003,15 @@ impl ChainProofFrontierArchive {
     /// existing peer-facing chain proof, but its verifier is the fixed V32
     /// verifier. Identity padding contributes zero real chain steps.
     pub fn finalize_fixed_height(&self, prover: &ChainStepProver) -> Result<ChainProofArchive, String> {
+        self.finalize_fixed_height_with_identity(|tip| {
+            prover.prove_identity_with_state(tip.order_tag, tip.block_hash_end, tip.link_end, tip.depth_end, tip.state_root_end)
+        })
+    }
+
+    pub fn finalize_fixed_height_with_identity<FId>(&self, make_identity: FId) -> Result<ChainProofArchive, String>
+    where
+        FId: Fn(&RecursiveChainStatement) -> Result<ChainProofNode, String>,
+    {
         const HEIGHT: usize = CHAIN_FRONTIER_LEVELS;
 
         self.validate_envelope()?;
@@ -1025,8 +1078,7 @@ impl ChainProofFrontierArchive {
         let max_padding_level = padding_levels.iter().copied().max().unwrap_or(0);
         let max_identity_level = max_real_level.max(max_padding_level).max(HEIGHT);
 
-        let identity_leaf = prover
-            .prove_identity(tip.order_tag, tip.block_hash_end, tip.link_end, tip.depth_end)
+        let identity_leaf = make_identity(&tip)
             .map_err(|e| format!("prove V32 identity leaf: {e}"))?;
 
         let mut identity_nodes = Vec::<ChainProofArchive>::with_capacity(max_identity_level + 1);
@@ -1184,9 +1236,11 @@ fn compose_chain_proof_archives(left: &ChainProofArchive, right: &ChainProofArch
         block_hash_start: left.wire.statement.block_hash_start,
         link_start: left.wire.statement.link_start,
         depth_start: left.wire.statement.depth_start,
+        state_root_start: left.wire.statement.state_root_start,
         block_hash_end: right.wire.statement.block_hash_end,
         link_end: right.wire.statement.link_end,
         depth_end: right.wire.statement.depth_end,
+        state_root_end: right.wire.statement.state_root_end,
         step_count: checked_chain_step_count(left.wire.statement.step_count, right.wire.statement.step_count)?,
     };
 
@@ -1347,9 +1401,11 @@ pub fn append_chain_proof_archive(
         block_hash_start: previous.wire.statement.block_hash_start,
         link_start: previous.wire.statement.link_start,
         depth_start: previous.wire.statement.depth_start,
+        state_root_start: previous.wire.statement.state_root_start,
         block_hash_end: segment.statement.block_hash_end,
         link_end: segment.statement.link_end,
         depth_end: segment.statement.depth_end,
+        state_root_end: segment.statement.state_root_end,
         step_count: checked_chain_step_count(previous.wire.statement.step_count, segment.statement.step_count)?,
     };
 
@@ -1438,8 +1494,7 @@ pub struct ChainStepProver {
     prepared: PreparedCircuitProver<RecursionConfig>,
 }
 
-impl ChainStepProver {
-    pub fn new() -> Result<Self, String> {
+fn build_chain_step_circuit(export_daa: bool) -> Result<(Circuit<EF>, PreparedCircuitProver<RecursionConfig>), String> {
         let config = build_chain_recursion_config()?;
         let mut builder = CircuitBuilder::<EF>::new();
         builder.enable_keccak_f1600::<F>();
@@ -1449,9 +1504,11 @@ impl ChainStepProver {
         );
         builder.enable_recompose::<F>(generate_recompose_trace::<F, EF>);
 
-        // 29 public inputs: start=[tag, block_hash(8), link(4), depth],
-        // end=[tag, block_hash(8), link(4), depth], then step_count.
-        let pis: Vec<ExprId> = (0..CHAIN_STATEMENT_LEN).map(|_| builder.public_input()).collect();
+        // 37 public inputs: start=[tag(0), block_hash(1..9), link(9..13), depth(13), state_root(14..18)],
+        // end=[tag(18), block_hash(19..27), link(27..31), depth(31), state_root(32..36)], step_count(36).
+        // When export_daa == true, pis[37..39] export authenticated header.daa_score (lo32, hi32).
+        let stmt_len = if export_daa { HEADER_STEP_STATEMENT_LEN } else { CHAIN_STATEMENT_LEN };
+        let pis: Vec<ExprId> = (0..stmt_len).map(|_| builder.public_input()).collect();
 
         let zero = builder.define_const(EF::ZERO);
         let one = builder.define_const(EF::ONE);
@@ -1477,19 +1534,19 @@ impl ChainStepProver {
         let inactive = builder.sub(one, active);
 
         // 1. Endpoint invariants and step_count == active.
-        let tag_diff = builder.sub(pis[14], pis[0]);
+        let tag_diff = builder.sub(pis[18], pis[0]);
         builder.assert_zero(tag_diff);
         builder.decompose_to_bits::<F>(pis[0], 8).map_err(|e| format!("order_tag bits: {e:?}"))?;
-        let count_diff = builder.sub(pis[28], active);
+        let count_diff = builder.sub(pis[36], active);
         builder.assert_zero(count_diff);
 
         builder.decompose_to_bits::<F>(pis[13], 32).map_err(|e| format!("depth_prev bits: {e:?}"))?;
-        builder.decompose_to_bits::<F>(pis[27], 32).map_err(|e| format!("depth_new bits: {e:?}"))?;
+        builder.decompose_to_bits::<F>(pis[31], 32).map_err(|e| format!("depth_new bits: {e:?}"))?;
 
         // depth_new = depth_prev + active.
         // Thus identity transitions preserve depth exactly.
         let expected_depth_new = builder.add(pis[13], active);
-        let depth_diff = builder.sub(pis[27], expected_depth_new);
+        let depth_diff = builder.sub(pis[31], expected_depth_new);
         builder.assert_zero(depth_diff);
 
         // 2. Private witnesses
@@ -1537,8 +1594,7 @@ impl ChainStepProver {
         let is_seed = builder.sub(one, has_prev);
         let active_seed = builder.mul(active, is_seed);
 
-        let seed_depth_check = builder.mul(active_seed, legacy_mode);
-        let seed_depth_check = builder.mul(seed_depth_check, pis[13]);
+        let seed_depth_check = builder.mul(active_seed, pis[13]);
         builder.assert_zero(seed_depth_check);
 
         let inactive_depth_witness = builder.mul(inactive, depth_prev_minus_1);
@@ -1560,12 +1616,12 @@ impl ChainStepProver {
 
             // Bind the current public tip hash to the same private limbs used by
             // the Poseidon2 chain-link computation below.
-            builder.decompose_to_bits::<F>(pis[15 + k], 32).map_err(|e| format!("end block hash bits: {e:?}"))?;
-            let end_hash_diff = builder.sub(block_hash_limbs[k], pis[15 + k]);
+            builder.decompose_to_bits::<F>(pis[19 + k], 32).map_err(|e| format!("end block hash bits: {e:?}"))?;
+            let end_hash_diff = builder.sub(block_hash_limbs[k], pis[19 + k]);
             builder.assert_zero(end_hash_diff);
 
             // Inactive leaves must preserve every hash limb.
-            let identity_hash_diff = builder.sub(pis[15 + k], pis[1 + k]);
+            let identity_hash_diff = builder.sub(pis[19 + k], pis[1 + k]);
             let identity_hash_check = builder.mul(inactive, identity_hash_diff);
             builder.assert_zero(identity_hash_check);
         }
@@ -1575,7 +1631,7 @@ impl ChainStepProver {
             builder.assert_zero(seed_link_check);
 
             // Identity leaves must preserve every link limb.
-            let identity_link_diff = builder.sub(pis[23 + k], pis[9 + k]);
+            let identity_link_diff = builder.sub(pis[27 + k], pis[9 + k]);
             let identity_link_check = builder.mul(inactive, identity_link_diff);
             builder.assert_zero(identity_link_check);
         }
@@ -1794,8 +1850,8 @@ impl ChainStepProver {
             cur_out1 = builder.mul_add(parent_active[p], d1, cur_out1);
         }
 
-        let expected_link0 = pack_pair(&mut builder, pis[23], pis[24], true)?;
-        let expected_link1 = pack_pair(&mut builder, pis[25], pis[26], true)?;
+        let expected_link0 = pack_pair(&mut builder, pis[27], pis[28], true)?;
+        let expected_link1 = pack_pair(&mut builder, pis[29], pis[30], true)?;
         let link0_diff = builder.sub(cur_out0, expected_link0);
         let active_link0_diff = builder.mul(active, legacy_mode);
         let active_link0_diff = builder.mul(active_link0_diff, link0_diff);
@@ -1988,8 +2044,8 @@ impl ChainStepProver {
             builder.pop_scope();
         }
 
-        let dag_end_root0 = pack_pair(&mut builder, pis[23], pis[24], true)?;
-        let dag_end_root1 = pack_pair(&mut builder, pis[25], pis[26], true)?;
+        let dag_end_root0 = pack_pair(&mut builder, pis[27], pis[28], true)?;
+        let dag_end_root1 = pack_pair(&mut builder, pis[29], pis[30], true)?;
 
         builder.push_scope("O1 DAG append: old-root lane 0 equals public prior root");
         let old_root0_diff = builder.sub(old_root.0, dag_start_root0);
@@ -2137,6 +2193,151 @@ impl ChainStepProver {
             builder.assert_zero(active_hash_diff);
         }
 
+        // 8. Authenticated linear parents_by_level parser -> extract account_commitment & daa_score.
+        let four_c = builder.define_const(EF::from(F::from_u64(4)));
+        let u32_max_c = builder.define_const(EF::from(F::from_u64(0xffff_ffffu64)));
+        let mut rem_levels = header_preimage_limbs[1];
+        let mut rem_hash_words = zero;
+        let mut prev_done = zero;
+        let mut ext_acct_u16 = [zero; 16];
+        let mut ext_daa_u16 = [zero; 4];
+
+        for w in 0..MAX_PARENTS_BY_LEVEL_WORDS {
+            let (is_hash_nz, not_hash_nz) = if w == 0 {
+                (zero, one)
+            } else {
+                let is_hash_nz = builder.alloc_private_input("pbl_is_hash_nz");
+                let hash_inv = builder.alloc_private_input("pbl_hash_inv");
+                builder.assert_bool(is_hash_nz);
+                let not_hash_nz = builder.sub(one, is_hash_nz);
+                let h_zero = builder.mul(rem_hash_words, not_hash_nz);
+                let h_zero_a = builder.mul(active, h_zero);
+                builder.assert_zero(h_zero_a);
+                let h_inv_p = builder.mul(rem_hash_words, hash_inv);
+                let h_inv_d = builder.sub(h_inv_p, is_hash_nz);
+                let h_inv_a = builder.mul(active, h_inv_d);
+                builder.assert_zero(h_inv_a);
+                (is_hash_nz, not_hash_nz)
+            };
+            let is_lvl_nz = builder.alloc_private_input("pbl_is_lvl_nz");
+            let lvl_inv = builder.alloc_private_input("pbl_lvl_inv");
+            builder.assert_bool(is_lvl_nz);
+
+            let not_lvl_nz = builder.sub(one, is_lvl_nz);
+            let l_zero = builder.mul(rem_levels, not_lvl_nz);
+            let l_zero_a = builder.mul(active, l_zero);
+            builder.assert_zero(l_zero_a);
+            let l_inv_p = builder.mul(rem_levels, lvl_inv);
+            let l_inv_d = builder.sub(l_inv_p, is_lvl_nz);
+            let l_inv_a = builder.mul(active, l_inv_d);
+            builder.assert_zero(l_inv_a);
+
+            let take_hash = is_hash_nz;
+            let take_len = builder.mul(not_hash_nz, is_lvl_nz);
+            let is_done = builder.mul(not_hash_nz, not_lvl_nz);
+            let not_prev_done = builder.sub(one, prev_done);
+            let is_end = builder.mul(is_done, not_prev_done);
+
+            let limb_base = 5 + 4 * w;
+            let byte_base = 10 + 8 * w;
+
+            let consuming = builder.add(take_hash, take_len);
+            let miss_word = builder.sub(one, header_preimage_active[byte_base + 7]);
+            let active_cons = builder.mul(active, consuming);
+            let cons_chk = builder.mul(active_cons, miss_word);
+            builder.assert_zero(cons_chk);
+
+            let active_take_len = builder.mul(active, take_len);
+            for hi in 1..4 {
+                let hi_chk = builder.mul(active_take_len, header_preimage_limbs[limb_base + hi]);
+                builder.assert_zero(hi_chk);
+            }
+
+            let active_end = builder.mul(active, is_end);
+            let miss_tail = builder.sub(one, header_preimage_active[byte_base + 123]);
+            let tail_chk = builder.mul(active_end, miss_tail);
+            builder.assert_zero(tail_chk);
+
+            for j in 0..16 {
+                ext_acct_u16[j] = builder.mul_add(is_end, header_preimage_limbs[limb_base + 32 + j], ext_acct_u16[j]);
+            }
+            for j in 0..4 {
+                ext_daa_u16[j] = builder.mul_add(is_end, header_preimage_limbs[limb_base + 58 + j], ext_daa_u16[j]);
+            }
+
+            let level_words = builder.mul(header_preimage_limbs[limb_base], four_c);
+            let added_words = builder.mul(take_len, level_words);
+            rem_levels = builder.sub(rem_levels, take_len);
+            let rem_h_dec = builder.sub(rem_hash_words, take_hash);
+            rem_hash_words = builder.add(rem_h_dec, added_words);
+            prev_done = is_done;
+        }
+
+        let rem_l_chk = builder.mul(active, rem_levels);
+        builder.assert_zero(rem_l_chk);
+        let rem_h_chk = builder.mul(active, rem_hash_words);
+        builder.assert_zero(rem_h_chk);
+        let is_end_last = builder.sub(one, prev_done);
+        let last_limb_base = 5 + 4 * MAX_PARENTS_BY_LEVEL_WORDS;
+        let last_byte_base = 10 + 8 * MAX_PARENTS_BY_LEVEL_WORDS;
+        let miss_tail_last = builder.sub(one, header_preimage_active[last_byte_base + 123]);
+        let active_end_last = builder.mul(active, is_end_last);
+        let tail_last_chk = builder.mul(active_end_last, miss_tail_last);
+        builder.assert_zero(tail_last_chk);
+        for j in 0..16 {
+            ext_acct_u16[j] = builder.mul_add(is_end_last, header_preimage_limbs[last_limb_base + 32 + j], ext_acct_u16[j]);
+        }
+        for j in 0..4 {
+            ext_daa_u16[j] = builder.mul_add(is_end_last, header_preimage_limbs[last_limb_base + 58 + j], ext_daa_u16[j]);
+        }
+
+        for k in 0..4 {
+            let id_sr_diff = builder.sub(pis[32 + k], pis[14 + k]);
+            let id_sr_chk = builder.mul(inactive, id_sr_diff);
+            builder.assert_zero(id_sr_chk);
+            let seed_sr_s = builder.mul(active_seed, pis[14 + k]);
+            builder.assert_zero(seed_sr_s);
+            let seed_sr_e = builder.mul(active_seed, pis[32 + k]);
+            builder.assert_zero(seed_sr_e);
+
+            let lo32 = builder.mul_add(ext_acct_u16[k * 4 + 1], two_pow_16, ext_acct_u16[k * 4]);
+            let hi32 = builder.mul_add(ext_acct_u16[k * 4 + 3], two_pow_16, ext_acct_u16[k * 4 + 2]);
+
+            let hi_is_max = builder.alloc_private_input("acct_hi_is_max");
+            let hi_diff_inv = builder.alloc_private_input("acct_hi_diff_inv");
+            builder.assert_bool(hi_is_max);
+            let hi_diff = builder.sub(hi32, u32_max_c);
+            let not_hi_max = builder.sub(one, hi_is_max);
+            let hm1 = builder.mul(hi_diff, hi_is_max);
+            let hm1_a = builder.mul(active_has_prev, hm1);
+            builder.assert_zero(hm1_a);
+            let hm2_p = builder.mul(hi_diff, hi_diff_inv);
+            let hm2_d = builder.sub(hm2_p, not_hi_max);
+            let hm2_a = builder.mul(active_has_prev, hm2_d);
+            builder.assert_zero(hm2_a);
+            let hm3 = builder.mul(hi_is_max, lo32);
+            let hm3_a = builder.mul(active_has_prev, hm3);
+            builder.assert_zero(hm3_a);
+
+            let elem = builder.mul_add(hi32, two_pow_32, lo32);
+            let sr_d = builder.sub(elem, pis[32 + k]);
+            let sr_a = builder.mul(active_has_prev, sr_d);
+            builder.assert_zero(sr_a);
+        }
+
+        let ext_daa_lo = builder.mul_add(ext_daa_u16[1], two_pow_16, ext_daa_u16[0]);
+        let ext_daa_hi = builder.mul_add(ext_daa_u16[3], two_pow_16, ext_daa_u16[2]);
+        if export_daa {
+            builder.decompose_to_bits::<F>(pis[37], 32).map_err(|e| format!("header daa_lo bits: {e:?}"))?;
+            builder.decompose_to_bits::<F>(pis[38], 32).map_err(|e| format!("header daa_hi bits: {e:?}"))?;
+            let daa_lo_d = builder.sub(pis[37], ext_daa_lo);
+            let daa_lo_a = builder.mul(active, daa_lo_d);
+            builder.assert_zero(daa_lo_a);
+            let daa_hi_d = builder.sub(pis[38], ext_daa_hi);
+            let daa_hi_a = builder.mul(active, daa_hi_d);
+            builder.assert_zero(daa_hi_a);
+        }
+
         let exports: Vec<StatementExport> = pis.into_iter().map(StatementExport::Base).collect();
         let schema = builder.set_statement_exports::<F>(&exports).map_err(|e| format!("statement exports: {e:?}"))?;
 
@@ -2163,6 +2364,12 @@ impl ChainStepProver {
             .prepare_circuit::<EF, 2>(&circuit, &preprocessors, &air_builders, ConstraintProfile::Standard)
             .map_err(|e| format!("prepare chain prover: {e:?}"))?;
 
+        Ok((circuit, prepared))
+}
+
+impl ChainStepProver {
+    pub fn new() -> Result<Self, String> {
+        let (circuit, prepared) = build_chain_step_circuit(false)?;
         Ok(Self { circuit, prepared })
     }
 
@@ -2194,6 +2401,168 @@ impl ChainStepProver {
     }
 
     pub fn prove_step(&self, w: &ChainStepWitness) -> Result<ChainProofNode, String> {
+        let (stmt, pub_ef, priv_ef, _header_daa) = build_chain_step_witness_inputs(w)?;
+
+        let mut runner = self.circuit.runner();
+        runner.set_public_inputs(&pub_ef).map_err(|e| format!("set public inputs: {e:?}"))?;
+        runner.set_private_inputs(&priv_ef).map_err(|e| format!("set private inputs: {e:?}"))?;
+        let traces = runner.run_with_diagnostics().map_err(|e| format!("run chain witness diagnostic:\n{e}"))?;
+        let proof = self.prepared.prove(&traces).map_err(|e| format!("prove chain leaf: {e:?}"))?;
+
+        Ok(ChainProofNode { proof, statement: stmt, verifier: self.verifier() })
+    }
+
+    /// Prove a zero-step identity transition at an established chain endpoint.
+    ///
+    /// This uses exactly the same prepared circuit and verifier as `prove_step`.
+    /// It is intended for fixed-height recursive padding, not as a block proof.
+    pub fn prove_identity(&self, order_tag: u8, block_hash: [u8; 32], link: [u8; 32], depth: u32) -> Result<ChainProofNode, String> {
+        self.prove_identity_with_state(order_tag, block_hash, link, depth, [0u8; 32])
+    }
+
+    pub fn prove_identity_with_state(
+        &self,
+        order_tag: u8,
+        block_hash: [u8; 32],
+        link: [u8; 32],
+        depth: u32,
+        state_root: [u8; 32],
+    ) -> Result<ChainProofNode, String> {
+        let statement = RecursiveChainStatement {
+            order_tag,
+            block_hash_start: Some(block_hash),
+            link_start: Some(link),
+            depth_start: depth,
+            state_root_start: state_root,
+            block_hash_end: block_hash,
+            link_end: link,
+            depth_end: depth,
+            state_root_end: state_root,
+            step_count: 0,
+        };
+
+        statement.validate_canonical()?;
+
+        let pub_ef: Vec<EF> = statement.to_base_fields().into_iter().map(EF::from).collect();
+
+        let mut priv_ef: Vec<EF> = Vec::with_capacity(4 + 16 + MAX_CHAIN_PARENTS * 26 + MAX_CHAIN_PARENTS * MAX_CHAIN_PARENTS + (MAX_CHAIN_PARENTS - 1) * 9);
+
+        // active, has_prev, n_parents, depth_prev_minus_1
+        for _ in 0..4 {
+            priv_ef.push(EF::ZERO);
+        }
+
+        // Previous block hash witness: unused by identity leaves.
+        for _ in 0..8 {
+            priv_ef.push(EF::ZERO);
+        }
+
+        // Current block hash witness: bound to the unchanged public endpoint.
+        for limb in bytes32_to_eight_u32_fields(&block_hash) {
+            priv_ef.push(EF::from(limb));
+        }
+
+        // Parent link slots, paired parent block-hash slots, and header permutation map.
+        for _ in 0..(MAX_CHAIN_PARENTS * 8) {
+            priv_ef.push(EF::ZERO);
+        }
+        for _ in 0..(MAX_CHAIN_PARENTS * 8) {
+            priv_ef.push(EF::ZERO);
+        }
+        for _ in 0..(MAX_CHAIN_PARENTS * MAX_CHAIN_PARENTS) {
+            priv_ef.push(EF::ZERO);
+        }
+
+        // Parent-active flags.
+        for _ in 0..MAX_CHAIN_PARENTS {
+            priv_ef.push(EF::ZERO);
+        }
+
+        // Parent-selected flags.
+        for _ in 0..MAX_CHAIN_PARENTS {
+            priv_ef.push(EF::ZERO);
+        }
+
+        // Lexicographic difference selectors.
+        for _ in 0..((MAX_CHAIN_PARENTS - 1) * 8) {
+            priv_ef.push(EF::ZERO);
+        }
+
+        // Lexicographic difference witnesses.
+        for _ in 0..(MAX_CHAIN_PARENTS - 1) {
+            priv_ef.push(EF::ZERO);
+        }
+
+        // Identity rows do not authenticate a block header. The SHA3 relation is
+        // gated by `active == 0`; supply the canonical all-zero inactive payload.
+        for _ in 0..(MAX_HEADER_PREIMAGE_BYTES / 2) {
+            priv_ef.push(EF::ZERO);
+        }
+        for _ in 0..MAX_HEADER_PREIMAGE_BYTES {
+            priv_ef.push(EF::ZERO);
+        }
+        priv_ef.push(EF::ZERO);
+
+        // DAG mode is derived from public tag (identity tag 0 here), so all
+        // reserved parent membership and append-path witnesses are canonical zero.
+        for _ in 0..MAX_CHAIN_PARENTS { priv_ef.push(EF::ZERO); }
+        for _ in 0..(MAX_CHAIN_PARENTS * DAG_ACCUMULATOR_DEPTH * 4) { priv_ef.push(EF::ZERO); }
+        for _ in 0..(DAG_ACCUMULATOR_DEPTH * 4) { priv_ef.push(EF::ZERO); }
+        for _ in 0..(MAX_PARENTS_BY_LEVEL_WORDS * 4 + 6) { priv_ef.push(EF::ZERO); }
+
+        let mut runner = self.circuit.runner();
+        runner.set_public_inputs(&pub_ef).map_err(|e| format!("set identity public inputs: {e:?}"))?;
+        runner.set_private_inputs(&priv_ef).map_err(|e| format!("set identity private inputs: {e:?}"))?;
+
+        let traces = runner.run().map_err(|e| format!("run identity chain witness: {e:?}"))?;
+
+        let proof = self.prepared.prove(&traces).map_err(|e| format!("prove identity chain leaf: {e:?}"))?;
+
+        Ok(ChainProofNode { proof, statement, verifier: self.verifier() })
+    }
+
+    /// Build an identity segment at a fixed recursive level.
+    ///
+    /// Level 0 is one identity leaf.
+    /// Level 1 is two recursively composed identity leaves.
+    /// Level L represents a zero-transition segment with verifier level L.
+    ///
+    /// The endpoint and real chain step count remain unchanged.
+    pub fn prove_identity_segment(
+        &self,
+        order_tag: u8,
+        block_hash: [u8; 32],
+        link: [u8; 32],
+        depth: u32,
+        level: u8,
+    ) -> Result<ChainProofNode, String> {
+        if level as usize >= CHAIN_FRONTIER_LEVELS {
+            return Err(format!("identity segment level {} exceeds maximum supported level {}", level, CHAIN_FRONTIER_LEVELS - 1));
+        }
+
+        let mut node = self.prove_identity(order_tag, block_hash, link, depth)?;
+
+        for current_level in 0..level {
+            node = compose_two_chain_nodes(&node, &node)
+                .map_err(|error| format!("compose identity segment at level {}: {}", current_level + 1, error))?;
+        }
+
+        node.statement.validate_canonical()?;
+        Ok(node)
+    }
+}
+
+fn build_chain_step_witness_inputs(
+    w: &ChainStepWitness,
+) -> Result<(RecursiveChainStatement, Vec<EF>, Vec<EF>, u64), String> {
+    let (_end_w, header_acct_comm, header_daa) = parse_header_preimage_state_fields(&w.header_preimage)?;
+    if w.depth_prev == 0 {
+        if w.state_root_prev != [0u8; 32] || w.state_root_new != [0u8; 32] {
+            return Err("genesis step must have EMPTY state_root_prev and state_root_new".into());
+        }
+    } else if w.state_root_new != header_acct_comm {
+        return Err("non-genesis state_root_new does not match header.account_commitment".into());
+    }
         let dag_mode = w.order_tag == DAG_ACCUMULATOR_ORDER_TAG;
         if w.other_parent_links.len() != w.other_parent_hashes.len() {
             return Err("other parent link/hash arrays have different lengths".into());
@@ -2456,138 +2825,243 @@ impl ChainStepProver {
             for limb in limbs { priv_ef.push(EF::from(limb)); }
         }
 
-        let mut runner = self.circuit.runner();
-        runner.set_public_inputs(&pub_ef).map_err(|e| format!("set public inputs: {e:?}"))?;
-        runner.set_private_inputs(&priv_ef).map_err(|e| format!("set private inputs: {e:?}"))?;
-        let traces = runner.run_with_diagnostics().map_err(|e| format!("run chain witness diagnostic:\n{e}"))?;
-        let proof = self.prepared.prove(&traces).map_err(|e| format!("prove chain leaf: {e:?}"))?;
 
-        Ok(ChainProofNode { proof, statement: stmt, verifier: self.verifier() })
+    push_header_parser_witness(&mut priv_ef, &padded_header, w.depth_prev != 0, &header_acct_comm);
+    Ok((stmt, pub_ef, priv_ef, header_daa))
+}
+
+fn push_header_parser_witness(priv_ef: &mut Vec<EF>, padded_header: &[u8], check_acct_canonical: bool, header_acct_comm: &[u8; 32]) {
+    let mut rem_levels = u16::from_le_bytes([padded_header[2], padded_header[3]]) as u64;
+    let mut rem_hash_words = 0u64;
+    for w in 0..MAX_PARENTS_BY_LEVEL_WORDS {
+        let is_hash_nz = rem_hash_words != 0;
+        let hash_inv = if is_hash_nz { F::from_u64(rem_hash_words).inverse() } else { F::ZERO };
+        let is_lvl_nz = rem_levels != 0;
+        let lvl_inv = if is_lvl_nz { F::from_u64(rem_levels).inverse() } else { F::ZERO };
+        if w > 0 {
+            priv_ef.push(if is_hash_nz { EF::ONE } else { EF::ZERO });
+            priv_ef.push(EF::from(hash_inv));
+        }
+        priv_ef.push(if is_lvl_nz { EF::ONE } else { EF::ZERO });
+        priv_ef.push(EF::from(lvl_inv));
+        if is_hash_nz {
+            rem_hash_words -= 1;
+        } else if is_lvl_nz {
+            let b = 10 + 8 * w;
+            let level_len = u16::from_le_bytes([padded_header[b], padded_header[b + 1]]) as u64;
+            rem_levels -= 1;
+            rem_hash_words += level_len * 4;
+        }
+    }
+    for k in 0..4 {
+        if check_acct_canonical {
+            let hi32 = u32::from_le_bytes(header_acct_comm[k * 8 + 4..k * 8 + 8].try_into().unwrap()) as u64;
+            let hi_is_max = hi32 == 0xffff_ffffu64;
+            let hi_diff = F::from_u64(hi32) - F::from_u64(0xffff_ffffu64);
+            priv_ef.push(if hi_is_max { EF::ONE } else { EF::ZERO });
+            priv_ef.push(EF::from(if hi_is_max { F::ZERO } else { hi_diff.inverse() }));
+        } else {
+            priv_ef.push(EF::ZERO);
+            priv_ef.push(EF::ZERO);
+        }
+    }
+}
+
+fn build_chain_identity_private_witness(block_hash: &[u8; 32]) -> Vec<EF> {
+    let mut priv_ef = Vec::new();
+    for _ in 0..12 { priv_ef.push(EF::ZERO); }
+    for limb in bytes32_to_eight_u32_fields(block_hash) { priv_ef.push(EF::from(limb)); }
+    let zeros = MAX_CHAIN_PARENTS * 18 + MAX_CHAIN_PARENTS * MAX_CHAIN_PARENTS + (MAX_CHAIN_PARENTS - 1) * 9
+        + MAX_HEADER_PREIMAGE_BYTES / 2 + MAX_HEADER_PREIMAGE_BYTES + 1
+        + MAX_CHAIN_PARENTS + MAX_CHAIN_PARENTS * DAG_ACCUMULATOR_DEPTH * 4 + DAG_ACCUMULATOR_DEPTH * 4
+        + MAX_PARENTS_BY_LEVEL_WORDS * 4 + 6;
+    priv_ef.resize(priv_ef.len() + zeros, EF::ZERO);
+    priv_ef
+}
+
+pub struct ChainHeaderStepProver {
+    circuit: Circuit<EF>,
+    prepared: PreparedCircuitProver<RecursionConfig>,
+}
+
+pub struct ChainHeaderStepProof {
+    pub proof: BatchStarkProof<RecursionConfig>,
+    pub statement: RecursiveChainStatement,
+    pub daa_score: u64,
+    pub verifier: CircuitVerifier<RecursionConfig>,
+}
+
+impl ChainHeaderStepProof {
+    pub fn to_base_fields(&self) -> [F; HEADER_STEP_STATEMENT_LEN] {
+        let base = self.statement.to_base_fields();
+        let mut out = [F::ZERO; HEADER_STEP_STATEMENT_LEN];
+        out[..CHAIN_STATEMENT_LEN].copy_from_slice(&base);
+        out[CHAIN_STATEMENT_LEN] = F::from_u64(self.daa_score & 0xffff_ffff);
+        out[CHAIN_STATEMENT_LEN + 1] = F::from_u64(self.daa_score >> 32);
+        out
+    }
+}
+
+impl ChainHeaderStepProver {
+    pub fn new() -> Result<Self, String> {
+        let (circuit, prepared) = build_chain_step_circuit(true)?;
+        Ok(Self { circuit, prepared })
     }
 
-    /// Prove a zero-step identity transition at an established chain endpoint.
-    ///
-    /// This uses exactly the same prepared circuit and verifier as `prove_step`.
-    /// It is intended for fixed-height recursive padding, not as a block proof.
-    pub fn prove_identity(&self, order_tag: u8, block_hash: [u8; 32], link: [u8; 32], depth: u32) -> Result<ChainProofNode, String> {
+    pub fn verifier(&self) -> CircuitVerifier<RecursionConfig> {
+        self.prepared.verifier()
+    }
+
+    pub fn prove_step(&self, w: &ChainStepWitness) -> Result<ChainHeaderStepProof, String> {
+        let (stmt, mut pub_ef, priv_ef, header_daa) = build_chain_step_witness_inputs(w)?;
+        pub_ef.push(EF::from(F::from_u64(header_daa & 0xffff_ffff)));
+        pub_ef.push(EF::from(F::from_u64(header_daa >> 32)));
+        let mut runner = self.circuit.runner();
+        runner.set_public_inputs(&pub_ef).map_err(|e| format!("set header step pub: {e:?}"))?;
+        runner.set_private_inputs(&priv_ef).map_err(|e| format!("set header step priv: {e:?}"))?;
+        let traces = runner.run_with_diagnostics().map_err(|e| format!("run header step witness:\n{e}"))?;
+        let proof = self.prepared.prove(&traces).map_err(|e| format!("prove header step: {e:?}"))?;
+        Ok(ChainHeaderStepProof { proof, statement: stmt, daa_score: header_daa, verifier: self.verifier() })
+    }
+
+    pub fn prove_identity(&self, order_tag: u8, block_hash: [u8; 32], link: [u8; 32], depth: u32, state_root: [u8; 32], daa_score: u64) -> Result<ChainHeaderStepProof, String> {
         let statement = RecursiveChainStatement {
-            order_tag,
-            block_hash_start: Some(block_hash),
-            link_start: Some(link),
-            depth_start: depth,
-            block_hash_end: block_hash,
-            link_end: link,
-            depth_end: depth,
-            step_count: 0,
+            order_tag, block_hash_start: Some(block_hash), link_start: Some(link), depth_start: depth,
+            state_root_start: state_root, block_hash_end: block_hash, link_end: link, depth_end: depth,
+            state_root_end: state_root, step_count: 0,
         };
-
         statement.validate_canonical()?;
-
-        let pub_ef: Vec<EF> = statement.to_base_fields().into_iter().map(EF::from).collect();
-
-        let mut priv_ef: Vec<EF> = Vec::with_capacity(4 + 16 + MAX_CHAIN_PARENTS * 26 + MAX_CHAIN_PARENTS * MAX_CHAIN_PARENTS + (MAX_CHAIN_PARENTS - 1) * 9);
-
-        // active, has_prev, n_parents, depth_prev_minus_1
-        for _ in 0..4 {
-            priv_ef.push(EF::ZERO);
-        }
-
-        // Previous block hash witness: unused by identity leaves.
-        for _ in 0..8 {
-            priv_ef.push(EF::ZERO);
-        }
-
-        // Current block hash witness: bound to the unchanged public endpoint.
-        for limb in bytes32_to_eight_u32_fields(&block_hash) {
-            priv_ef.push(EF::from(limb));
-        }
-
-        // Parent link slots, paired parent block-hash slots, and header permutation map.
-        for _ in 0..(MAX_CHAIN_PARENTS * 8) {
-            priv_ef.push(EF::ZERO);
-        }
-        for _ in 0..(MAX_CHAIN_PARENTS * 8) {
-            priv_ef.push(EF::ZERO);
-        }
-        for _ in 0..(MAX_CHAIN_PARENTS * MAX_CHAIN_PARENTS) {
-            priv_ef.push(EF::ZERO);
-        }
-
-        // Parent-active flags.
-        for _ in 0..MAX_CHAIN_PARENTS {
-            priv_ef.push(EF::ZERO);
-        }
-
-        // Parent-selected flags.
-        for _ in 0..MAX_CHAIN_PARENTS {
-            priv_ef.push(EF::ZERO);
-        }
-
-        // Lexicographic difference selectors.
-        for _ in 0..((MAX_CHAIN_PARENTS - 1) * 8) {
-            priv_ef.push(EF::ZERO);
-        }
-
-        // Lexicographic difference witnesses.
-        for _ in 0..(MAX_CHAIN_PARENTS - 1) {
-            priv_ef.push(EF::ZERO);
-        }
-
-        // Identity rows do not authenticate a block header. The SHA3 relation is
-        // gated by `active == 0`; supply the canonical all-zero inactive payload.
-        for _ in 0..(MAX_HEADER_PREIMAGE_BYTES / 2) {
-            priv_ef.push(EF::ZERO);
-        }
-        for _ in 0..MAX_HEADER_PREIMAGE_BYTES {
-            priv_ef.push(EF::ZERO);
-        }
-        priv_ef.push(EF::ZERO);
-
-        // DAG mode is derived from public tag (identity tag 0 here), so all
-        // reserved parent membership and append-path witnesses are canonical zero.
-        for _ in 0..MAX_CHAIN_PARENTS { priv_ef.push(EF::ZERO); }
-        for _ in 0..(MAX_CHAIN_PARENTS * DAG_ACCUMULATOR_DEPTH * 4) { priv_ef.push(EF::ZERO); }
-        for _ in 0..(DAG_ACCUMULATOR_DEPTH * 4) { priv_ef.push(EF::ZERO); }
-
+        let mut pub_ef: Vec<EF> = statement.to_base_fields().into_iter().map(EF::from).collect();
+        pub_ef.push(EF::from(F::from_u64(daa_score & 0xffff_ffff)));
+        pub_ef.push(EF::from(F::from_u64(daa_score >> 32)));
+        let priv_ef = build_chain_identity_private_witness(&block_hash);
         let mut runner = self.circuit.runner();
-        runner.set_public_inputs(&pub_ef).map_err(|e| format!("set identity public inputs: {e:?}"))?;
-        runner.set_private_inputs(&priv_ef).map_err(|e| format!("set identity private inputs: {e:?}"))?;
+        runner.set_public_inputs(&pub_ef).map_err(|e| format!("set header id pub: {e:?}"))?;
+        runner.set_private_inputs(&priv_ef).map_err(|e| format!("set header id priv: {e:?}"))?;
+        let traces = runner.run().map_err(|e| format!("run header id witness: {e:?}"))?;
+        let proof = self.prepared.prove(&traces).map_err(|e| format!("prove header id: {e:?}"))?;
+        Ok(ChainHeaderStepProof { proof, statement, daa_score, verifier: self.verifier() })
+    }
+}
 
-        let traces = runner.run().map_err(|e| format!("run identity chain witness: {e:?}"))?;
+pub struct UnifiedBlockProver {
+    pub header_prover: ChainHeaderStepProver,
+}
 
-        let proof = self.prepared.prove(&traces).map_err(|e| format!("prove identity chain leaf: {e:?}"))?;
-
-        Ok(ChainProofNode { proof, statement, verifier: self.verifier() })
+impl UnifiedBlockProver {
+    pub fn new() -> Result<Self, String> {
+        Ok(Self { header_prover: ChainHeaderStepProver::new()? })
     }
 
-    /// Build an identity segment at a fixed recursive level.
-    ///
-    /// Level 0 is one identity leaf.
-    /// Level 1 is two recursively composed identity leaves.
-    /// Level L represents a zero-transition segment with verifier level L.
-    ///
-    /// The endpoint and real chain step count remain unchanged.
-    pub fn prove_identity_segment(
+    /// Recursively bind an authenticated `ChainHeaderStepProof` (39 fields) and a constant-shape
+    /// `BlockStateProofNode` (21 fields) into one standard 37-field V32 `ChainProofNode`.
+    pub fn bind_header_and_state(
+        header_proof: &ChainHeaderStepProof,
+        state_node: &crate::account_state_circuit::BlockStateProofNode,
+    ) -> Result<ChainProofNode, String> {
+        header_proof.statement.validate_canonical()?;
+        state_node.verify()?;
+        if header_proof.statement.state_root_start != state_node.statement.old_root {
+            return Err("unified bind: chain state_root_start != block state old_root".into());
+        }
+        if header_proof.statement.state_root_end != state_node.statement.new_root {
+            return Err("unified bind: chain state_root_end != block state new_root".into());
+        }
+        if state_node.statement.escrow_start != 0 || state_node.statement.escrow_end != 0 {
+            return Err("unified bind: non-zero escrow boundary".into());
+        }
+        if state_node.statement.coinbase_start != 0 {
+            return Err("unified bind: non-zero coinbase_start".into());
+        }
+        if header_proof.daa_score != state_node.statement.daa_score {
+            return Err("unified bind: header daa_score != block state daa_score".into());
+        }
+        if header_proof.statement.step_count == 0 && state_node.statement.step_count != 0 {
+            return Err("unified bind: identity chain step cannot carry state steps".into());
+        }
+        if header_proof.statement.step_count > 0 && header_proof.statement.depth_start == 0 && state_node.statement.step_count != 0 {
+            return Err("unified bind: genesis block must have 0 state steps".into());
+        }
+
+        let output_config = build_chain_recursion_config()?;
+        let backend = FriRecursionBackend::<8, 4, _>::new(Poseidon2Config::GOLDILOCKS_D2_W8).for_extension_degree::<2>();
+        let left_stmt = header_proof.to_base_fields();
+        let right_stmt = state_node.statement.to_base_fields();
+
+        let owner = TrustedPreparedAggregation::<RecursionConfig, RecursionConfig, BatchOnly, BatchOnly, _, 2>::new_custom_composition(
+            TrustedPreparedSource::BatchStark { verifier: header_proof.verifier.clone(), proof: &header_proof.proof, statement: &left_stmt },
+            TrustedPreparedSource::BatchStark { verifier: state_node.verifier.clone(), proof: &state_node.proof, statement: &right_stmt },
+            output_config,
+            backend,
+            ProveNextLayerParams::default(),
+            p3_circuit::StatementSchema::try_new(vec![p3_circuit::StatementField::Base; CHAIN_STATEMENT_LEN]).map_err(|e| format!("unified statement schema: {e:?}"))?,
+            |builder: &mut CircuitBuilder<EF>, left_pis: &[ExprId], right_pis: &[ExprId]| {
+                let one = builder.define_const(EF::ONE);
+                for k in 0..4 {
+                    let d_start = builder.sub(left_pis[14 + k], right_pis[k]);
+                    builder.assert_zero(d_start);
+                    let d_end = builder.sub(left_pis[32 + k], right_pis[10 + k]);
+                    builder.assert_zero(d_end);
+                }
+                // Escrow balanced (0 -> 0) and coinbase_start == 0.
+                // Route through ALU `x + x = 0` so Public inputs never DSU-merge with Const(0)
+                // (merging Public with Const double-emits on the WitnessChecks bus).
+                for &idx in &[4usize, 5, 14, 15, 6, 7] {
+                    let twice = builder.add(right_pis[idx], right_pis[idx]);
+                    builder.assert_zero(twice);
+                }
+                // Authenticated header.daa_score == state.daa_score (DAA O(1) assert wire)
+                let d_daa_lo = builder.sub(left_pis[37], right_pis[8]);
+                builder.assert_zero(d_daa_lo);
+                let d_daa_hi = builder.sub(left_pis[38], right_pis[9]);
+                builder.assert_zero(d_daa_hi);
+                // Identity chain step (step_count == 0) cannot carry state steps
+                let is_id = builder.sub(one, left_pis[36]);
+                let id_steps = builder.mul(is_id, right_pis[20]);
+                builder.assert_zero(id_steps);
+                Ok(left_pis[..CHAIN_STATEMENT_LEN].to_vec())
+            },
+        )
+        .map_err(|e| format!("prepare unified block composition: {e:?}"))?;
+
+        let output = owner
+            .prove(
+                TrustedPreparedInput::BatchStark { proof: &header_proof.proof, statement: &left_stmt },
+                TrustedPreparedInput::BatchStark { proof: &state_node.proof, statement: &right_stmt },
+            )
+            .map_err(|e| format!("prove unified block composition: {e:?}"))?;
+
+        let node = ChainProofNode { proof: output.0, statement: header_proof.statement.clone(), verifier: owner.verifier() };
+        node.verify()?;
+        Ok(node)
+    }
+
+    pub fn prove_unified_block(
+        &self,
+        w: &ChainStepWitness,
+        state_node: &crate::account_state_circuit::BlockStateProofNode,
+    ) -> Result<ChainProofNode, String> {
+        let header_proof = self.header_prover.prove_step(w)?;
+        Self::bind_header_and_state(&header_proof, state_node)
+    }
+
+    pub fn prove_unified_identity(
         &self,
         order_tag: u8,
         block_hash: [u8; 32],
         link: [u8; 32],
         depth: u32,
-        level: u8,
+        state_root: [u8; 32],
+        acct_prover: &crate::account_state_circuit::AccountTransitionProver,
+        did_prover: &crate::did_state_circuit::DidTransitionProver,
+        acct_height: usize,
+        did_height: usize,
     ) -> Result<ChainProofNode, String> {
-        if level as usize >= CHAIN_FRONTIER_LEVELS {
-            return Err(format!("identity segment level {} exceeds maximum supported level {}", level, CHAIN_FRONTIER_LEVELS - 1));
-        }
-
-        let mut node = self.prove_identity(order_tag, block_hash, link, depth)?;
-
-        for current_level in 0..level {
-            node = compose_two_chain_nodes(&node, &node)
-                .map_err(|error| format!("compose identity segment at level {}: {}", current_level + 1, error))?;
-        }
-
-        node.statement.validate_canonical()?;
-        Ok(node)
+        let header_id = self.header_prover.prove_identity(order_tag, block_hash, link, depth, state_root, 0)?;
+        let state_id = crate::did_state_circuit::compose_block_state_fixed_height(
+            acct_prover, did_prover, vec![], vec![], acct_height, did_height, state_root, 0,
+        )?;
+        Self::bind_header_and_state(&header_id, &state_id)
     }
 }
 
@@ -2605,6 +3079,7 @@ pub fn compose_two_chain_nodes(left: &ChainProofNode, right: &ChainProofNode) ->
         || left.statement.link_end != right.statement.link_start.unwrap_or([0u8; 32])
         || right.statement.link_start.is_none()
         || left.statement.depth_end != right.statement.depth_start
+        || left.statement.state_root_end != right.statement.state_root_start
     {
         return Err("discontinuity between left.final_state and right.initial_state".into());
     }
@@ -2638,9 +3113,11 @@ pub fn compose_two_chain_nodes(left: &ChainProofNode, right: &ChainProofNode) ->
         block_hash_start: left.statement.block_hash_start,
         link_start: left.statement.link_start,
         depth_start: left.statement.depth_start,
+        state_root_start: left.statement.state_root_start,
         block_hash_end: right.statement.block_hash_end,
         link_end: right.statement.link_end,
         depth_end: right.statement.depth_end,
+        state_root_end: right.statement.state_root_end,
         step_count: checked_chain_step_count(left.statement.step_count, right.statement.step_count)?,
     };
 
@@ -2656,6 +3133,7 @@ fn check_contiguous(left: &ChainProofNode, right: &ChainProofNode) -> Result<(),
         || left.statement.link_end != right.statement.link_start.unwrap_or([0u8; 32])
         || right.statement.link_start.is_none()
         || left.statement.depth_end != right.statement.depth_start
+        || left.statement.state_root_end != right.statement.state_root_start
     {
         return Err("discontinuity between left.final_state and right.initial_state".into());
     }
@@ -2918,7 +3396,7 @@ impl ChainProofFrontier {
 
         identity_nodes.push(
             prover
-                .prove_identity(tip.order_tag, tip.block_hash_end, tip.link_end, tip.depth_end)
+                .prove_identity_with_state(tip.order_tag, tip.block_hash_end, tip.link_end, tip.depth_end, tip.state_root_end)
                 .map_err(|e| format!("prove fixed-root identity leaf: {e}"))?,
         );
 
@@ -3246,9 +3724,11 @@ pub fn fold_chain_nodes(mut nodes: Vec<ChainProofNode>) -> Result<ChainProofNode
                     block_hash_start: left.statement.block_hash_start,
                     link_start: left.statement.link_start,
                     depth_start: left.statement.depth_start,
+                    state_root_start: left.statement.state_root_start,
                     block_hash_end: right.statement.block_hash_end,
                     link_end: right.statement.link_end,
                     depth_end: right.statement.depth_end,
+                    state_root_end: right.statement.state_root_end,
                     step_count: checked_chain_step_count(left.statement.step_count, right.statement.step_count)?,
                 };
 
@@ -3487,7 +3967,7 @@ mod tests {
         }
         bytes.extend_from_slice(&seed);
         bytes.extend_from_slice(&seed);
-        bytes.extend_from_slice(&seed);
+        bytes.extend_from_slice(&[0u8; 32]);
         bytes.extend_from_slice(&7u64.to_le_bytes());
         bytes.extend_from_slice(&0x1d00ffffu32.to_le_bytes());
         bytes.extend_from_slice(&9u64.to_le_bytes());
@@ -3533,6 +4013,8 @@ mod tests {
             other_parent_hashes,
             direct_parent_hashes,
             header_preimage,
+            state_root_prev: [0u8; 32],
+            state_root_new: [0u8; 32],
             dag_auth: None,
         }
     }
@@ -3653,10 +4135,286 @@ mod tests {
             other_parent_hashes: Vec::new(),
             direct_parent_hashes,
             header_preimage,
+            state_root_prev: [0u8; 32],
+            state_root_new: [0u8; 32],
             dag_auth: None,
         };
 
         assert!(prover.prove_step(&witness).is_err(), "non-canonical selected-parent Goldilocks limb must be rejected");
+    }
+
+    fn build_header_with_state_fields(
+        seed: u8,
+        parents: &[[u8; 32]],
+        account_commitment: [u8; 32],
+        daa_score: u64,
+    ) -> Vec<u8> {
+        let mut bytes = Vec::new();
+        bytes.extend_from_slice(&0u16.to_le_bytes()); // version
+        let level_count: u64 = if parents.is_empty() { 0 } else { 1 };
+        bytes.extend_from_slice(&level_count.to_le_bytes());
+        if !parents.is_empty() {
+            bytes.extend_from_slice(&(parents.len() as u64).to_le_bytes());
+            for p in parents {
+                bytes.extend_from_slice(p);
+            }
+        }
+        // 64 bytes of earlier roots/fields
+        for _ in 0..2 {
+            bytes.extend_from_slice(&[seed; 32]);
+        }
+        // offset + 64..offset + 96: account_commitment
+        bytes.extend_from_slice(&account_commitment);
+        // offset + 96..offset + 116: 20 bytes (timestamp + bits/etc.)
+        bytes.extend_from_slice(&[seed; 20]);
+        // offset + 116..offset + 124: daa_score (u64 LE)
+        bytes.extend_from_slice(&daa_score.to_le_bytes());
+        bytes
+    }
+
+    #[test]
+    fn patch3c_unified_multiblock_v32_and_adversarial_checks() {
+        const GOLDILOCKS_MODULUS: u64 = 0xffff_ffff_0000_0001;
+        let unified = UnifiedBlockProver::new().expect("UnifiedBlockProver::new");
+        let acct_prover = crate::account_state_circuit::AccountTransitionProver::build(4, 2)
+            .expect("AccountTransitionProver::build");
+        let did_prover = crate::did_state_circuit::DidTransitionProver::build(4, 20, 64)
+            .expect("DidTransitionProver::build");
+
+        // Block 0 (genesis, depth 0 -> 1): MuHash -> EMPTY ([0u8; 32]), daa_score = 0
+        let h0 = build_header_with_state_fields(0x10, &[], [0u8; 32], 0);
+        let bh0 = block_hash_from_header_preimage(&h0);
+        let link0 = sahyadri_smt::hash_chain_link(1, &bh0, &[]);
+        let w0 = ChainStepWitness {
+            order_tag: 1,
+            block_hash: bh0,
+            block_hash_prev: None,
+            link_prev: None,
+            link_new: link0,
+            depth_prev: 0,
+            depth_new: 1,
+            other_parent_links: Vec::new(),
+            other_parent_hashes: Vec::new(),
+            direct_parent_hashes: Vec::new(),
+            header_preimage: h0,
+            state_root_prev: [0u8; 32],
+            state_root_new: [0u8; 32],
+            dag_auth: None,
+        };
+        let state0 = crate::did_state_circuit::compose_block_state_fixed_height(
+            &acct_prover,
+            &did_prover,
+            vec![],
+            vec![],
+            2,
+            2,
+            [0u8; 32],
+            0,
+        )
+        .expect("genesis state proof");
+        let u0 = unified.prove_unified_block(&w0, &state0).expect("prove genesis unified block");
+
+        // Block 1 (depth 1 -> 2): empty-tx block preserving EMPTY state_root, daa_score = 10
+        let sr1 = [0u8; 32];
+        let h1 = build_header_with_state_fields(0x20, &[bh0], sr1, 10);
+        let bh1 = block_hash_from_header_preimage(&h1);
+        let link1 = sahyadri_smt::hash_chain_link(1, &bh1, &[link0]);
+        let w1 = ChainStepWitness {
+            order_tag: 1,
+            block_hash: bh1,
+            block_hash_prev: Some(bh0),
+            link_prev: Some(link0),
+            link_new: link1,
+            depth_prev: 1,
+            depth_new: 2,
+            other_parent_links: Vec::new(),
+            other_parent_hashes: Vec::new(),
+            direct_parent_hashes: vec![bh0],
+            header_preimage: h1,
+            state_root_prev: [0u8; 32],
+            state_root_new: sr1,
+            dag_auth: None,
+        };
+        let state1 = crate::did_state_circuit::compose_block_state_fixed_height(
+            &acct_prover,
+            &did_prover,
+            vec![],
+            vec![],
+            2,
+            2,
+            sr1,
+            10,
+        )
+        .expect("block 1 state proof");
+        let u1 = unified.prove_unified_block(&w1, &state1).expect("prove block 1 unified block");
+
+        // Finalize multi-block unified chain via existing V32 ChainProofFrontierArchive
+        let mut frontier = ChainProofFrontierArchive::new();
+        frontier.append_node(&u0).expect("append u0");
+        frontier.append_node(&u1).expect("append u1");
+        let archive = frontier
+            .finalize_fixed_height_with_identity(|tip| {
+                unified.prove_unified_identity(
+                    tip.order_tag,
+                    tip.block_hash_end,
+                    tip.link_end,
+                    tip.depth_end,
+                    tip.state_root_end,
+                    &acct_prover,
+                    &did_prover,
+                    2,
+                    2,
+                )
+            })
+            .expect("finalize unified V32 archive");
+        archive.verify_self_consistency().expect("archive self consistency");
+        let pin_after_2 = archive.verifier_artifact.clone();
+        archive.verify_with_trusted_pin(&pin_after_2).expect("verify 2-block archive with pin");
+
+        // Restore frontier from persisted slot archives, append Block 2, and verify O(1) pin invariance
+        let exported_slots = frontier.slot_archives().to_vec();
+        let mut restored = ChainProofFrontierArchive::from_slot_archives(frontier.step_count(), exported_slots)
+            .expect("restore frontier from slot archives");
+        let h2 = build_header_with_state_fields(0x25, &[bh1], sr1, 20);
+        let bh2 = block_hash_from_header_preimage(&h2);
+        let link2 = sahyadri_smt::hash_chain_link(1, &bh2, &[link1]);
+        let w2 = ChainStepWitness {
+            order_tag: 1,
+            block_hash: bh2,
+            block_hash_prev: Some(bh1),
+            link_prev: Some(link1),
+            link_new: link2,
+            depth_prev: 2,
+            depth_new: 3,
+            other_parent_links: Vec::new(),
+            other_parent_hashes: Vec::new(),
+            direct_parent_hashes: vec![bh1],
+            header_preimage: h2,
+            state_root_prev: sr1,
+            state_root_new: sr1,
+            dag_auth: None,
+        };
+        let state2 = crate::did_state_circuit::compose_block_state_fixed_height(
+            &acct_prover,
+            &did_prover,
+            vec![],
+            vec![],
+            2,
+            2,
+            sr1,
+            20,
+        )
+        .expect("block 2 state proof");
+        let u2 = unified.prove_unified_block(&w2, &state2).expect("prove block 2 unified block");
+        restored.append_node(&u2).expect("append u2 to restored frontier");
+        let archive3 = restored
+            .finalize_fixed_height_with_identity(|tip| {
+                unified.prove_unified_identity(
+                    tip.order_tag,
+                    tip.block_hash_end,
+                    tip.link_end,
+                    tip.depth_end,
+                    tip.state_root_end,
+                    &acct_prover,
+                    &did_prover,
+                    2,
+                    2,
+                )
+            })
+            .expect("finalize 3-block unified V32 archive");
+        assert_eq!(
+            archive3.verifier_artifact, pin_after_2,
+            "O(1) unified V32 verifier pin must stay byte-identical across chain lengths"
+        );
+        archive3.verify_with_trusted_pin(&pin_after_2).expect("verify 3-block archive with 2-block pin");
+        println!(
+            "PATCH3C_OK verifier_pin_bytes={} blocks_2_proof_bytes={} blocks_3_proof_bytes={}",
+            pin_after_2.len(),
+            archive.wire.proof_artifact.len(),
+            archive3.wire.proof_artifact.len()
+        );
+
+        // Adversarial 1: state_root_new != header.account_commitment must be rejected
+        let mut bad_sr_w = w1.clone();
+        bad_sr_w.state_root_new[0] ^= 0x01;
+        assert!(unified.prove_unified_block(&bad_sr_w, &state1).is_err(), "mismatched state_root_new must fail");
+
+        // Adversarial 2: daa_score mismatch between header and state proof must fail
+        let hdr1 = unified.header_prover.prove_step(&w1).expect("header proof 1");
+        let state_wrong_daa = crate::did_state_circuit::compose_block_state_fixed_height(
+            &acct_prover,
+            &did_prover,
+            vec![],
+            vec![],
+            2,
+            2,
+            sr1,
+            999,
+        )
+        .expect("state proof wrong daa");
+        assert!(
+            UnifiedBlockProver::bind_header_and_state(&hdr1, &state_wrong_daa).is_err(),
+            "daa_score mismatch must fail"
+        );
+
+        // Adversarial 3: non-zero escrow_end must fail
+        let state_bad_escrow = crate::did_state_circuit::compose_block_state_fixed_height(
+            &acct_prover,
+            &did_prover,
+            vec![],
+            vec![],
+            2,
+            2,
+            sr1,
+            10,
+        )
+        .map(|mut s| {
+            s.statement.escrow_end = 1;
+            s
+        })
+        .expect("state proof bad escrow");
+        assert!(
+            UnifiedBlockProver::bind_header_and_state(&hdr1, &state_bad_escrow).is_err(),
+            "non-zero escrow_end must fail"
+        );
+
+        // Adversarial 4: non-canonical Goldilocks limb (>= p) in header.account_commitment must fail
+        let mut bad_comm = [0u8; 32];
+        bad_comm[..8].copy_from_slice(&GOLDILOCKS_MODULUS.to_le_bytes());
+        let h_noncanon = build_header_with_state_fields(0x30, &[bh1], bad_comm, 20);
+        let bh_nc = block_hash_from_header_preimage(&h_noncanon);
+        let link_nc = sahyadri_smt::hash_chain_link(1, &bh_nc, &[link1]);
+        let w_nc = ChainStepWitness {
+            order_tag: 1,
+            block_hash: bh_nc,
+            block_hash_prev: Some(bh1),
+            link_prev: Some(link1),
+            link_new: link_nc,
+            depth_prev: 2,
+            depth_new: 3,
+            other_parent_links: Vec::new(),
+            other_parent_hashes: Vec::new(),
+            direct_parent_hashes: vec![bh1],
+            header_preimage: h_noncanon,
+            state_root_prev: sr1,
+            state_root_new: bad_comm,
+            dag_auth: None,
+        };
+        let state_nc = crate::did_state_circuit::compose_block_state_fixed_height(
+            &acct_prover,
+            &did_prover,
+            vec![],
+            vec![],
+            2,
+            2,
+            bad_comm,
+            20,
+        )
+        .expect("state proof noncanon");
+        assert!(
+            unified.prove_unified_block(&w_nc, &state_nc).is_err(),
+            "non-canonical account_commitment >= p must fail"
+        );
     }
 
     #[test]
@@ -4149,6 +4907,8 @@ mod tests {
                 other_parent_hashes: direct_parent_hashes.clone(),
                 direct_parent_hashes,
                 header_preimage,
+                state_root_prev: [0u8; 32],
+                state_root_new: [0u8; 32],
                 dag_auth: Some(DagAccumulatorWitness {
                     block_link,
                     parent_paths,
