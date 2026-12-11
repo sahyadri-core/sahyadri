@@ -15,11 +15,7 @@ use super::DagSnapshot;
 ///
 /// A zero score is considered a positive vote.
 fn sign(score: i128) -> i8 {
-    if score >= 0 {
-        1
-    } else {
-        -1
-    }
+    if score >= 0 { 1 } else { -1 }
 }
 
 /// Maximum memory estimate retained by one Calculate-Rank invocation.
@@ -183,11 +179,7 @@ mod tests {
     use super::*;
 
     fn reference_sign(score: i128) -> i8 {
-        if score >= 0 {
-            1
-        } else {
-            -1
-        }
+        if score >= 0 { 1 } else { -1 }
     }
 
     // Independent strict-future traversal for the reference oracle.

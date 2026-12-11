@@ -83,6 +83,22 @@ fi
 # into BOTH verify_block_state and commit_virtual_state, so committed
 # roots and live state stay in sync across all flash outcomes.
 
+# O(1) chain-proof verification for SyncWave (optional).
+# SAHYADRI_CHAIN_VERIFIER_PIN_FILE=<file>  -> trusted verifier pin, loaded as hex
+# SAHYADRI_REQUIRE_CHAIN_PROOF=1           -> bootstrap fails without a valid proof
+if [ -n "${SAHYADRI_CHAIN_VERIFIER_PIN_FILE:-}" ]; then
+ if [ ! -s "$SAHYADRI_CHAIN_VERIFIER_PIN_FILE" ]; then
+ echo " ERROR: SAHYADRI_CHAIN_VERIFIER_PIN_FILE is missing or empty"
+ exit 1
+ fi
+ export SAHYADRI_CHAIN_VERIFIER_PIN="$(od -An -v -tx1 "$SAHYADRI_CHAIN_VERIFIER_PIN_FILE" | tr -d ' \n')"
+ echo " O(1) chain-proof verifier pin loaded from $SAHYADRI_CHAIN_VERIFIER_PIN_FILE"
+fi
+if [ "${SAHYADRI_REQUIRE_CHAIN_PROOF:-0}" = "1" ]; then
+ export SAHYADRI_REQUIRE_CHAIN_PROOF=1
+ echo " O(1) chain proof REQUIRED for SyncWave"
+fi
+
 source "$(dirname "$0")/rpc-setup.sh" "$@"
 
 exec "$NODE_BIN" \

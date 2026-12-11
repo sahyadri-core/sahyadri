@@ -345,8 +345,9 @@ impl PruningProcessor {
                     }
                     break d;
                 }
-                Err(e) if format!("{e:?}").contains("PruningPointInsufficientDepth")
-                    && wait_start.elapsed() < std::time::Duration::from_secs(30) =>
+                Err(e)
+                    if format!("{e:?}").contains("PruningPointInsufficientDepth")
+                        && wait_start.elapsed() < std::time::Duration::from_secs(30) =>
                 {
                     std::thread::sleep(std::time::Duration::from_millis(50));
                 }

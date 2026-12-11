@@ -452,16 +452,15 @@ impl Consensus {
     fn estimate_network_hashes_per_second_impl(&self, start_hash: Hash, window_size: usize) -> ConsensusResult<u64> {
         // ASHWA_CHAIN_HASHRATE_V1: chain work / time over the last `window_size` selected-chain blocks.
         let genesis_hash = self.services.depth_manager.genesis_hash();
-        self.services
-            .ashwa_daa_engine
-            .estimate_network_hashes_per_second_from_chain(start_hash, window_size, genesis_hash)
-            .map_err(|error| match error {
+        self.services.ashwa_daa_engine.estimate_network_hashes_per_second_from_chain(start_hash, window_size, genesis_hash).map_err(
+            |error| match error {
                 crate::processes::ashwa::daa::AshwaDaaError::InsufficientDaaWindowSize(size)
                 | crate::processes::ashwa::daa::AshwaDaaError::HashrateWindowTooSmall(size) => {
                     ConsensusError::DifficultyError(DifficultyError::InsufficientWindowData(size))
                 }
                 other => panic!("unexpected Ashwa hashrate error: {other}"),
-            })
+            },
+        )
     }
 
     fn pruning_point_compact_headers(&self) -> Vec<(Hash, CompactHeaderData)> {

@@ -5,9 +5,9 @@
 
 use std::collections::BTreeSet;
 
-use super::k_coloring::{k_coloring, ContextualKColoringRules, KColoringError, KColoringRules};
-use super::umc::{umc_vote_with_cache, UmcFutureCache, DEFAULT_UMC_FUTURE_CACHE_BYTES};
 use super::DagSnapshot;
+use super::k_coloring::{ContextualKColoringRules, KColoringError, KColoringRules, k_coloring};
+use super::umc::{DEFAULT_UMC_FUTURE_CACHE_BYTES, UmcFutureCache, umc_vote_with_cache};
 
 /// Additional context required by Calculate-Rank.
 pub trait RankRules<H: Copy + Ord>: KColoringRules<H> {
@@ -151,7 +151,7 @@ where
 
 #[cfg(test)]
 mod tests {
-    use super::super::order_dag::{order_dag, OrderDagDecisions};
+    use super::super::order_dag::{OrderDagDecisions, order_dag};
     use super::super::umc::umc_vote;
     use super::*;
     use std::cmp::Ordering;
@@ -217,11 +217,7 @@ mod tests {
     }
 
     fn reference_sign(score: i128) -> i8 {
-        if score >= 0 {
-            1
-        } else {
-            -1
-        }
+        if score >= 0 { 1 } else { -1 }
     }
 
     fn reference_rank_deficit(k: usize) -> usize {

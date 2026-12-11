@@ -121,14 +121,10 @@ impl TestConsensus {
 
         // Use the exact direct-parent set serialized in the header.
         // Validation reconstructs Ashwa candidate metadata from this set.
-        let canonical_direct_parents =
-            header.direct_parents().iter().copied().collect::<Vec<_>>();
+        let canonical_direct_parents = header.direct_parents().iter().copied().collect::<Vec<_>>();
 
-        let (ashwa_chain_parent, ordered_mergeset, metrics) = self
-            .consensus
-            .virtual_processor
-            .ashwa_candidate_context(&canonical_direct_parents)
-            .unwrap();
+        let (ashwa_chain_parent, ordered_mergeset, metrics) =
+            self.consensus.virtual_processor.ashwa_candidate_context(&canonical_direct_parents).unwrap();
 
         let candidate = crate::processes::ashwa::daa::AshwaDaaCandidate {
             hash,
@@ -309,15 +305,17 @@ impl TestConsensus {
     /// ordering and metrics derived from its original direct-parent set.
     pub fn assert_ashwa_metadata_matches_candidate(&self, hash: Hash, parents: &[Hash]) {
         use crate::model::stores::{
-            ashwa_consensus::AshwaConsensusStoreReader,
-            ashwa_metrics::AshwaMetricsStoreReader,
+            ashwa_consensus::AshwaConsensusStoreReader, ashwa_metrics::AshwaMetricsStoreReader,
             ashwa_ordered_mergeset::AshwaOrderedMergesetStoreReader,
         };
 
         let (expected_chain_parent, expected_ordered_mergeset, _) =
             self.consensus.virtual_processor.ashwa_candidate_context(parents).unwrap();
 
-        let stored_consensus = self.consensus.storage.ashwa_consensus_store
+        let stored_consensus = self
+            .consensus
+            .storage
+            .ashwa_consensus_store
             .get_data(hash)
             .unwrap_or_else(|error| panic!("Missing Ashwa consensus metadata for {hash}: {error:?}"));
 
@@ -327,7 +325,10 @@ impl TestConsensus {
             "Persisted Ashwa chain-parent differs from canonical candidate result for {hash}"
         );
 
-        let stored_ordered_mergeset = self.consensus.storage.ashwa_ordered_mergeset_store
+        let stored_ordered_mergeset = self
+            .consensus
+            .storage
+            .ashwa_ordered_mergeset_store
             .get_ordered_mergeset(hash)
             .unwrap_or_else(|error| panic!("Missing Ashwa ORDER-DAG mergeset for {hash}: {error:?}"));
 
@@ -337,23 +338,27 @@ impl TestConsensus {
             "Persisted Ashwa ORDER-DAG mergeset differs from canonical candidate result for {hash}"
         );
 
-        let stored_metrics = self.consensus.storage.ashwa_metrics_store
+        let stored_metrics = self
+            .consensus
+            .storage
+            .ashwa_metrics_store
             .get_metrics(hash)
             .unwrap_or_else(|error| panic!("Missing Ashwa metrics for {hash}: {error:?}"));
 
-        let header = self.consensus.storage.headers_store
+        let header = self
+            .consensus
+            .storage
+            .headers_store
             .get_header(hash)
             .unwrap_or_else(|error| panic!("Missing header while checking Ashwa metrics for {hash}: {error:?}"));
 
         assert_eq!(
-            stored_metrics.dag_score,
-            header.blue_score,
+            stored_metrics.dag_score, header.blue_score,
             "Persisted Ashwa DAG score does not match header blue_score for {hash}"
         );
 
         assert_eq!(
-            stored_metrics.cumulative_work,
-            header.blue_work,
+            stored_metrics.cumulative_work, header.blue_work,
             "Persisted Ashwa cumulative work does not match header blue_work for {hash}"
         );
     }

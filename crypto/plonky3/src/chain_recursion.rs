@@ -12,11 +12,10 @@
 //!   `[order_tag, block_hash[0..8], link[0..4], depth]`
 //! The public statement is 29 Goldilocks base elements (start state, end state, step_count).
 
-use p3_circuit::ops::{GoldilocksD2Width8, Poseidon2Config, Poseidon2PermCall, generate_poseidon2_trace, generate_recompose_trace};
+use p3_circuit::ops::{generate_poseidon2_trace, generate_recompose_trace, GoldilocksD2Width8, Poseidon2Config, Poseidon2PermCall};
 use p3_circuit::{Circuit, CircuitBuilder, ExprId, StateTransitionLayout, StatementExport};
 use p3_circuit_prover::batch_stark_prover::{
-    poseidon2_air_builders_for_configs, recompose_air_builders,
-    KeccakF1600AirBuilder, KeccakF1600Preprocessor, KeccakF1600Prover,
+    poseidon2_air_builders_for_configs, recompose_air_builders, KeccakF1600AirBuilder, KeccakF1600Preprocessor, KeccakF1600Prover,
 };
 use p3_circuit_prover::common::{NpoAirBuilder, NpoPreprocessor};
 use p3_circuit_prover::{
@@ -25,16 +24,16 @@ use p3_circuit_prover::{
 };
 use p3_field::Field;
 use p3_field::{BasedVectorSpace, PrimeCharacteristicRing, PrimeField64};
-use p3_symmetric::Permutation;
 use p3_recursion::artifact::{
     ArtifactLimits, CanonicalStatement, ExpectedVerifierArtifact, PortableArtifactExport, PortableArtifactImport, PortableVerifier,
     TypedArtifactVerifier,
 };
-use p3_recursion::builtin_config::{FriConfigV1, SuiteIdV1, fixed_goldilocks_poseidon2_8, goldilocks_d2_poseidon2_binary};
+use p3_recursion::builtin_config::{fixed_goldilocks_poseidon2_8, goldilocks_d2_poseidon2_binary, FriConfigV1, SuiteIdV1};
 use p3_recursion::{
     BatchOnly, FriRecursionBackend, ProveNextLayerParams, TrustedPreparedAggregation, TrustedPreparedInput, TrustedPreparedSource,
     VerifierLimits,
 };
+use p3_symmetric::Permutation;
 
 use serde::{Deserialize, Serialize};
 use sha3::{Digest, Sha3_256};
@@ -104,10 +103,8 @@ pub struct DagAccumulatorWitness {
 
 /// `BlockHash::new()` absorbs SHA3-256("BlockHash") before the canonical header.
 pub const BLOCK_HASH_DOMAIN_PREFIX: [u8; 32] = [
-    0x40, 0xe2, 0xc9, 0xf7, 0xb9, 0xfe, 0x2e, 0x1c,
-    0xd9, 0x50, 0x1e, 0x57, 0xcc, 0x64, 0xb7, 0xaa,
-    0xd8, 0xf7, 0xc3, 0xe2, 0x41, 0x36, 0x01, 0x4c,
-    0xfc, 0x33, 0x19, 0xb4, 0x7e, 0x44, 0xb4, 0xdf,
+    0x40, 0xe2, 0xc9, 0xf7, 0xb9, 0xfe, 0x2e, 0x1c, 0xd9, 0x50, 0x1e, 0x57, 0xcc, 0x64, 0xb7, 0xaa, 0xd8, 0xf7, 0xc3, 0xe2, 0x41,
+    0x36, 0x01, 0x4c, 0xfc, 0x33, 0x19, 0xb4, 0x7e, 0x44, 0xb4, 0xdf,
 ];
 
 /// Compute the exact native BlockHash over a canonical serialized header preimage.
@@ -235,12 +232,7 @@ pub fn dag_accumulator_empty_leaf() -> [u8; 32] {
 pub fn dag_accumulator_node_hash(level: usize, left: &[u8; 32], right: &[u8; 32]) -> [u8; 32] {
     let l = bytes32_to_four_fields(left);
     let r = bytes32_to_four_fields(right);
-    let chunks = [
-        DAG_HASH_DOMAIN.map(F::from_u64),
-        [F::from_u64(DAG_NODE_TAG), F::from_u64(level as u64), F::ZERO, F::ZERO],
-        l,
-        r,
-    ];
+    let chunks = [DAG_HASH_DOMAIN.map(F::from_u64), [F::from_u64(DAG_NODE_TAG), F::from_u64(level as u64), F::ZERO, F::ZERO], l, r];
     dag_digest_to_bytes(dag_poseidon2_sponge(&chunks))
 }
 
@@ -264,16 +256,9 @@ pub fn dag_accumulator_empty_root() -> [u8; 32] {
 }
 
 /// Compute a 32-level sparse Merkle root for a leaf at `index`.
-pub fn dag_accumulator_root_from_path(
-    mut leaf: [u8; 32],
-    index: u32,
-    siblings: &[[u8; 32]],
-) -> Result<[u8; 32], String> {
+pub fn dag_accumulator_root_from_path(mut leaf: [u8; 32], index: u32, siblings: &[[u8; 32]]) -> Result<[u8; 32], String> {
     if siblings.len() != DAG_ACCUMULATOR_DEPTH {
-        return Err(format!(
-            "DAG accumulator path must have {} siblings, got {}",
-            DAG_ACCUMULATOR_DEPTH, siblings.len()
-        ));
+        return Err(format!("DAG accumulator path must have {} siblings, got {}", DAG_ACCUMULATOR_DEPTH, siblings.len()));
     }
     for (level, sibling) in siblings.iter().enumerate() {
         leaf = if ((index >> level) & 1) == 0 {
@@ -312,12 +297,14 @@ fn dag_accumulator_leaf_hash_circuit(
     if block_hash_limbs.len() != 8 || link_fields.len() != 4 {
         return Err("DAG leaf hash requires eight block-hash limbs and four link fields".into());
     }
-    let domain0 = builder.define_const(EF::from_basis_coefficients_slice(&[
-        F::from_u64(DAG_HASH_DOMAIN[0]), F::from_u64(DAG_HASH_DOMAIN[1]),
-    ]).expect("Goldilocks quadratic extension"));
-    let domain1 = builder.define_const(EF::from_basis_coefficients_slice(&[
-        F::from_u64(DAG_HASH_DOMAIN[2]), F::from_u64(DAG_HASH_DOMAIN[3]),
-    ]).expect("Goldilocks quadratic extension"));
+    let domain0 = builder.define_const(
+        EF::from_basis_coefficients_slice(&[F::from_u64(DAG_HASH_DOMAIN[0]), F::from_u64(DAG_HASH_DOMAIN[1])])
+            .expect("Goldilocks quadratic extension"),
+    );
+    let domain1 = builder.define_const(
+        EF::from_basis_coefficients_slice(&[F::from_u64(DAG_HASH_DOMAIN[2]), F::from_u64(DAG_HASH_DOMAIN[3])])
+            .expect("Goldilocks quadratic extension"),
+    );
     let _ = poseidon2_absorb_two_ef(builder, domain0, domain1, true)?;
 
     let tag = builder.define_const(EF::from(F::from_u64(DAG_BLOCK_LEAF_TAG)));
@@ -332,9 +319,11 @@ fn dag_accumulator_leaf_hash_circuit(
     let bh3 = pack_pair(builder, block_hash_limbs[6], block_hash_limbs[7], true)?;
     let _ = poseidon2_absorb_two_ef(builder, bh2, bh3, false)?;
 
-    let link0 = builder.recompose_base_coeffs_to_ext_via_alu::<F>(&[link_fields[0], link_fields[1]])
+    let link0 = builder
+        .recompose_base_coeffs_to_ext_via_alu::<F>(&[link_fields[0], link_fields[1]])
         .map_err(|e| format!("DAG leaf link recompose 0: {e:?}"))?;
-    let link1 = builder.recompose_base_coeffs_to_ext_via_alu::<F>(&[link_fields[2], link_fields[3]])
+    let link1 = builder
+        .recompose_base_coeffs_to_ext_via_alu::<F>(&[link_fields[2], link_fields[3]])
         .map_err(|e| format!("DAG leaf link recompose 1: {e:?}"))?;
     poseidon2_absorb_two_ef(builder, link0, link1, false)
 }
@@ -347,12 +336,14 @@ fn dag_accumulator_node_hash_circuit(
     right0: ExprId,
     right1: ExprId,
 ) -> Result<(ExprId, ExprId), String> {
-    let domain0 = builder.define_const(EF::from_basis_coefficients_slice(&[
-        F::from_u64(DAG_HASH_DOMAIN[0]), F::from_u64(DAG_HASH_DOMAIN[1]),
-    ]).expect("Goldilocks quadratic extension"));
-    let domain1 = builder.define_const(EF::from_basis_coefficients_slice(&[
-        F::from_u64(DAG_HASH_DOMAIN[2]), F::from_u64(DAG_HASH_DOMAIN[3]),
-    ]).expect("Goldilocks quadratic extension"));
+    let domain0 = builder.define_const(
+        EF::from_basis_coefficients_slice(&[F::from_u64(DAG_HASH_DOMAIN[0]), F::from_u64(DAG_HASH_DOMAIN[1])])
+            .expect("Goldilocks quadratic extension"),
+    );
+    let domain1 = builder.define_const(
+        EF::from_basis_coefficients_slice(&[F::from_u64(DAG_HASH_DOMAIN[2]), F::from_u64(DAG_HASH_DOMAIN[3])])
+            .expect("Goldilocks quadratic extension"),
+    );
     let _ = poseidon2_absorb_two_ef(builder, domain0, domain1, true)?;
 
     let tag = builder.define_const(EF::from(F::from_u64(DAG_NODE_TAG)));
@@ -369,12 +360,14 @@ fn dag_accumulator_node_hash_circuit(
 }
 
 fn dag_accumulator_empty_leaf_circuit(builder: &mut CircuitBuilder<EF>) -> Result<(ExprId, ExprId), String> {
-    let domain0 = builder.define_const(EF::from_basis_coefficients_slice(&[
-        F::from_u64(DAG_HASH_DOMAIN[0]), F::from_u64(DAG_HASH_DOMAIN[1]),
-    ]).expect("Goldilocks quadratic extension"));
-    let domain1 = builder.define_const(EF::from_basis_coefficients_slice(&[
-        F::from_u64(DAG_HASH_DOMAIN[2]), F::from_u64(DAG_HASH_DOMAIN[3]),
-    ]).expect("Goldilocks quadratic extension"));
+    let domain0 = builder.define_const(
+        EF::from_basis_coefficients_slice(&[F::from_u64(DAG_HASH_DOMAIN[0]), F::from_u64(DAG_HASH_DOMAIN[1])])
+            .expect("Goldilocks quadratic extension"),
+    );
+    let domain1 = builder.define_const(
+        EF::from_basis_coefficients_slice(&[F::from_u64(DAG_HASH_DOMAIN[2]), F::from_u64(DAG_HASH_DOMAIN[3])])
+            .expect("Goldilocks quadratic extension"),
+    );
     let _ = poseidon2_absorb_two_ef(builder, domain0, domain1, true)?;
     let tag = builder.define_const(EF::from(F::from_u64(DAG_EMPTY_LEAF_TAG)));
     let zero = builder.define_const(EF::ZERO);
@@ -431,17 +424,41 @@ impl RecursiveChainStatement {
 
         [
             tag,
-            start_hash[0], start_hash[1], start_hash[2], start_hash[3],
-            start_hash[4], start_hash[5], start_hash[6], start_hash[7],
-            start_link[0], start_link[1], start_link[2], start_link[3],
+            start_hash[0],
+            start_hash[1],
+            start_hash[2],
+            start_hash[3],
+            start_hash[4],
+            start_hash[5],
+            start_hash[6],
+            start_hash[7],
+            start_link[0],
+            start_link[1],
+            start_link[2],
+            start_link[3],
             F::from_u64(self.depth_start as u64),
-            start_state[0], start_state[1], start_state[2], start_state[3],
+            start_state[0],
+            start_state[1],
+            start_state[2],
+            start_state[3],
             tag,
-            end_hash[0], end_hash[1], end_hash[2], end_hash[3],
-            end_hash[4], end_hash[5], end_hash[6], end_hash[7],
-            end_link[0], end_link[1], end_link[2], end_link[3],
+            end_hash[0],
+            end_hash[1],
+            end_hash[2],
+            end_hash[3],
+            end_hash[4],
+            end_hash[5],
+            end_hash[6],
+            end_hash[7],
+            end_link[0],
+            end_link[1],
+            end_link[2],
+            end_link[3],
             F::from_u64(self.depth_end as u64),
-            end_state[0], end_state[1], end_state[2], end_state[3],
+            end_state[0],
+            end_state[1],
+            end_state[2],
+            end_state[3],
             F::from_u64(self.step_count as u64),
         ]
     }
@@ -468,8 +485,8 @@ impl RecursiveChainStatement {
                     return Err("DAG accumulator identity statement changed its endpoint".into());
                 }
             } else {
-                let expected_depth = self.depth_start.checked_add(self.step_count)
-                    .ok_or_else(|| "DAG accumulator count overflow".to_string())?;
+                let expected_depth =
+                    self.depth_start.checked_add(self.step_count).ok_or_else(|| "DAG accumulator count overflow".to_string())?;
                 if self.depth_end != expected_depth {
                     return Err("DAG accumulator depth/step_count mismatch".into());
                 }
@@ -661,7 +678,38 @@ impl ChainProofArchive {
     pub fn verify_with_trusted_pin(&self, trusted_verifier_pin: &[u8]) -> Result<(), String> {
         self.validate_envelope()?;
         if self.verifier_artifact.as_slice() != trusted_verifier_pin {
-            return Err("archive verifier artifact does not match the independently trusted pin".into());
+            let first_diff = self
+                .verifier_artifact
+                .iter()
+                .zip(trusted_verifier_pin.iter())
+                .position(|(archive_byte, pin_byte)| archive_byte != pin_byte);
+
+            let differing_bytes = self
+                .verifier_artifact
+                .iter()
+                .zip(trusted_verifier_pin.iter())
+                .filter(|pair| pair.0 != pair.1)
+                .count();
+
+            let archive_byte = first_diff
+                .and_then(|index| self.verifier_artifact.get(index))
+                .map(|byte| format!("{:02x}", byte))
+                .unwrap_or_else(|| "n/a".to_string());
+
+            let pin_byte = first_diff
+                .and_then(|index| trusted_verifier_pin.get(index))
+                .map(|byte| format!("{:02x}", byte))
+                .unwrap_or_else(|| "n/a".to_string());
+
+            return Err(format!(
+                "archive verifier artifact does not match the independently trusted pin: archive_bytes={} trusted_pin_bytes={} first_diff_index={:?} archive_byte={} trusted_pin_byte={} differing_common_bytes={}",
+                self.verifier_artifact.len(),
+                trusted_verifier_pin.len(),
+                first_diff,
+                archive_byte,
+                pin_byte,
+                differing_bytes,
+            ));
         }
         self.wire.verify_against_pinned(trusted_verifier_pin)
     }
@@ -738,11 +786,7 @@ pub fn verify_dag_accumulator_archive_with_pin(
     expected_accumulator_root: [u8; 32],
     expected_count: u32,
 ) -> Result<(), String> {
-    let (root, count) = verify_dag_accumulator_archive_and_extract_with_pin(
-        archive_bytes,
-        trusted_verifier_pin,
-        expected_block_hash,
-    )?;
+    let (root, count) = verify_dag_accumulator_archive_and_extract_with_pin(archive_bytes, trusted_verifier_pin, expected_block_hash)?;
     if root != expected_accumulator_root || count != expected_count {
         return Err("DAG accumulator root/count differs from caller-expected metadata".into());
     }
@@ -868,9 +912,7 @@ impl ChainProofFrontierArchive {
                         && statement.block_hash_start.is_none()
                         && statement.link_start == Some(dag_accumulator_empty_root())
                 } else {
-                    statement.depth_start == 0
-                        && statement.block_hash_start.is_none()
-                        && statement.link_start.is_none()
+                    statement.depth_start == 0 && statement.block_hash_start.is_none() && statement.link_start.is_none()
                 };
                 if !valid_start {
                     return Err("oldest frontier segment does not start at its canonical genesis boundary".into());
@@ -961,9 +1003,7 @@ impl ChainProofFrontierArchive {
                     && node.statement.block_hash_start.is_none()
                     && node.statement.link_start == Some(dag_accumulator_empty_root())
             } else {
-                node.statement.depth_start == 0
-                    && node.statement.block_hash_start.is_none()
-                    && node.statement.link_start.is_none()
+                node.statement.depth_start == 0 && node.statement.block_hash_start.is_none() && node.statement.link_start.is_none()
             };
             if !valid_start {
                 return Err("first frontier archive leaf must start at its canonical genesis boundary".into());
@@ -1084,8 +1124,7 @@ impl ChainProofFrontierArchive {
         crate::account_state_circuit::clear_state_compose_cache();
         clear_archive_compose_cache();
 
-        let identity_leaf = make_identity(&tip)
-            .map_err(|e| format!("prove V32 identity leaf: {e}"))?;
+        let identity_leaf = make_identity(&tip).map_err(|e| format!("prove V32 identity leaf: {e}"))?;
 
         // The identity leaf is now self-contained; release its preparation
         // caches before building the fixed-height identity ladder.
@@ -1157,11 +1196,8 @@ impl ChainProofFrontierArchive {
         }
 
         let statement = &root.wire.statement;
-        let expected_root_link_start = if statement.order_tag == DAG_ACCUMULATOR_ORDER_TAG {
-            Some(dag_accumulator_empty_root())
-        } else {
-            None
-        };
+        let expected_root_link_start =
+            if statement.order_tag == DAG_ACCUMULATOR_ORDER_TAG { Some(dag_accumulator_empty_root()) } else { None };
         if statement.step_count != expected_steps
             || statement.depth_start != 0
             || statement.block_hash_start.is_some()
@@ -1253,38 +1289,34 @@ fn compose_chain_proof_archives(left: &ChainProofArchive, right: &ChainProofArch
     let output_config = build_chain_recursion_config()?;
     let backend = FriRecursionBackend::<8, 4, _>::new(Poseidon2Config::GOLDILOCKS_D2_W8).for_extension_degree::<2>();
 
-
-
-    let (proof, verifier) = ARCHIVE_COMPOSE_CACHE.with(|cell| -> Result<(BatchStarkProof<RecursionConfig>, CircuitVerifier<RecursionConfig>), String> {
-        let mut cache = cell.borrow_mut();
-        let hit = cache
-            .as_ref()
-            .map(|(lk, rk, _, _)| *lk == left.verifier_artifact && *rk == right.verifier_artifact)
-            .unwrap_or(false);
-        if !hit {
-            *cache = None;
-            let owner = TrustedPreparedAggregation::<RecursionConfig, RecursionConfig, BatchOnly, BatchOnly, _, 2>::new_state_transition(
-                left_imported.as_source(),
-                right_imported.as_source(),
-                output_config,
-                backend,
-                ProveNextLayerParams::default(),
-                layout,
-            )
-            .map_err(|e| format!("prepare archived frontier composition: {e:?}"))?;
-            let verifier = owner.verifier();
-            let prove_fn: ArchivePairProver = Box::new(move |li, ri| {
-                owner
-                    .prove(li, ri)
-                    .map(|out| out.0)
-                    .map_err(|e| format!("prove archived frontier composition: {e:?}"))
-            });
-            *cache = Some((left.verifier_artifact.clone(), right.verifier_artifact.clone(), verifier, prove_fn));
-        }
-        let (_, _, verifier, prove_fn) = cache.as_ref().expect("cached archive composer");
-        let proof = prove_fn(left_imported.as_input(), right_imported.as_input())?;
-        Ok((proof, verifier.clone()))
-    })?;
+    let (proof, verifier) = ARCHIVE_COMPOSE_CACHE.with(
+        |cell| -> Result<(BatchStarkProof<RecursionConfig>, CircuitVerifier<RecursionConfig>), String> {
+            let mut cache = cell.borrow_mut();
+            let hit =
+                cache.as_ref().map(|(lk, rk, _, _)| *lk == left.verifier_artifact && *rk == right.verifier_artifact).unwrap_or(false);
+            if !hit {
+                *cache = None;
+                let owner =
+                    TrustedPreparedAggregation::<RecursionConfig, RecursionConfig, BatchOnly, BatchOnly, _, 2>::new_state_transition(
+                        left_imported.as_source(),
+                        right_imported.as_source(),
+                        output_config,
+                        backend,
+                        ProveNextLayerParams::default(),
+                        layout,
+                    )
+                    .map_err(|e| format!("prepare archived frontier composition: {e:?}"))?;
+                let verifier = owner.verifier();
+                let prove_fn: ArchivePairProver = Box::new(move |li, ri| {
+                    owner.prove(li, ri).map(|out| out.0).map_err(|e| format!("prove archived frontier composition: {e:?}"))
+                });
+                *cache = Some((left.verifier_artifact.clone(), right.verifier_artifact.clone(), verifier, prove_fn));
+            }
+            let (_, _, verifier, prove_fn) = cache.as_ref().expect("cached archive composer");
+            let proof = prove_fn(left_imported.as_input(), right_imported.as_input())?;
+            Ok((proof, verifier.clone()))
+        },
+    )?;
 
     let combined_statement = RecursiveChainStatement {
         order_tag: left.wire.statement.order_tag,
@@ -1330,7 +1362,12 @@ fn push_fixed_height_archive_segment(
 
     let expected = expected_pins.get(level).ok_or_else(|| format!("missing canonical verifier pin for V32 level {}", level))?;
     if &carry.verifier_artifact != expected {
-        return Err(format!("archive segment verifier mismatch at V32 level {} (carry={} expected={})", level, pin_tag(&carry.verifier_artifact), pin_tag(expected)));
+        return Err(format!(
+            "archive segment verifier mismatch at V32 level {} (carry={} expected={})",
+            level,
+            pin_tag(&carry.verifier_artifact),
+            pin_tag(expected)
+        ));
     }
 
     loop {
@@ -1557,876 +1594,824 @@ pub struct ChainStepProver {
 }
 
 fn build_chain_step_circuit(export_daa: bool) -> Result<(Circuit<EF>, PreparedCircuitProver<RecursionConfig>), String> {
-        let config = build_chain_recursion_config()?;
-        let mut builder = CircuitBuilder::<EF>::new();
-        builder.enable_keccak_f1600::<F>();
-        builder.enable_poseidon2_perm_width_8::<GoldilocksD2Width8, _>(
-            generate_poseidon2_trace::<EF, GoldilocksD2Width8>,
-            fixed_goldilocks_poseidon2_8(),
-        );
-        builder.enable_recompose::<F>(generate_recompose_trace::<F, EF>);
+    let config = build_chain_recursion_config()?;
+    let mut builder = CircuitBuilder::<EF>::new();
+    builder.enable_keccak_f1600::<F>();
+    builder.enable_poseidon2_perm_width_8::<GoldilocksD2Width8, _>(
+        generate_poseidon2_trace::<EF, GoldilocksD2Width8>,
+        fixed_goldilocks_poseidon2_8(),
+    );
+    builder.enable_recompose::<F>(generate_recompose_trace::<F, EF>);
 
-        // 37 public inputs: start=[tag(0), block_hash(1..9), link(9..13), depth(13), state_root(14..18)],
-        // end=[tag(18), block_hash(19..27), link(27..31), depth(31), state_root(32..36)], step_count(36).
-        // When export_daa == true, pis[37..39] export authenticated header.daa_score (lo32, hi32).
-        let stmt_len = if export_daa { HEADER_STEP_STATEMENT_LEN } else { CHAIN_STATEMENT_LEN };
-        let pis: Vec<ExprId> = (0..stmt_len).map(|_| builder.public_input()).collect();
+    // 37 public inputs: start=[tag(0), block_hash(1..9), link(9..13), depth(13), state_root(14..18)],
+    // end=[tag(18), block_hash(19..27), link(27..31), depth(31), state_root(32..36)], step_count(36).
+    // When export_daa == true, pis[37..39] export authenticated header.daa_score (lo32, hi32).
+    let stmt_len = if export_daa { HEADER_STEP_STATEMENT_LEN } else { CHAIN_STATEMENT_LEN };
+    let pis: Vec<ExprId> = (0..stmt_len).map(|_| builder.public_input()).collect();
 
-        let zero = builder.define_const(EF::ZERO);
-        let one = builder.define_const(EF::ONE);
-        let two_pow_32 = builder.define_const(EF::from(F::from_u64(1u64 << 32)));
+    let zero = builder.define_const(EF::ZERO);
+    let one = builder.define_const(EF::ONE);
+    let two_pow_32 = builder.define_const(EF::from(F::from_u64(1u64 << 32)));
 
-        // Derive DAG mode from the public tag itself (not a prover-controlled flag).
-        let tag_bits = builder.decompose_to_bits::<F>(pis[0], 8).map_err(|e| format!("order_tag bits: {e:?}"))?;
-        let mut dag_mode = tag_bits[1]; // tag 2 has bit 1 set
-        for bit in 0..8 {
-            if bit != 1 {
-                let not_bit = builder.sub(one, tag_bits[bit]);
-                dag_mode = builder.mul(dag_mode, not_bit);
-            }
+    // Derive DAG mode from the public tag itself (not a prover-controlled flag).
+    let tag_bits = builder.decompose_to_bits::<F>(pis[0], 8).map_err(|e| format!("order_tag bits: {e:?}"))?;
+    let mut dag_mode = tag_bits[1]; // tag 2 has bit 1 set
+    for bit in 0..8 {
+        if bit != 1 {
+            let not_bit = builder.sub(one, tag_bits[bit]);
+            dag_mode = builder.mul(dag_mode, not_bit);
         }
-        builder.assert_bool(dag_mode);
-        let legacy_mode = builder.sub(one, dag_mode);
+    }
+    builder.assert_bool(dag_mode);
+    let legacy_mode = builder.sub(one, dag_mode);
 
-        // The same leaf verifier accepts both:
-        // active=1: one authenticated chain transition;
-        // active=0: a zero-step identity transition.
-        let active = builder.alloc_private_input("active");
-        builder.assert_bool(active);
-        let inactive = builder.sub(one, active);
+    // The same leaf verifier accepts both:
+    // active=1: one authenticated chain transition;
+    // active=0: a zero-step identity transition.
+    let active = builder.alloc_private_input("active");
+    builder.assert_bool(active);
+    let inactive = builder.sub(one, active);
 
-        // 1. Endpoint invariants and step_count == active.
-        let tag_diff = builder.sub(pis[18], pis[0]);
-        builder.assert_zero(tag_diff);
-        builder.decompose_to_bits::<F>(pis[0], 8).map_err(|e| format!("order_tag bits: {e:?}"))?;
-        let count_diff = builder.sub(pis[36], active);
-        builder.assert_zero(count_diff);
+    // 1. Endpoint invariants and step_count == active.
+    let tag_diff = builder.sub(pis[18], pis[0]);
+    builder.assert_zero(tag_diff);
+    builder.decompose_to_bits::<F>(pis[0], 8).map_err(|e| format!("order_tag bits: {e:?}"))?;
+    let count_diff = builder.sub(pis[36], active);
+    builder.assert_zero(count_diff);
 
-        builder.decompose_to_bits::<F>(pis[13], 32).map_err(|e| format!("depth_prev bits: {e:?}"))?;
-        builder.decompose_to_bits::<F>(pis[31], 32).map_err(|e| format!("depth_new bits: {e:?}"))?;
+    builder.decompose_to_bits::<F>(pis[13], 32).map_err(|e| format!("depth_prev bits: {e:?}"))?;
+    builder.decompose_to_bits::<F>(pis[31], 32).map_err(|e| format!("depth_new bits: {e:?}"))?;
 
-        // depth_new = depth_prev + active.
-        // Thus identity transitions preserve depth exactly.
-        let expected_depth_new = builder.add(pis[13], active);
-        let depth_diff = builder.sub(pis[31], expected_depth_new);
-        builder.assert_zero(depth_diff);
+    // depth_new = depth_prev + active.
+    // Thus identity transitions preserve depth exactly.
+    let expected_depth_new = builder.add(pis[13], active);
+    let depth_diff = builder.sub(pis[31], expected_depth_new);
+    builder.assert_zero(depth_diff);
 
-        // 2. Private witnesses
-        let has_prev = builder.alloc_private_input("has_prev");
-        let n_parents = builder.alloc_private_input("n_parents");
-        let depth_prev_minus_1 = builder.alloc_private_input("depth_prev_minus_1");
-        let prev_block_hash_limbs = builder.alloc_private_inputs(8, "prev_block_hash_limb");
-        let block_hash_limbs = builder.alloc_private_inputs(8, "block_hash_limb");
-        let parent_limbs = builder.alloc_private_inputs(MAX_CHAIN_PARENTS * 8, "parent_limb");
-        // Parent block hashes stay paired with their link commitments. The one-hot
-        // matrix maps link-sorted slots onto the serialized header parent order.
-        let parent_hash_limbs = builder.alloc_private_inputs(MAX_CHAIN_PARENTS * 8, "parent_block_hash_limb");
-        let parent_header_map = builder.alloc_private_inputs(MAX_CHAIN_PARENTS * MAX_CHAIN_PARENTS, "parent_header_map");
-        let parent_active = builder.alloc_private_inputs(MAX_CHAIN_PARENTS, "parent_active");
-        let parent_selected = builder.alloc_private_inputs(MAX_CHAIN_PARENTS, "parent_selected");
-        let parent_diff_sel = builder.alloc_private_inputs((MAX_CHAIN_PARENTS - 1) * 8, "parent_diff_sel");
-        let parent_diff_minus_1 = builder.alloc_private_inputs(MAX_CHAIN_PARENTS - 1, "parent_diff_minus_1");
+    // 2. Private witnesses
+    let has_prev = builder.alloc_private_input("has_prev");
+    let n_parents = builder.alloc_private_input("n_parents");
+    let depth_prev_minus_1 = builder.alloc_private_input("depth_prev_minus_1");
+    let prev_block_hash_limbs = builder.alloc_private_inputs(8, "prev_block_hash_limb");
+    let block_hash_limbs = builder.alloc_private_inputs(8, "block_hash_limb");
+    let parent_limbs = builder.alloc_private_inputs(MAX_CHAIN_PARENTS * 8, "parent_limb");
+    // Parent block hashes stay paired with their link commitments. The one-hot
+    // matrix maps link-sorted slots onto the serialized header parent order.
+    let parent_hash_limbs = builder.alloc_private_inputs(MAX_CHAIN_PARENTS * 8, "parent_block_hash_limb");
+    let parent_header_map = builder.alloc_private_inputs(MAX_CHAIN_PARENTS * MAX_CHAIN_PARENTS, "parent_header_map");
+    let parent_active = builder.alloc_private_inputs(MAX_CHAIN_PARENTS, "parent_active");
+    let parent_selected = builder.alloc_private_inputs(MAX_CHAIN_PARENTS, "parent_selected");
+    let parent_diff_sel = builder.alloc_private_inputs((MAX_CHAIN_PARENTS - 1) * 8, "parent_diff_sel");
+    let parent_diff_minus_1 = builder.alloc_private_inputs(MAX_CHAIN_PARENTS - 1, "parent_diff_minus_1");
 
-        // Fixed-capacity canonical header bytes. Prefix-domain bytes are constants below;
-        // only the serialized header payload and its active-prefix mask are private.
-        let header_preimage_limbs = builder.alloc_private_inputs(MAX_HEADER_PREIMAGE_BYTES / 2, "header_preimage_limb");
-        let header_preimage_active = builder.alloc_private_inputs(MAX_HEADER_PREIMAGE_BYTES, "header_preimage_active");
-        let header_preimage_len = builder.alloc_private_input("header_preimage_len");
+    // Fixed-capacity canonical header bytes. Prefix-domain bytes are constants below;
+    // only the serialized header payload and its active-prefix mask are private.
+    let header_preimage_limbs = builder.alloc_private_inputs(MAX_HEADER_PREIMAGE_BYTES / 2, "header_preimage_limb");
+    let header_preimage_active = builder.alloc_private_inputs(MAX_HEADER_PREIMAGE_BYTES, "header_preimage_active");
+    let header_preimage_len = builder.alloc_private_input("header_preimage_len");
 
-        // Independent DAG authentication: up to 16 parent membership paths and
-        // one append path. Every path is exactly 32 levels, independent of DAG size.
-        let dag_parent_indices = builder.alloc_private_inputs(MAX_CHAIN_PARENTS, "dag_parent_index");
-        let dag_parent_siblings = builder.alloc_private_inputs(
-            MAX_CHAIN_PARENTS * DAG_ACCUMULATOR_DEPTH * 4,
-            "dag_parent_sibling_limb",
-        );
-        let dag_insert_siblings = builder.alloc_private_inputs(
-            DAG_ACCUMULATOR_DEPTH * 4,
-            "dag_insert_sibling_limb",
-        );
+    // Independent DAG authentication: up to 16 parent membership paths and
+    // one append path. Every path is exactly 32 levels, independent of DAG size.
+    let dag_parent_indices = builder.alloc_private_inputs(MAX_CHAIN_PARENTS, "dag_parent_index");
+    let dag_parent_siblings = builder.alloc_private_inputs(MAX_CHAIN_PARENTS * DAG_ACCUMULATOR_DEPTH * 4, "dag_parent_sibling_limb");
+    let dag_insert_siblings = builder.alloc_private_inputs(DAG_ACCUMULATOR_DEPTH * 4, "dag_insert_sibling_limb");
 
-        // 3. Seed vs non-seed constraints.
-        // These constraints apply only to real transitions.
-        builder.assert_bool(has_prev);
+    // 3. Seed vs non-seed constraints.
+    // These constraints apply only to real transitions.
+    builder.assert_bool(has_prev);
 
-        let inactive_has_prev = builder.mul(inactive, has_prev);
-        builder.assert_zero(inactive_has_prev);
+    let inactive_has_prev = builder.mul(inactive, has_prev);
+    builder.assert_zero(inactive_has_prev);
 
-        let active_has_prev = builder.mul(active, has_prev);
-        let is_seed = builder.sub(one, has_prev);
-        let active_seed = builder.mul(active, is_seed);
+    let active_has_prev = builder.mul(active, has_prev);
+    let is_seed = builder.sub(one, has_prev);
+    let active_seed = builder.mul(active, is_seed);
 
-        let seed_depth_check = builder.mul(active_seed, pis[13]);
-        builder.assert_zero(seed_depth_check);
+    let seed_depth_check = builder.mul(active_seed, pis[13]);
+    builder.assert_zero(seed_depth_check);
 
-        let inactive_depth_witness = builder.mul(inactive, depth_prev_minus_1);
-        builder.assert_zero(inactive_depth_witness);
-        // The prior block hash is part of the public start state. For non-seed
-        // leaves it is bound to a 32-bit private witness; for the seed it is zero.
-        for k in 0..8 {
-            builder.decompose_to_bits::<F>(pis[1 + k], 32).map_err(|e| format!("start block hash bits: {e:?}"))?;
-            builder
-                .decompose_to_bits::<F>(prev_block_hash_limbs[k], 32)
-                .map_err(|e| format!("previous block hash limb bits: {e:?}"))?;
-            let seed_hash_check = builder.mul(active_seed, legacy_mode);
-            let seed_hash_check = builder.mul(seed_hash_check, pis[1 + k]);
-            builder.assert_zero(seed_hash_check);
+    let inactive_depth_witness = builder.mul(inactive, depth_prev_minus_1);
+    builder.assert_zero(inactive_depth_witness);
+    // The prior block hash is part of the public start state. For non-seed
+    // leaves it is bound to a 32-bit private witness; for the seed it is zero.
+    for k in 0..8 {
+        builder.decompose_to_bits::<F>(pis[1 + k], 32).map_err(|e| format!("start block hash bits: {e:?}"))?;
+        builder.decompose_to_bits::<F>(prev_block_hash_limbs[k], 32).map_err(|e| format!("previous block hash limb bits: {e:?}"))?;
+        let seed_hash_check = builder.mul(active_seed, legacy_mode);
+        let seed_hash_check = builder.mul(seed_hash_check, pis[1 + k]);
+        builder.assert_zero(seed_hash_check);
 
-            let prev_hash_diff = builder.sub(prev_block_hash_limbs[k], pis[1 + k]);
-            let prev_hash_check = builder.mul(active_has_prev, prev_hash_diff);
-            builder.assert_zero(prev_hash_check);
+        let prev_hash_diff = builder.sub(prev_block_hash_limbs[k], pis[1 + k]);
+        let prev_hash_check = builder.mul(active_has_prev, prev_hash_diff);
+        builder.assert_zero(prev_hash_check);
 
-            // Bind the current public tip hash to the same private limbs used by
-            // the Poseidon2 chain-link computation below.
-            builder.decompose_to_bits::<F>(pis[19 + k], 32).map_err(|e| format!("end block hash bits: {e:?}"))?;
-            let end_hash_diff = builder.sub(block_hash_limbs[k], pis[19 + k]);
-            builder.assert_zero(end_hash_diff);
+        // Bind the current public tip hash to the same private limbs used by
+        // the Poseidon2 chain-link computation below.
+        builder.decompose_to_bits::<F>(pis[19 + k], 32).map_err(|e| format!("end block hash bits: {e:?}"))?;
+        let end_hash_diff = builder.sub(block_hash_limbs[k], pis[19 + k]);
+        builder.assert_zero(end_hash_diff);
 
-            // Inactive leaves must preserve every hash limb.
-            let identity_hash_diff = builder.sub(pis[19 + k], pis[1 + k]);
-            let identity_hash_check = builder.mul(inactive, identity_hash_diff);
-            builder.assert_zero(identity_hash_check);
+        // Inactive leaves must preserve every hash limb.
+        let identity_hash_diff = builder.sub(pis[19 + k], pis[1 + k]);
+        let identity_hash_check = builder.mul(inactive, identity_hash_diff);
+        builder.assert_zero(identity_hash_check);
+    }
+    for k in 0..4 {
+        let seed_link_check = builder.mul(active_seed, legacy_mode);
+        let seed_link_check = builder.mul(seed_link_check, pis[9 + k]);
+        builder.assert_zero(seed_link_check);
+
+        // Identity leaves must preserve every link limb.
+        let identity_link_diff = builder.sub(pis[27 + k], pis[9 + k]);
+        let identity_link_check = builder.mul(inactive, identity_link_diff);
+        builder.assert_zero(identity_link_check);
+    }
+
+    // When has_prev == 1, enforce depth_prev >= 1
+    builder.decompose_to_bits::<F>(depth_prev_minus_1, 32).map_err(|e| format!("depth_prev_minus_1 bits: {e:?}"))?;
+    let d_prev_expected = builder.add(depth_prev_minus_1, one);
+    let d_prev_diff = builder.sub(pis[13], d_prev_expected);
+    let non_seed_depth_check = builder.mul(active_has_prev, d_prev_diff);
+    builder.assert_zero(non_seed_depth_check);
+
+    // 4. Parent active prefix, selected parent binding, and strict lexicographical sort order
+    let mut active_sum = zero;
+    let mut selected_sum = zero;
+    let mut parent_be: Vec<[ExprId; 8]> = Vec::with_capacity(MAX_CHAIN_PARENTS);
+    for p in 0..MAX_CHAIN_PARENTS {
+        builder.assert_bool(parent_active[p]);
+        builder.assert_bool(parent_selected[p]);
+
+        // selected => active
+        let inactive = builder.sub(one, parent_active[p]);
+        let sel_inactive = builder.mul(parent_selected[p], inactive);
+        builder.assert_zero(sel_inactive);
+
+        // active[p] => active[p - 1]
+        if p > 0 {
+            let prev_inactive = builder.sub(one, parent_active[p - 1]);
+            let gap = builder.mul(parent_active[p], prev_inactive);
+            builder.assert_zero(gap);
         }
-        for k in 0..4 {
-            let seed_link_check = builder.mul(active_seed, legacy_mode);
-            let seed_link_check = builder.mul(seed_link_check, pis[9 + k]);
-            builder.assert_zero(seed_link_check);
 
-            // Identity leaves must preserve every link limb.
-            let identity_link_diff = builder.sub(pis[27 + k], pis[9 + k]);
-            let identity_link_check = builder.mul(inactive, identity_link_diff);
-            builder.assert_zero(identity_link_check);
-        }
+        active_sum = builder.add(active_sum, parent_active[p]);
+        selected_sum = builder.add(selected_sum, parent_selected[p]);
 
-        // When has_prev == 1, enforce depth_prev >= 1
-        builder.decompose_to_bits::<F>(depth_prev_minus_1, 32).map_err(|e| format!("depth_prev_minus_1 bits: {e:?}"))?;
-        let d_prev_expected = builder.add(depth_prev_minus_1, one);
-        let d_prev_diff = builder.sub(pis[13], d_prev_expected);
-        let non_seed_depth_check = builder.mul(active_has_prev, d_prev_diff);
-        builder.assert_zero(non_seed_depth_check);
-
-        // 4. Parent active prefix, selected parent binding, and strict lexicographical sort order
-        let mut active_sum = zero;
-        let mut selected_sum = zero;
-        let mut parent_be: Vec<[ExprId; 8]> = Vec::with_capacity(MAX_CHAIN_PARENTS);
-        for p in 0..MAX_CHAIN_PARENTS {
-            builder.assert_bool(parent_active[p]);
-            builder.assert_bool(parent_selected[p]);
-
-            // selected => active
-            let inactive = builder.sub(one, parent_active[p]);
-            let sel_inactive = builder.mul(parent_selected[p], inactive);
-            builder.assert_zero(sel_inactive);
-
-            // active[p] => active[p - 1]
-            if p > 0 {
-                let prev_inactive = builder.sub(one, parent_active[p - 1]);
-                let gap = builder.mul(parent_active[p], prev_inactive);
-                builder.assert_zero(gap);
-            }
-
-            active_sum = builder.add(active_sum, parent_active[p]);
-            selected_sum = builder.add(selected_sum, parent_selected[p]);
-
-            // Range-check 8 32-bit limbs, build BE u32 limbs for lexicographical ordering,
-            // and reconstruct 4 Goldilocks elements of parent[p]
-            let base = p * 8;
-            let mut be_limbs = [zero; 8];
-            for l in 0..8 {
-                let bits =
-                    builder.decompose_to_bits::<F>(parent_limbs[base + l], 32).map_err(|e| format!("parent limb bits: {e:?}"))?;
-                let mut be = zero;
-                for byte_idx in 0..4 {
-                    let shift = (3 - byte_idx) * 8;
-                    for bit_in_byte in 0..8 {
-                        let pow2 = builder.define_const(EF::from(F::from_u64(1u64 << (shift + bit_in_byte))));
-                        be = builder.mul_add(bits[byte_idx * 8 + bit_in_byte], pow2, be);
-                    }
+        // Range-check 8 32-bit limbs, build BE u32 limbs for lexicographical ordering,
+        // and reconstruct 4 Goldilocks elements of parent[p]
+        let base = p * 8;
+        let mut be_limbs = [zero; 8];
+        for l in 0..8 {
+            let bits = builder.decompose_to_bits::<F>(parent_limbs[base + l], 32).map_err(|e| format!("parent limb bits: {e:?}"))?;
+            let mut be = zero;
+            for byte_idx in 0..4 {
+                let shift = (3 - byte_idx) * 8;
+                for bit_in_byte in 0..8 {
+                    let pow2 = builder.define_const(EF::from(F::from_u64(1u64 << (shift + bit_in_byte))));
+                    be = builder.mul_add(bits[byte_idx * 8 + bit_in_byte], pow2, be);
                 }
-                be_limbs[l] = be;
             }
-            parent_be.push(be_limbs);
-
-            // Selected parent limb binding is accumulated below so canonicality (< Goldilocks p)
-            // is enforced once on the unique selected parent without mod-p wraparound aliasing.
-            let _ = base;
+            be_limbs[l] = be;
         }
-        let active_diff = builder.sub(active_sum, n_parents);
+        parent_be.push(be_limbs);
+
+        // Selected parent limb binding is accumulated below so canonicality (< Goldilocks p)
+        // is enforced once on the unique selected parent without mod-p wraparound aliasing.
+        let _ = base;
+    }
+    let active_diff = builder.sub(active_sum, n_parents);
+    builder.assert_zero(active_diff);
+
+    // Each active link slot carries exactly one parent block hash. The 16x16
+    // Boolean matrix is a permutation between link-sorted slots and the exact
+    // parent order serialized in the header. It prevents swapping a valid link
+    // commitment onto a different parent hash.
+    for p in 0..MAX_CHAIN_PARENTS {
+        let mut row_sum = zero;
+        for j in 0..MAX_CHAIN_PARENTS {
+            let map = parent_header_map[p * MAX_CHAIN_PARENTS + j];
+            builder.assert_bool(map);
+            row_sum = builder.add(row_sum, map);
+        }
+        let row_diff = builder.sub(row_sum, parent_active[p]);
+        builder.assert_zero(row_diff);
+
+        let base = p * 8;
+        for l in 0..8 {
+            builder
+                .decompose_to_bits::<F>(parent_hash_limbs[base + l], 32)
+                .map_err(|e| format!("parent block hash limb bits: {e:?}"))?;
+            let inactive_hash = builder.sub(one, parent_active[p]);
+            let inactive_hash_value = builder.mul(inactive_hash, parent_hash_limbs[base + l]);
+            builder.assert_zero(inactive_hash_value);
+        }
+    }
+    for j in 0..MAX_CHAIN_PARENTS {
+        let mut column_sum = zero;
+        for p in 0..MAX_CHAIN_PARENTS {
+            column_sum = builder.add(column_sum, parent_header_map[p * MAX_CHAIN_PARENTS + j]);
+        }
+        let column_diff = builder.sub(column_sum, parent_active[j]);
+        builder.assert_zero(column_diff);
+    }
+
+    let expected_selected = builder.mul(active, has_prev);
+    let selected_diff = builder.sub(selected_sum, expected_selected);
+    builder.assert_zero(selected_diff);
+
+    // Reconstruct the unique selected parent's (lo, hi) 32-bit limbs, enforce canonical
+    // Goldilocks range (hi == 0xffff_ffff => lo == 0), and bind to start-link pis[9..13].
+    for k in 0..4 {
+        let mut sel_lo = zero;
+        let mut sel_hi = zero;
+        for p in 0..MAX_CHAIN_PARENTS {
+            let base = p * 8;
+            sel_lo = builder.mul_add(parent_selected[p], parent_limbs[base + 2 * k], sel_lo);
+            sel_hi = builder.mul_add(parent_selected[p], parent_limbs[base + 2 * k + 1], sel_hi);
+        }
+        let hi_bits = builder.decompose_to_bits::<F>(sel_hi, 32).map_err(|e| format!("selected parent hi bits: {e:?}"))?;
+        let mut hi_is_max = one;
+        for &b in &hi_bits {
+            hi_is_max = builder.mul(hi_is_max, b);
+        }
+        let non_canonical_wrap = builder.mul(hi_is_max, sel_lo);
+        builder.assert_zero(non_canonical_wrap);
+
+        let elem = builder.mul_add(sel_hi, two_pow_32, sel_lo);
+        let diff = builder.sub(elem, pis[9 + k]);
+        let active_diff = builder.mul(active, legacy_mode);
+        let active_diff = builder.mul(active_diff, diff);
         builder.assert_zero(active_diff);
 
-        // Each active link slot carries exactly one parent block hash. The 16x16
-        // Boolean matrix is a permutation between link-sorted slots and the exact
-        // parent order serialized in the header. It prevents swapping a valid link
-        // commitment onto a different parent hash.
+        let mut selected_hash = zero;
         for p in 0..MAX_CHAIN_PARENTS {
-            let mut row_sum = zero;
-            for j in 0..MAX_CHAIN_PARENTS {
-                let map = parent_header_map[p * MAX_CHAIN_PARENTS + j];
-                builder.assert_bool(map);
-                row_sum = builder.add(row_sum, map);
-            }
-            let row_diff = builder.sub(row_sum, parent_active[p]);
-            builder.assert_zero(row_diff);
-
-            let base = p * 8;
-            for l in 0..8 {
-                builder.decompose_to_bits::<F>(parent_hash_limbs[base + l], 32)
-                    .map_err(|e| format!("parent block hash limb bits: {e:?}"))?;
-                let inactive_hash = builder.sub(one, parent_active[p]);
-                let inactive_hash_value = builder.mul(inactive_hash, parent_hash_limbs[base + l]);
-                builder.assert_zero(inactive_hash_value);
-            }
+            selected_hash = builder.mul_add(parent_selected[p], parent_hash_limbs[p * 8 + 2 * k], selected_hash);
         }
-        for j in 0..MAX_CHAIN_PARENTS {
-            let mut column_sum = zero;
-            for p in 0..MAX_CHAIN_PARENTS {
-                column_sum = builder.add(column_sum, parent_header_map[p * MAX_CHAIN_PARENTS + j]);
-            }
-            let column_diff = builder.sub(column_sum, parent_active[j]);
-            builder.assert_zero(column_diff);
+        let selected_hash_diff = builder.sub(selected_hash, prev_block_hash_limbs[2 * k]);
+        let selected_hash_check = builder.mul(active_has_prev, selected_hash_diff);
+        builder.assert_zero(selected_hash_check);
+
+        let mut selected_hash_hi = zero;
+        for p in 0..MAX_CHAIN_PARENTS {
+            selected_hash_hi = builder.mul_add(parent_selected[p], parent_hash_limbs[p * 8 + 2 * k + 1], selected_hash_hi);
         }
+        let selected_hash_hi_diff = builder.sub(selected_hash_hi, prev_block_hash_limbs[2 * k + 1]);
+        let selected_hash_hi_check = builder.mul(active_has_prev, selected_hash_hi_diff);
+        builder.assert_zero(selected_hash_hi_check);
+    }
 
-        let expected_selected = builder.mul(active, has_prev);
-        let selected_diff = builder.sub(selected_sum, expected_selected);
-        builder.assert_zero(selected_diff);
-
-        // Reconstruct the unique selected parent's (lo, hi) 32-bit limbs, enforce canonical
-        // Goldilocks range (hi == 0xffff_ffff => lo == 0), and bind to start-link pis[9..13].
-        for k in 0..4 {
-            let mut sel_lo = zero;
-            let mut sel_hi = zero;
-            for p in 0..MAX_CHAIN_PARENTS {
-                let base = p * 8;
-                sel_lo = builder.mul_add(parent_selected[p], parent_limbs[base + 2 * k], sel_lo);
-                sel_hi = builder.mul_add(parent_selected[p], parent_limbs[base + 2 * k + 1], sel_hi);
-            }
-            let hi_bits = builder.decompose_to_bits::<F>(sel_hi, 32).map_err(|e| format!("selected parent hi bits: {e:?}"))?;
-            let mut hi_is_max = one;
-            for &b in &hi_bits {
-                hi_is_max = builder.mul(hi_is_max, b);
-            }
-            let non_canonical_wrap = builder.mul(hi_is_max, sel_lo);
-            builder.assert_zero(non_canonical_wrap);
-
-            let elem = builder.mul_add(sel_hi, two_pow_32, sel_lo);
-            let diff = builder.sub(elem, pis[9 + k]);
-            let active_diff = builder.mul(active, legacy_mode);
-            let active_diff = builder.mul(active_diff, diff);
-            builder.assert_zero(active_diff);
-
-            let mut selected_hash = zero;
-            for p in 0..MAX_CHAIN_PARENTS {
-                selected_hash = builder.mul_add(
-                    parent_selected[p],
-                    parent_hash_limbs[p * 8 + 2 * k],
-                    selected_hash,
-                );
-            }
-            let selected_hash_diff = builder.sub(selected_hash, prev_block_hash_limbs[2 * k]);
-            let selected_hash_check = builder.mul(active_has_prev, selected_hash_diff);
-            builder.assert_zero(selected_hash_check);
-
-            let mut selected_hash_hi = zero;
-            for p in 0..MAX_CHAIN_PARENTS {
-                selected_hash_hi = builder.mul_add(
-                    parent_selected[p],
-                    parent_hash_limbs[p * 8 + 2 * k + 1],
-                    selected_hash_hi,
-                );
-            }
-            let selected_hash_hi_diff = builder.sub(selected_hash_hi, prev_block_hash_limbs[2 * k + 1]);
-            let selected_hash_hi_check = builder.mul(active_has_prev, selected_hash_hi_diff);
-            builder.assert_zero(selected_hash_hi_check);
-        }
-
-        // Enforce strict lexicographical ordering parent[p - 1] < parent[p] for all active pairs
-        // (blocks both parent reordering and duplicate parents in-circuit)
-        for p in 1..MAX_CHAIN_PARENTS {
-            let pair_idx = p - 1;
-            let mut sel_sum = zero;
-            let mut prefix_not_yet = parent_active[p];
-            let mut selected_diff = zero;
-            for l in 0..8 {
-                let sel = parent_diff_sel[pair_idx * 8 + l];
-                builder.assert_bool(sel);
-                sel_sum = builder.add(sel_sum, sel);
-
-                let eq_req = builder.sub(prefix_not_yet, sel);
-                let limb_diff = builder.sub(parent_be[p][l], parent_be[p - 1][l]);
-                let eq_check = builder.mul(eq_req, limb_diff);
-                builder.assert_zero(eq_check);
-
-                selected_diff = builder.mul_add(sel, limb_diff, selected_diff);
-                prefix_not_yet = eq_req;
-            }
-            let sel_sum_diff = builder.sub(sel_sum, parent_active[p]);
-            builder.assert_zero(sel_sum_diff);
-
-            let diff_m1 = parent_diff_minus_1[pair_idx];
-            builder.decompose_to_bits::<F>(diff_m1, 32).map_err(|e| format!("parent diff_minus_1 bits: {e:?}"))?;
-            let diff_plus_1 = builder.add(diff_m1, one);
-            let expected_diff = builder.mul(parent_active[p], diff_plus_1);
-            let diff_check = builder.sub(selected_diff, expected_diff);
-            builder.assert_zero(diff_check);
-        }
-
-        // 5. In-circuit Poseidon2 sponge matching sahyadri_smt::hash_chain_link
+    // Enforce strict lexicographical ordering parent[p - 1] < parent[p] for all active pairs
+    // (blocks both parent reordering and duplicate parents in-circuit)
+    for p in 1..MAX_CHAIN_PARENTS {
+        let pair_idx = p - 1;
+        let mut sel_sum = zero;
+        let mut prefix_not_yet = parent_active[p];
+        let mut selected_diff = zero;
         for l in 0..8 {
-            builder.decompose_to_bits::<F>(block_hash_limbs[l], 32).map_err(|e| format!("block_hash limb bits: {e:?}"))?;
+            let sel = parent_diff_sel[pair_idx * 8 + l];
+            builder.assert_bool(sel);
+            sel_sum = builder.add(sel_sum, sel);
+
+            let eq_req = builder.sub(prefix_not_yet, sel);
+            let limb_diff = builder.sub(parent_be[p][l], parent_be[p - 1][l]);
+            let eq_check = builder.mul(eq_req, limb_diff);
+            builder.assert_zero(eq_check);
+
+            selected_diff = builder.mul_add(sel, limb_diff, selected_diff);
+            prefix_not_yet = eq_req;
+        }
+        let sel_sum_diff = builder.sub(sel_sum, parent_active[p]);
+        builder.assert_zero(sel_sum_diff);
+
+        let diff_m1 = parent_diff_minus_1[pair_idx];
+        builder.decompose_to_bits::<F>(diff_m1, 32).map_err(|e| format!("parent diff_minus_1 bits: {e:?}"))?;
+        let diff_plus_1 = builder.add(diff_m1, one);
+        let expected_diff = builder.mul(parent_active[p], diff_plus_1);
+        let diff_check = builder.sub(selected_diff, expected_diff);
+        builder.assert_zero(diff_check);
+    }
+
+    // 5. In-circuit Poseidon2 sponge matching sahyadri_smt::hash_chain_link
+    for l in 0..8 {
+        builder.decompose_to_bits::<F>(block_hash_limbs[l], 32).map_err(|e| format!("block_hash limb bits: {e:?}"))?;
+    }
+
+    let dom = sahyadri_smt::chain_link_domain();
+    let dom0 = builder.define_const(EF::from_basis_coefficients_slice(&[dom[0], dom[1]]).expect("EF degree 2"));
+    let dom1 = builder.define_const(EF::from_basis_coefficients_slice(&[dom[2], dom[3]]).expect("EF degree 2"));
+    let _ = poseidon2_absorb_two_ef(&mut builder, dom0, dom1, true)?;
+
+    let dag_link_order = builder.define_const(EF::from(F::ONE));
+    let link_order_tag = builder.select(dag_mode, dag_link_order, pis[0]);
+    let meta0 = pack_pair(&mut builder, link_order_tag, n_parents, true)?;
+    let meta1 = zero;
+    let _ = poseidon2_absorb_two_ef(&mut builder, meta0, meta1, false)?;
+
+    let bh0 = pack_pair(&mut builder, block_hash_limbs[0], block_hash_limbs[1], true)?;
+    let bh1 = pack_pair(&mut builder, block_hash_limbs[2], block_hash_limbs[3], true)?;
+    let _ = poseidon2_absorb_two_ef(&mut builder, bh0, bh1, false)?;
+
+    let bh2 = pack_pair(&mut builder, block_hash_limbs[4], block_hash_limbs[5], true)?;
+    let bh3 = pack_pair(&mut builder, block_hash_limbs[6], block_hash_limbs[7], true)?;
+    let (mut cur_out0, mut cur_out1) = poseidon2_absorb_two_ef(&mut builder, bh2, bh3, false)?;
+
+    for p in 0..MAX_CHAIN_PARENTS {
+        let base = p * 8;
+        let p0 = pack_pair(&mut builder, parent_limbs[base], parent_limbs[base + 1], true)?;
+        let p1 = pack_pair(&mut builder, parent_limbs[base + 2], parent_limbs[base + 3], true)?;
+        let _ = poseidon2_absorb_two_ef(&mut builder, p0, p1, false)?;
+
+        let p2 = pack_pair(&mut builder, parent_limbs[base + 4], parent_limbs[base + 5], true)?;
+        let p3 = pack_pair(&mut builder, parent_limbs[base + 6], parent_limbs[base + 7], true)?;
+        let (step_out0, step_out1) = poseidon2_absorb_two_ef(&mut builder, p2, p3, false)?;
+
+        // Latch digest only while parent_active[p] == 1
+        let d0 = builder.sub(step_out0, cur_out0);
+        cur_out0 = builder.mul_add(parent_active[p], d0, cur_out0);
+
+        let d1 = builder.sub(step_out1, cur_out1);
+        cur_out1 = builder.mul_add(parent_active[p], d1, cur_out1);
+    }
+
+    let expected_link0 = pack_pair(&mut builder, pis[27], pis[28], true)?;
+    let expected_link1 = pack_pair(&mut builder, pis[29], pis[30], true)?;
+    let link0_diff = builder.sub(cur_out0, expected_link0);
+    let active_link0_diff = builder.mul(active, legacy_mode);
+    let active_link0_diff = builder.mul(active_link0_diff, link0_diff);
+    builder.assert_zero(active_link0_diff);
+
+    let link1_diff = builder.sub(cur_out1, expected_link1);
+    let active_link1_diff = builder.mul(active, legacy_mode);
+    let active_link1_diff = builder.mul(active_link1_diff, link1_diff);
+    builder.assert_zero(active_link1_diff);
+
+    // 6. Independently authenticate every direct parent against the prior
+    // append-only DAG root. The parent link is not trusted from the database:
+    // it is a leaf value whose (index, hash, link) commitment must reach pis[9..13].
+    let dag_active = builder.mul(active, dag_mode);
+    let dag_start_root0 = pack_pair(&mut builder, pis[9], pis[10], true)?;
+    let dag_start_root1 = pack_pair(&mut builder, pis[11], pis[12], true)?;
+    let count_bits = builder.decompose_to_bits::<F>(pis[13], 32).map_err(|e| format!("DAG accumulator count bits: {e:?}"))?;
+
+    for p in 0..MAX_CHAIN_PARENTS {
+        let index = dag_parent_indices[p];
+        let index_bits = builder.decompose_to_bits::<F>(index, 32).map_err(|e| format!("DAG parent index bits: {e:?}"))?;
+
+        // index < count_start; this excludes a parent introduced by the
+        // current transition and prevents references to the future.
+        let mut prefix_equal = one;
+        let mut index_less = zero;
+        for bit in (0..32).rev() {
+            let not_index_bit = builder.sub(one, index_bits[bit]);
+            let less_here = builder.mul(not_index_bit, count_bits[bit]);
+            let less_here = builder.mul(prefix_equal, less_here);
+            index_less = builder.add(index_less, less_here);
+
+            let product = builder.mul(index_bits[bit], count_bits[bit]);
+            let twice_product = builder.add(product, product);
+            let xor_sum = builder.add(index_bits[bit], count_bits[bit]);
+            let xor = builder.sub(xor_sum, twice_product);
+            let equal_bit = builder.sub(one, xor);
+            prefix_equal = builder.mul(prefix_equal, equal_bit);
+        }
+        let less_diff = builder.sub(index_less, one);
+        let less_gate = builder.mul(dag_active, parent_active[p]);
+        let less_gate = builder.mul(less_gate, less_diff);
+        builder.assert_zero(less_gate);
+
+        // Reconstruct the parent's four canonical Goldilocks link limbs
+        // from the eight u32 values already paired with its block hash.
+        let parent_base = p * 8;
+        let mut parent_link_fields = Vec::with_capacity(4);
+        for k in 0..4 {
+            let lo = parent_limbs[parent_base + 2 * k];
+            let hi = parent_limbs[parent_base + 2 * k + 1];
+            let hi_bits = builder.decompose_to_bits::<F>(hi, 32).map_err(|e| format!("DAG parent link high limb bits: {e:?}"))?;
+            let mut hi_is_max = one;
+            for bit in hi_bits {
+                hi_is_max = builder.mul(hi_is_max, bit);
+            }
+            let non_canonical = builder.mul(hi_is_max, lo);
+            let gated = builder.mul(dag_active, parent_active[p]);
+            let gated = builder.mul(gated, non_canonical);
+            builder.assert_zero(gated);
+            parent_link_fields.push(builder.mul_add(hi, two_pow_32, lo));
         }
 
-        let dom = sahyadri_smt::chain_link_domain();
-        let dom0 = builder.define_const(EF::from_basis_coefficients_slice(&[dom[0], dom[1]]).expect("EF degree 2"));
-        let dom1 = builder.define_const(EF::from_basis_coefficients_slice(&[dom[2], dom[3]]).expect("EF degree 2"));
-        let _ = poseidon2_absorb_two_ef(&mut builder, dom0, dom1, true)?;
-
-        let dag_link_order = builder.define_const(EF::from(F::ONE));
-        let link_order_tag = builder.select(dag_mode, dag_link_order, pis[0]);
-        let meta0 = pack_pair(&mut builder, link_order_tag, n_parents, true)?;
-        let meta1 = zero;
-        let _ = poseidon2_absorb_two_ef(&mut builder, meta0, meta1, false)?;
-
-        let bh0 = pack_pair(&mut builder, block_hash_limbs[0], block_hash_limbs[1], true)?;
-        let bh1 = pack_pair(&mut builder, block_hash_limbs[2], block_hash_limbs[3], true)?;
-        let _ = poseidon2_absorb_two_ef(&mut builder, bh0, bh1, false)?;
-
-        let bh2 = pack_pair(&mut builder, block_hash_limbs[4], block_hash_limbs[5], true)?;
-        let bh3 = pack_pair(&mut builder, block_hash_limbs[6], block_hash_limbs[7], true)?;
-        let (mut cur_out0, mut cur_out1) = poseidon2_absorb_two_ef(&mut builder, bh2, bh3, false)?;
-
-        for p in 0..MAX_CHAIN_PARENTS {
-            let base = p * 8;
-            let p0 = pack_pair(&mut builder, parent_limbs[base], parent_limbs[base + 1], true)?;
-            let p1 = pack_pair(&mut builder, parent_limbs[base + 2], parent_limbs[base + 3], true)?;
-            let _ = poseidon2_absorb_two_ef(&mut builder, p0, p1, false)?;
-
-            let p2 = pack_pair(&mut builder, parent_limbs[base + 4], parent_limbs[base + 5], true)?;
-            let p3 = pack_pair(&mut builder, parent_limbs[base + 6], parent_limbs[base + 7], true)?;
-            let (step_out0, step_out1) = poseidon2_absorb_two_ef(&mut builder, p2, p3, false)?;
-
-            // Latch digest only while parent_active[p] == 1
-            let d0 = builder.sub(step_out0, cur_out0);
-            cur_out0 = builder.mul_add(parent_active[p], d0, cur_out0);
-
-            let d1 = builder.sub(step_out1, cur_out1);
-            cur_out1 = builder.mul_add(parent_active[p], d1, cur_out1);
-        }
-
-        let expected_link0 = pack_pair(&mut builder, pis[27], pis[28], true)?;
-        let expected_link1 = pack_pair(&mut builder, pis[29], pis[30], true)?;
-        let link0_diff = builder.sub(cur_out0, expected_link0);
-        let active_link0_diff = builder.mul(active, legacy_mode);
-        let active_link0_diff = builder.mul(active_link0_diff, link0_diff);
-        builder.assert_zero(active_link0_diff);
-
-        let link1_diff = builder.sub(cur_out1, expected_link1);
-        let active_link1_diff = builder.mul(active, legacy_mode);
-        let active_link1_diff = builder.mul(active_link1_diff, link1_diff);
-        builder.assert_zero(active_link1_diff);
-
-        // 6. Independently authenticate every direct parent against the prior
-        // append-only DAG root. The parent link is not trusted from the database:
-        // it is a leaf value whose (index, hash, link) commitment must reach pis[9..13].
-        let dag_active = builder.mul(active, dag_mode);
-        let dag_start_root0 = pack_pair(&mut builder, pis[9], pis[10], true)?;
-        let dag_start_root1 = pack_pair(&mut builder, pis[11], pis[12], true)?;
-        let count_bits = builder.decompose_to_bits::<F>(pis[13], 32)
-            .map_err(|e| format!("DAG accumulator count bits: {e:?}"))?;
-
-        for p in 0..MAX_CHAIN_PARENTS {
-            let index = dag_parent_indices[p];
-            let index_bits = builder.decompose_to_bits::<F>(index, 32)
-                .map_err(|e| format!("DAG parent index bits: {e:?}"))?;
-
-            // index < count_start; this excludes a parent introduced by the
-            // current transition and prevents references to the future.
-            let mut prefix_equal = one;
-            let mut index_less = zero;
-            for bit in (0..32).rev() {
-                let not_index_bit = builder.sub(one, index_bits[bit]);
-                let less_here = builder.mul(not_index_bit, count_bits[bit]);
-                let less_here = builder.mul(prefix_equal, less_here);
-                index_less = builder.add(index_less, less_here);
-
-                let product = builder.mul(index_bits[bit], count_bits[bit]);
-                let twice_product = builder.add(product, product);
-                let xor_sum = builder.add(index_bits[bit], count_bits[bit]);
-                let xor = builder.sub(xor_sum, twice_product);
-                let equal_bit = builder.sub(one, xor);
-                prefix_equal = builder.mul(prefix_equal, equal_bit);
-            }
-            let less_diff = builder.sub(index_less, one);
-            let less_gate = builder.mul(dag_active, parent_active[p]);
-            let less_gate = builder.mul(less_gate, less_diff);
-            builder.assert_zero(less_gate);
-
-            // Reconstruct the parent's four canonical Goldilocks link limbs
-            // from the eight u32 values already paired with its block hash.
-            let parent_base = p * 8;
-            let mut parent_link_fields = Vec::with_capacity(4);
-            for k in 0..4 {
-                let lo = parent_limbs[parent_base + 2 * k];
-                let hi = parent_limbs[parent_base + 2 * k + 1];
-                let hi_bits = builder.decompose_to_bits::<F>(hi, 32)
-                    .map_err(|e| format!("DAG parent link high limb bits: {e:?}"))?;
-                let mut hi_is_max = one;
-                for bit in hi_bits { hi_is_max = builder.mul(hi_is_max, bit); }
-                let non_canonical = builder.mul(hi_is_max, lo);
-                let gated = builder.mul(dag_active, parent_active[p]);
-                let gated = builder.mul(gated, non_canonical);
-                builder.assert_zero(gated);
-                parent_link_fields.push(builder.mul_add(hi, two_pow_32, lo));
-            }
-
-            let parent_scope = format!("O1 DAG parent membership: leaf hash for parent slot {p}");
-            builder.push_scope(&parent_scope);
-            let parent_leaf = dag_accumulator_leaf_hash_circuit(
-                &mut builder,
-                index,
-                &parent_hash_limbs[parent_base..parent_base + 8],
-                &parent_link_fields,
-            )?;
-            builder.pop_scope();
-            let mut parent_root = parent_leaf;
-            for level in 0..DAG_ACCUMULATOR_DEPTH {
-                let sibling_base = (p * DAG_ACCUMULATOR_DEPTH + level) * 4;
-                let sibling0 = pack_pair(
-                    &mut builder,
-                    dag_parent_siblings[sibling_base],
-                    dag_parent_siblings[sibling_base + 1],
-                    true,
-                )?;
-                let sibling1 = pack_pair(
-                    &mut builder,
-                    dag_parent_siblings[sibling_base + 2],
-                    dag_parent_siblings[sibling_base + 3],
-                    true,
-                )?;
-                let bit = index_bits[level];
-                let left0 = builder.select(bit, sibling0, parent_root.0);
-                let left1 = builder.select(bit, sibling1, parent_root.1);
-                let right0 = builder.select(bit, parent_root.0, sibling0);
-                let right1 = builder.select(bit, parent_root.1, sibling1);
-                let parent_node_scope = format!("O1 DAG parent membership: parent slot {p}, path level {level}");
-                builder.push_scope(&parent_node_scope);
-                parent_root = dag_accumulator_node_hash_circuit(
-                    &mut builder, level, left0, left1, right0, right1,
-                )?;
-                builder.pop_scope();
-            }
-            let root0_diff = builder.sub(parent_root.0, dag_start_root0);
-            let root1_diff = builder.sub(parent_root.1, dag_start_root1);
-            let root0_gate = builder.mul(dag_active, parent_active[p]);
-            let root0_gate = builder.mul(root0_gate, root0_diff);
-            let root1_gate = builder.mul(dag_active, parent_active[p]);
-            let root1_gate = builder.mul(root1_gate, root1_diff);
-            builder.assert_zero(root0_gate);
-            builder.assert_zero(root1_gate);
-        }
-
-        // The insertion path must prove that the next sequential position is
-        // still empty under the old root, then prove the same path with the new
-        // (block hash, computed block link) leaf under the new root.
-        builder.push_scope("O1 DAG append: derive current authenticated block-link digest");
-        let current_link0 = builder.decompose_ext_to_base_coeffs_with_coeff_lookups::<F>(cur_out0)
-            .map_err(|e| format!("DAG current link coefficients 0: {e:?}"))?;
-        let current_link1 = builder.decompose_ext_to_base_coeffs_with_coeff_lookups::<F>(cur_out1)
-            .map_err(|e| format!("DAG current link coefficients 1: {e:?}"))?;
-        let current_link_fields = [current_link0[0], current_link0[1], current_link1[0], current_link1[1]];
-        let new_leaf = dag_accumulator_leaf_hash_circuit(
+        let parent_scope = format!("O1 DAG parent membership: leaf hash for parent slot {p}");
+        builder.push_scope(&parent_scope);
+        let parent_leaf = dag_accumulator_leaf_hash_circuit(
             &mut builder,
-            pis[13],
-            &block_hash_limbs,
-            &current_link_fields,
+            index,
+            &parent_hash_limbs[parent_base..parent_base + 8],
+            &parent_link_fields,
         )?;
         builder.pop_scope();
-
-        builder.push_scope("O1 DAG append: derive old accumulator root from canonical empty leaf");
-        let mut old_root = dag_accumulator_empty_leaf_circuit(&mut builder)?;
-        builder.pop_scope();
-        let mut new_root = new_leaf;
-        let empty_roots = dag_accumulator_empty_roots();
+        let mut parent_root = parent_leaf;
         for level in 0..DAG_ACCUMULATOR_DEPTH {
-            let sibling_base = level * 4;
-            let sibling0 = pack_pair(
-                &mut builder,
-                dag_insert_siblings[sibling_base],
-                dag_insert_siblings[sibling_base + 1],
-                true,
-            )?;
-            let sibling1 = pack_pair(
-                &mut builder,
-                dag_insert_siblings[sibling_base + 2],
-                dag_insert_siblings[sibling_base + 3],
-                true,
-            )?;
-            let bit = count_bits[level];
-
-            // For a canonical append position, any right-hand subtree at or
-            // beyond count_start is empty. When this index bit is zero, the
-            // sibling is on the right and must equal the canonical empty root.
-            let empty = bytes32_to_four_fields(&empty_roots[level]);
-            let empty0 = builder.define_const(EF::from(empty[0]));
-            let empty1 = builder.define_const(EF::from(empty[1]));
-            let empty2 = builder.define_const(EF::from(empty[2]));
-            let empty3 = builder.define_const(EF::from(empty[3]));
-            let not_bit = builder.sub(one, bit);
-            let sibling_diffs = [
-                builder.sub(dag_insert_siblings[sibling_base], empty0),
-                builder.sub(dag_insert_siblings[sibling_base + 1], empty1),
-                builder.sub(dag_insert_siblings[sibling_base + 2], empty2),
-                builder.sub(dag_insert_siblings[sibling_base + 3], empty3),
-            ];
-            for diff in sibling_diffs {
-                let gate = builder.mul(dag_active, not_bit);
-                let gate = builder.mul(gate, diff);
-                builder.assert_zero(gate);
-            }
-
-            let old_left0 = builder.select(bit, sibling0, old_root.0);
-            let old_left1 = builder.select(bit, sibling1, old_root.1);
-            let old_right0 = builder.select(bit, old_root.0, sibling0);
-            let old_right1 = builder.select(bit, old_root.1, sibling1);
-            let old_scope = format!("O1 DAG append: old-root Poseidon2 node level {level}");
-            builder.push_scope(&old_scope);
-            old_root = dag_accumulator_node_hash_circuit(
-                &mut builder, level, old_left0, old_left1, old_right0, old_right1,
-            )?;
-            builder.pop_scope();
-
-            let new_left0 = builder.select(bit, sibling0, new_root.0);
-            let new_left1 = builder.select(bit, sibling1, new_root.1);
-            let new_right0 = builder.select(bit, new_root.0, sibling0);
-            let new_right1 = builder.select(bit, new_root.1, sibling1);
-            let new_scope = format!("O1 DAG append: new-root Poseidon2 node level {level}");
-            builder.push_scope(&new_scope);
-            new_root = dag_accumulator_node_hash_circuit(
-                &mut builder, level, new_left0, new_left1, new_right0, new_right1,
-            )?;
+            let sibling_base = (p * DAG_ACCUMULATOR_DEPTH + level) * 4;
+            let sibling0 = pack_pair(&mut builder, dag_parent_siblings[sibling_base], dag_parent_siblings[sibling_base + 1], true)?;
+            let sibling1 =
+                pack_pair(&mut builder, dag_parent_siblings[sibling_base + 2], dag_parent_siblings[sibling_base + 3], true)?;
+            let bit = index_bits[level];
+            let left0 = builder.select(bit, sibling0, parent_root.0);
+            let left1 = builder.select(bit, sibling1, parent_root.1);
+            let right0 = builder.select(bit, parent_root.0, sibling0);
+            let right1 = builder.select(bit, parent_root.1, sibling1);
+            let parent_node_scope = format!("O1 DAG parent membership: parent slot {p}, path level {level}");
+            builder.push_scope(&parent_node_scope);
+            parent_root = dag_accumulator_node_hash_circuit(&mut builder, level, left0, left1, right0, right1)?;
             builder.pop_scope();
         }
+        let root0_diff = builder.sub(parent_root.0, dag_start_root0);
+        let root1_diff = builder.sub(parent_root.1, dag_start_root1);
+        let root0_gate = builder.mul(dag_active, parent_active[p]);
+        let root0_gate = builder.mul(root0_gate, root0_diff);
+        let root1_gate = builder.mul(dag_active, parent_active[p]);
+        let root1_gate = builder.mul(root1_gate, root1_diff);
+        builder.assert_zero(root0_gate);
+        builder.assert_zero(root1_gate);
+    }
 
-        let dag_end_root0 = pack_pair(&mut builder, pis[27], pis[28], true)?;
-        let dag_end_root1 = pack_pair(&mut builder, pis[29], pis[30], true)?;
+    // The insertion path must prove that the next sequential position is
+    // still empty under the old root, then prove the same path with the new
+    // (block hash, computed block link) leaf under the new root.
+    builder.push_scope("O1 DAG append: derive current authenticated block-link digest");
+    let current_link0 = builder
+        .decompose_ext_to_base_coeffs_with_coeff_lookups::<F>(cur_out0)
+        .map_err(|e| format!("DAG current link coefficients 0: {e:?}"))?;
+    let current_link1 = builder
+        .decompose_ext_to_base_coeffs_with_coeff_lookups::<F>(cur_out1)
+        .map_err(|e| format!("DAG current link coefficients 1: {e:?}"))?;
+    let current_link_fields = [current_link0[0], current_link0[1], current_link1[0], current_link1[1]];
+    let new_leaf = dag_accumulator_leaf_hash_circuit(&mut builder, pis[13], &block_hash_limbs, &current_link_fields)?;
+    builder.pop_scope();
 
-        builder.push_scope("O1 DAG append: old-root lane 0 equals public prior root");
-        let old_root0_diff = builder.sub(old_root.0, dag_start_root0);
-        let old_root0_gate = builder.mul(dag_active, old_root0_diff);
-        builder.assert_zero(old_root0_gate);
+    builder.push_scope("O1 DAG append: derive old accumulator root from canonical empty leaf");
+    let mut old_root = dag_accumulator_empty_leaf_circuit(&mut builder)?;
+    builder.pop_scope();
+    let mut new_root = new_leaf;
+    let empty_roots = dag_accumulator_empty_roots();
+    for level in 0..DAG_ACCUMULATOR_DEPTH {
+        let sibling_base = level * 4;
+        let sibling0 = pack_pair(&mut builder, dag_insert_siblings[sibling_base], dag_insert_siblings[sibling_base + 1], true)?;
+        let sibling1 = pack_pair(&mut builder, dag_insert_siblings[sibling_base + 2], dag_insert_siblings[sibling_base + 3], true)?;
+        let bit = count_bits[level];
+
+        // For a canonical append position, any right-hand subtree at or
+        // beyond count_start is empty. When this index bit is zero, the
+        // sibling is on the right and must equal the canonical empty root.
+        let empty = bytes32_to_four_fields(&empty_roots[level]);
+        let empty0 = builder.define_const(EF::from(empty[0]));
+        let empty1 = builder.define_const(EF::from(empty[1]));
+        let empty2 = builder.define_const(EF::from(empty[2]));
+        let empty3 = builder.define_const(EF::from(empty[3]));
+        let not_bit = builder.sub(one, bit);
+        let sibling_diffs = [
+            builder.sub(dag_insert_siblings[sibling_base], empty0),
+            builder.sub(dag_insert_siblings[sibling_base + 1], empty1),
+            builder.sub(dag_insert_siblings[sibling_base + 2], empty2),
+            builder.sub(dag_insert_siblings[sibling_base + 3], empty3),
+        ];
+        for diff in sibling_diffs {
+            let gate = builder.mul(dag_active, not_bit);
+            let gate = builder.mul(gate, diff);
+            builder.assert_zero(gate);
+        }
+
+        let old_left0 = builder.select(bit, sibling0, old_root.0);
+        let old_left1 = builder.select(bit, sibling1, old_root.1);
+        let old_right0 = builder.select(bit, old_root.0, sibling0);
+        let old_right1 = builder.select(bit, old_root.1, sibling1);
+        let old_scope = format!("O1 DAG append: old-root Poseidon2 node level {level}");
+        builder.push_scope(&old_scope);
+        old_root = dag_accumulator_node_hash_circuit(&mut builder, level, old_left0, old_left1, old_right0, old_right1)?;
         builder.pop_scope();
 
-        builder.push_scope("O1 DAG append: old-root lane 1 equals public prior root");
-        let old_root1_diff = builder.sub(old_root.1, dag_start_root1);
-        let old_root1_gate = builder.mul(dag_active, old_root1_diff);
-        builder.assert_zero(old_root1_gate);
+        let new_left0 = builder.select(bit, sibling0, new_root.0);
+        let new_left1 = builder.select(bit, sibling1, new_root.1);
+        let new_right0 = builder.select(bit, new_root.0, sibling0);
+        let new_right1 = builder.select(bit, new_root.1, sibling1);
+        let new_scope = format!("O1 DAG append: new-root Poseidon2 node level {level}");
+        builder.push_scope(&new_scope);
+        new_root = dag_accumulator_node_hash_circuit(&mut builder, level, new_left0, new_left1, new_right0, new_right1)?;
         builder.pop_scope();
+    }
 
-        builder.push_scope("O1 DAG append: new-root lane 0 equals public appended root");
-        let new_root0_diff = builder.sub(new_root.0, dag_end_root0);
-        let new_root0_gate = builder.mul(dag_active, new_root0_diff);
-        builder.assert_zero(new_root0_gate);
-        builder.pop_scope();
+    let dag_end_root0 = pack_pair(&mut builder, pis[27], pis[28], true)?;
+    let dag_end_root1 = pack_pair(&mut builder, pis[29], pis[30], true)?;
 
-        builder.push_scope("O1 DAG append: new-root lane 1 equals public appended root");
-        let new_root1_diff = builder.sub(new_root.1, dag_end_root1);
-        let new_root1_gate = builder.mul(dag_active, new_root1_diff);
-        builder.assert_zero(new_root1_gate);
-        builder.pop_scope();
+    builder.push_scope("O1 DAG append: old-root lane 0 equals public prior root");
+    let old_root0_diff = builder.sub(old_root.0, dag_start_root0);
+    let old_root0_gate = builder.mul(dag_active, old_root0_diff);
+    builder.assert_zero(old_root0_gate);
+    builder.pop_scope();
 
-        // 7. Authenticate the public block hash from the exact canonical header preimage.
-        // The 32-byte BlockHash domain prefix is fixed circuit data, not a witness value.
-        let mut sha3_message: Vec<ExprId> = BLOCK_HASH_DOMAIN_PREFIX
-            .as_slice()
-            .chunks_exact(2)
-            .map(|pair| builder.define_const(EF::from(F::from_u64(u16::from_le_bytes([pair[0], pair[1]]) as u64))))
-            .collect();
-        sha3_message.extend_from_slice(&header_preimage_limbs);
+    builder.push_scope("O1 DAG append: old-root lane 1 equals public prior root");
+    let old_root1_diff = builder.sub(old_root.1, dag_start_root1);
+    let old_root1_gate = builder.mul(dag_active, old_root1_diff);
+    builder.assert_zero(old_root1_gate);
+    builder.pop_scope();
 
-        let mut sha3_active: Vec<ExprId> = vec![one; BLOCK_HASH_DOMAIN_PREFIX.len()];
-        sha3_active.extend_from_slice(&header_preimage_active);
-        let domain_len = builder.define_const(EF::from(F::from_u64(BLOCK_HASH_DOMAIN_PREFIX.len() as u64)));
-        let sha3_message_len = builder.add(header_preimage_len, domain_len);
-        let sha3_digest = builder
-            .sha3_256_variable_packed_bytes::<F>(
-                &sha3_message,
-                BLOCK_HASH_DOMAIN_PREFIX.len() + MAX_HEADER_PREIMAGE_BYTES,
-                &sha3_active,
-                sha3_message_len,
-            )
-            .map_err(|e| format!("constrain canonical BlockHash SHA3-256: {e:?}"))?;
+    builder.push_scope("O1 DAG append: new-root lane 0 equals public appended root");
+    let new_root0_diff = builder.sub(new_root.0, dag_end_root0);
+    let new_root0_gate = builder.mul(dag_active, new_root0_diff);
+    builder.assert_zero(new_root0_gate);
+    builder.pop_scope();
 
-        let two_pow_16 = builder.define_const(EF::from(F::from_u64(1u64 << 16)));
+    builder.push_scope("O1 DAG append: new-root lane 1 equals public appended root");
+    let new_root1_diff = builder.sub(new_root.1, dag_end_root1);
+    let new_root1_gate = builder.mul(dag_active, new_root1_diff);
+    builder.assert_zero(new_root1_gate);
+    builder.pop_scope();
 
-        // Canonical header layout: version[2], expanded-level-count[8], then
-        // (level-parent-count[8] || hashes[32 each]) for each expanded level.
-        // The first direct-parent level therefore starts at byte offset 10 and
-        // its hashes start at byte offset 18. For a seed with no parents the
-        // level count is zero and those subsequent bytes belong to header roots.
-        let parent_level_low = header_preimage_limbs[1];
-        // The expanded level count is a canonical u8 serialized in a u64 slot.
-        for byte in 0..10 {
-            let missing = builder.sub(one, header_preimage_active[byte]);
-            let gated = builder.mul(active, missing);
-            builder.assert_zero(gated);
+    // 7. Authenticate the public block hash from the exact canonical header preimage.
+    // The 32-byte BlockHash domain prefix is fixed circuit data, not a witness value.
+    let mut sha3_message: Vec<ExprId> = BLOCK_HASH_DOMAIN_PREFIX
+        .as_slice()
+        .chunks_exact(2)
+        .map(|pair| builder.define_const(EF::from(F::from_u64(u16::from_le_bytes([pair[0], pair[1]]) as u64))))
+        .collect();
+    sha3_message.extend_from_slice(&header_preimage_limbs);
+
+    let mut sha3_active: Vec<ExprId> = vec![one; BLOCK_HASH_DOMAIN_PREFIX.len()];
+    sha3_active.extend_from_slice(&header_preimage_active);
+    let domain_len = builder.define_const(EF::from(F::from_u64(BLOCK_HASH_DOMAIN_PREFIX.len() as u64)));
+    let sha3_message_len = builder.add(header_preimage_len, domain_len);
+    let sha3_digest = builder
+        .sha3_256_variable_packed_bytes::<F>(
+            &sha3_message,
+            BLOCK_HASH_DOMAIN_PREFIX.len() + MAX_HEADER_PREIMAGE_BYTES,
+            &sha3_active,
+            sha3_message_len,
+        )
+        .map_err(|e| format!("constrain canonical BlockHash SHA3-256: {e:?}"))?;
+
+    let two_pow_16 = builder.define_const(EF::from(F::from_u64(1u64 << 16)));
+
+    // Canonical header layout: version[2], expanded-level-count[8], then
+    // (level-parent-count[8] || hashes[32 each]) for each expanded level.
+    // The first direct-parent level therefore starts at byte offset 10 and
+    // its hashes start at byte offset 18. For a seed with no parents the
+    // level count is zero and those subsequent bytes belong to header roots.
+    let parent_level_low = header_preimage_limbs[1];
+    // The expanded level count is a canonical u8 serialized in a u64 slot.
+    for byte in 0..10 {
+        let missing = builder.sub(one, header_preimage_active[byte]);
+        let gated = builder.mul(active, missing);
+        builder.assert_zero(gated);
+    }
+    for limb in 2..5 {
+        let gated = builder.mul(active, header_preimage_limbs[limb]);
+        builder.assert_zero(gated);
+    }
+    let level_bits =
+        builder.decompose_to_bits::<F>(parent_level_low, 16).map_err(|e| format!("header parent-level count bits: {e:?}"))?;
+    for bit in &level_bits[8..] {
+        let gated = builder.mul(active, *bit);
+        builder.assert_zero(gated);
+    }
+    let mut level_is_zero = one;
+    for bit in &level_bits[..8] {
+        let not_bit = builder.sub(one, *bit);
+        level_is_zero = builder.mul(level_is_zero, not_bit);
+    }
+    let level_is_nonzero = builder.sub(one, level_is_zero);
+    // A nonempty direct-parent set must have a serialized parent level. An
+    // empty direct-parent list may have zero levels or an explicitly empty level.
+    let no_level = builder.sub(one, level_is_nonzero);
+    let missing_level = builder.mul(parent_active[0], no_level);
+    let missing_level = builder.mul(active, missing_level);
+    builder.assert_zero(missing_level);
+
+    // A serialized first level has an eight-byte direct-parent count immediately
+    // before its hashes. This count must equal the number of link slots, including
+    // the valid zero-parent case.
+    let direct_count_diff = builder.sub(header_preimage_limbs[5], n_parents);
+    let direct_count_check = builder.mul(active, level_is_nonzero);
+    let direct_count_check = builder.mul(direct_count_check, direct_count_diff);
+    builder.assert_zero(direct_count_check);
+    for limb in 6..9 {
+        let gated = builder.mul(active, level_is_nonzero);
+        let gated = builder.mul(gated, header_preimage_limbs[limb]);
+        builder.assert_zero(gated);
+    }
+    for byte in 10..18 {
+        let missing_flag = builder.sub(one, header_preimage_active[byte]);
+        let gated = builder.mul(active, level_is_nonzero);
+        let gated = builder.mul(gated, missing_flag);
+        builder.assert_zero(gated);
+    }
+
+    // Verify that every link-sorted parent hash is exactly one of the raw
+    // direct-parent hashes in the canonical header preimage. Column sums
+    // above enforce a one-to-one permutation (no omission or duplication).
+    for j in 0..MAX_CHAIN_PARENTS {
+        let mut header_position_active = zero;
+        for p in 0..MAX_CHAIN_PARENTS {
+            header_position_active = builder.add(header_position_active, parent_header_map[p * MAX_CHAIN_PARENTS + j]);
         }
-        for limb in 2..5 {
-            let gated = builder.mul(active, header_preimage_limbs[limb]);
-            builder.assert_zero(gated);
-        }
-        let level_bits = builder.decompose_to_bits::<F>(parent_level_low, 16)
-            .map_err(|e| format!("header parent-level count bits: {e:?}"))?;
-        for bit in &level_bits[8..] {
-            let gated = builder.mul(active, *bit);
-            builder.assert_zero(gated);
-        }
-        let mut level_is_zero = one;
-        for bit in &level_bits[..8] {
-            let not_bit = builder.sub(one, *bit);
-            level_is_zero = builder.mul(level_is_zero, not_bit);
-        }
-        let level_is_nonzero = builder.sub(one, level_is_zero);
-        // A nonempty direct-parent set must have a serialized parent level. An
-        // empty direct-parent list may have zero levels or an explicitly empty level.
-        let no_level = builder.sub(one, level_is_nonzero);
-        let missing_level = builder.mul(parent_active[0], no_level);
-        let missing_level = builder.mul(active, missing_level);
-        builder.assert_zero(missing_level);
-
-        // A serialized first level has an eight-byte direct-parent count immediately
-        // before its hashes. This count must equal the number of link slots, including
-        // the valid zero-parent case.
-        let direct_count_diff = builder.sub(header_preimage_limbs[5], n_parents);
-        let direct_count_check = builder.mul(active, level_is_nonzero);
-        let direct_count_check = builder.mul(direct_count_check, direct_count_diff);
-        builder.assert_zero(direct_count_check);
-        for limb in 6..9 {
+        for byte in 0..32 {
+            let header_byte_active = header_preimage_active[18 + j * 32 + byte];
+            let missing = builder.sub(one, header_byte_active);
             let gated = builder.mul(active, level_is_nonzero);
-            let gated = builder.mul(gated, header_preimage_limbs[limb]);
+            let gated = builder.mul(gated, header_position_active);
+            let gated = builder.mul(gated, missing);
             builder.assert_zero(gated);
         }
-        for byte in 10..18 {
-            let missing_flag = builder.sub(one, header_preimage_active[byte]);
-            let gated = builder.mul(active, level_is_nonzero);
-            let gated = builder.mul(gated, missing_flag);
-            builder.assert_zero(gated);
-        }
-
-        // Verify that every link-sorted parent hash is exactly one of the raw
-        // direct-parent hashes in the canonical header preimage. Column sums
-        // above enforce a one-to-one permutation (no omission or duplication).
-        for j in 0..MAX_CHAIN_PARENTS {
-            let mut header_position_active = zero;
+        for limb in 0..8 {
+            let packed_index = 9 + j * 16 + limb * 2;
+            let header_u32 = builder.mul_add(header_preimage_limbs[packed_index + 1], two_pow_16, header_preimage_limbs[packed_index]);
             for p in 0..MAX_CHAIN_PARENTS {
-                header_position_active = builder.add(
-                    header_position_active,
-                    parent_header_map[p * MAX_CHAIN_PARENTS + j],
-                );
-            }
-            for byte in 0..32 {
-                let header_byte_active = header_preimage_active[18 + j * 32 + byte];
-                let missing = builder.sub(one, header_byte_active);
+                let map = parent_header_map[p * MAX_CHAIN_PARENTS + j];
+                let diff = builder.sub(parent_hash_limbs[p * 8 + limb], header_u32);
                 let gated = builder.mul(active, level_is_nonzero);
-                let gated = builder.mul(gated, header_position_active);
-                let gated = builder.mul(gated, missing);
+                let gated = builder.mul(gated, map);
+                let gated = builder.mul(gated, diff);
                 builder.assert_zero(gated);
             }
-            for limb in 0..8 {
-                let packed_index = 9 + j * 16 + limb * 2;
-                let header_u32 = builder.mul_add(
-                    header_preimage_limbs[packed_index + 1],
-                    two_pow_16,
-                    header_preimage_limbs[packed_index],
-                );
-                for p in 0..MAX_CHAIN_PARENTS {
-                    let map = parent_header_map[p * MAX_CHAIN_PARENTS + j];
-                    let diff = builder.sub(parent_hash_limbs[p * 8 + limb], header_u32);
-                    let gated = builder.mul(active, level_is_nonzero);
-                    let gated = builder.mul(gated, map);
-                    let gated = builder.mul(gated, diff);
-                    builder.assert_zero(gated);
-                }
-            }
+        }
+    }
+
+    for limb in 0..8 {
+        let digest_u32 = builder.mul_add(sha3_digest[limb * 2 + 1], two_pow_16, sha3_digest[limb * 2]);
+        let hash_diff = builder.sub(digest_u32, block_hash_limbs[limb]);
+        let active_hash_diff = builder.mul(active, hash_diff);
+        builder.assert_zero(active_hash_diff);
+    }
+
+    // 8. Authenticated linear parents_by_level parser -> extract account_commitment & daa_score.
+    let four_c = builder.define_const(EF::from(F::from_u64(4)));
+    let u32_max_c = builder.define_const(EF::from(F::from_u64(0xffff_ffffu64)));
+    let mut rem_levels = header_preimage_limbs[1];
+    let mut rem_hash_words = zero;
+    let mut prev_done = zero;
+    let mut ext_acct_u16 = [zero; 16];
+    let mut ext_daa_u16 = [zero; 4];
+
+    for w in 0..MAX_PARENTS_BY_LEVEL_WORDS {
+        let (is_hash_nz, not_hash_nz) = if w == 0 {
+            (zero, one)
+        } else {
+            let is_hash_nz = builder.alloc_private_input("pbl_is_hash_nz");
+            let hash_inv = builder.alloc_private_input("pbl_hash_inv");
+            builder.assert_bool(is_hash_nz);
+            let not_hash_nz = builder.sub(one, is_hash_nz);
+            let h_zero = builder.mul(rem_hash_words, not_hash_nz);
+            let h_zero_a = builder.mul(active, h_zero);
+            builder.assert_zero(h_zero_a);
+            let h_inv_p = builder.mul(rem_hash_words, hash_inv);
+            let h_inv_d = builder.sub(h_inv_p, is_hash_nz);
+            let h_inv_a = builder.mul(active, h_inv_d);
+            builder.assert_zero(h_inv_a);
+            (is_hash_nz, not_hash_nz)
+        };
+        let is_lvl_nz = builder.alloc_private_input("pbl_is_lvl_nz");
+        let lvl_inv = builder.alloc_private_input("pbl_lvl_inv");
+        builder.assert_bool(is_lvl_nz);
+
+        let not_lvl_nz = builder.sub(one, is_lvl_nz);
+        let l_zero = builder.mul(rem_levels, not_lvl_nz);
+        let l_zero_a = builder.mul(active, l_zero);
+        builder.assert_zero(l_zero_a);
+        let l_inv_p = builder.mul(rem_levels, lvl_inv);
+        let l_inv_d = builder.sub(l_inv_p, is_lvl_nz);
+        let l_inv_a = builder.mul(active, l_inv_d);
+        builder.assert_zero(l_inv_a);
+
+        let take_hash = is_hash_nz;
+        let take_len = builder.mul(not_hash_nz, is_lvl_nz);
+        let is_done = builder.mul(not_hash_nz, not_lvl_nz);
+        let not_prev_done = builder.sub(one, prev_done);
+        let is_end = builder.mul(is_done, not_prev_done);
+
+        let limb_base = 5 + 4 * w;
+        let byte_base = 10 + 8 * w;
+
+        let consuming = builder.add(take_hash, take_len);
+        let miss_word = builder.sub(one, header_preimage_active[byte_base + 7]);
+        let active_cons = builder.mul(active, consuming);
+        let cons_chk = builder.mul(active_cons, miss_word);
+        builder.assert_zero(cons_chk);
+
+        let active_take_len = builder.mul(active, take_len);
+        for hi in 1..4 {
+            let hi_chk = builder.mul(active_take_len, header_preimage_limbs[limb_base + hi]);
+            builder.assert_zero(hi_chk);
         }
 
-        for limb in 0..8 {
-            let digest_u32 = builder.mul_add(sha3_digest[limb * 2 + 1], two_pow_16, sha3_digest[limb * 2]);
-            let hash_diff = builder.sub(digest_u32, block_hash_limbs[limb]);
-            let active_hash_diff = builder.mul(active, hash_diff);
-            builder.assert_zero(active_hash_diff);
-        }
+        let active_end = builder.mul(active, is_end);
+        let miss_tail = builder.sub(one, header_preimage_active[byte_base + 123]);
+        let tail_chk = builder.mul(active_end, miss_tail);
+        builder.assert_zero(tail_chk);
 
-        // 8. Authenticated linear parents_by_level parser -> extract account_commitment & daa_score.
-        let four_c = builder.define_const(EF::from(F::from_u64(4)));
-        let u32_max_c = builder.define_const(EF::from(F::from_u64(0xffff_ffffu64)));
-        let mut rem_levels = header_preimage_limbs[1];
-        let mut rem_hash_words = zero;
-        let mut prev_done = zero;
-        let mut ext_acct_u16 = [zero; 16];
-        let mut ext_daa_u16 = [zero; 4];
-
-        for w in 0..MAX_PARENTS_BY_LEVEL_WORDS {
-            let (is_hash_nz, not_hash_nz) = if w == 0 {
-                (zero, one)
-            } else {
-                let is_hash_nz = builder.alloc_private_input("pbl_is_hash_nz");
-                let hash_inv = builder.alloc_private_input("pbl_hash_inv");
-                builder.assert_bool(is_hash_nz);
-                let not_hash_nz = builder.sub(one, is_hash_nz);
-                let h_zero = builder.mul(rem_hash_words, not_hash_nz);
-                let h_zero_a = builder.mul(active, h_zero);
-                builder.assert_zero(h_zero_a);
-                let h_inv_p = builder.mul(rem_hash_words, hash_inv);
-                let h_inv_d = builder.sub(h_inv_p, is_hash_nz);
-                let h_inv_a = builder.mul(active, h_inv_d);
-                builder.assert_zero(h_inv_a);
-                (is_hash_nz, not_hash_nz)
-            };
-            let is_lvl_nz = builder.alloc_private_input("pbl_is_lvl_nz");
-            let lvl_inv = builder.alloc_private_input("pbl_lvl_inv");
-            builder.assert_bool(is_lvl_nz);
-
-            let not_lvl_nz = builder.sub(one, is_lvl_nz);
-            let l_zero = builder.mul(rem_levels, not_lvl_nz);
-            let l_zero_a = builder.mul(active, l_zero);
-            builder.assert_zero(l_zero_a);
-            let l_inv_p = builder.mul(rem_levels, lvl_inv);
-            let l_inv_d = builder.sub(l_inv_p, is_lvl_nz);
-            let l_inv_a = builder.mul(active, l_inv_d);
-            builder.assert_zero(l_inv_a);
-
-            let take_hash = is_hash_nz;
-            let take_len = builder.mul(not_hash_nz, is_lvl_nz);
-            let is_done = builder.mul(not_hash_nz, not_lvl_nz);
-            let not_prev_done = builder.sub(one, prev_done);
-            let is_end = builder.mul(is_done, not_prev_done);
-
-            let limb_base = 5 + 4 * w;
-            let byte_base = 10 + 8 * w;
-
-            let consuming = builder.add(take_hash, take_len);
-            let miss_word = builder.sub(one, header_preimage_active[byte_base + 7]);
-            let active_cons = builder.mul(active, consuming);
-            let cons_chk = builder.mul(active_cons, miss_word);
-            builder.assert_zero(cons_chk);
-
-            let active_take_len = builder.mul(active, take_len);
-            for hi in 1..4 {
-                let hi_chk = builder.mul(active_take_len, header_preimage_limbs[limb_base + hi]);
-                builder.assert_zero(hi_chk);
-            }
-
-            let active_end = builder.mul(active, is_end);
-            let miss_tail = builder.sub(one, header_preimage_active[byte_base + 123]);
-            let tail_chk = builder.mul(active_end, miss_tail);
-            builder.assert_zero(tail_chk);
-
-            for j in 0..16 {
-                ext_acct_u16[j] = builder.mul_add(is_end, header_preimage_limbs[limb_base + 32 + j], ext_acct_u16[j]);
-            }
-            for j in 0..4 {
-                ext_daa_u16[j] = builder.mul_add(is_end, header_preimage_limbs[limb_base + 58 + j], ext_daa_u16[j]);
-            }
-
-            let level_words = builder.mul(header_preimage_limbs[limb_base], four_c);
-            let added_words = builder.mul(take_len, level_words);
-            rem_levels = builder.sub(rem_levels, take_len);
-            let rem_h_dec = builder.sub(rem_hash_words, take_hash);
-            rem_hash_words = builder.add(rem_h_dec, added_words);
-            prev_done = is_done;
-        }
-
-        let rem_l_chk = builder.mul(active, rem_levels);
-        builder.assert_zero(rem_l_chk);
-        let rem_h_chk = builder.mul(active, rem_hash_words);
-        builder.assert_zero(rem_h_chk);
-        let is_end_last = builder.sub(one, prev_done);
-        let last_limb_base = 5 + 4 * MAX_PARENTS_BY_LEVEL_WORDS;
-        let last_byte_base = 10 + 8 * MAX_PARENTS_BY_LEVEL_WORDS;
-        let miss_tail_last = builder.sub(one, header_preimage_active[last_byte_base + 123]);
-        let active_end_last = builder.mul(active, is_end_last);
-        let tail_last_chk = builder.mul(active_end_last, miss_tail_last);
-        builder.assert_zero(tail_last_chk);
         for j in 0..16 {
-            ext_acct_u16[j] = builder.mul_add(is_end_last, header_preimage_limbs[last_limb_base + 32 + j], ext_acct_u16[j]);
+            ext_acct_u16[j] = builder.mul_add(is_end, header_preimage_limbs[limb_base + 32 + j], ext_acct_u16[j]);
         }
         for j in 0..4 {
-            ext_daa_u16[j] = builder.mul_add(is_end_last, header_preimage_limbs[last_limb_base + 58 + j], ext_daa_u16[j]);
+            ext_daa_u16[j] = builder.mul_add(is_end, header_preimage_limbs[limb_base + 58 + j], ext_daa_u16[j]);
         }
 
-        for k in 0..4 {
-            let id_sr_diff = builder.sub(pis[32 + k], pis[14 + k]);
-            let id_sr_chk = builder.mul(inactive, id_sr_diff);
-            builder.assert_zero(id_sr_chk);
-            let seed_sr_s = builder.mul(active_seed, pis[14 + k]);
-            builder.assert_zero(seed_sr_s);
-            let seed_sr_e = builder.mul(active_seed, pis[32 + k]);
-            builder.assert_zero(seed_sr_e);
+        let level_words = builder.mul(header_preimage_limbs[limb_base], four_c);
+        let added_words = builder.mul(take_len, level_words);
+        rem_levels = builder.sub(rem_levels, take_len);
+        let rem_h_dec = builder.sub(rem_hash_words, take_hash);
+        rem_hash_words = builder.add(rem_h_dec, added_words);
+        prev_done = is_done;
+    }
 
-            let lo32 = builder.mul_add(ext_acct_u16[k * 4 + 1], two_pow_16, ext_acct_u16[k * 4]);
-            let hi32 = builder.mul_add(ext_acct_u16[k * 4 + 3], two_pow_16, ext_acct_u16[k * 4 + 2]);
+    let rem_l_chk = builder.mul(active, rem_levels);
+    builder.assert_zero(rem_l_chk);
+    let rem_h_chk = builder.mul(active, rem_hash_words);
+    builder.assert_zero(rem_h_chk);
+    let is_end_last = builder.sub(one, prev_done);
+    let last_limb_base = 5 + 4 * MAX_PARENTS_BY_LEVEL_WORDS;
+    let last_byte_base = 10 + 8 * MAX_PARENTS_BY_LEVEL_WORDS;
+    let miss_tail_last = builder.sub(one, header_preimage_active[last_byte_base + 123]);
+    let active_end_last = builder.mul(active, is_end_last);
+    let tail_last_chk = builder.mul(active_end_last, miss_tail_last);
+    builder.assert_zero(tail_last_chk);
+    for j in 0..16 {
+        ext_acct_u16[j] = builder.mul_add(is_end_last, header_preimage_limbs[last_limb_base + 32 + j], ext_acct_u16[j]);
+    }
+    for j in 0..4 {
+        ext_daa_u16[j] = builder.mul_add(is_end_last, header_preimage_limbs[last_limb_base + 58 + j], ext_daa_u16[j]);
+    }
 
-            let hi_is_max = builder.alloc_private_input("acct_hi_is_max");
-            let hi_diff_inv = builder.alloc_private_input("acct_hi_diff_inv");
-            builder.assert_bool(hi_is_max);
-            let hi_diff = builder.sub(hi32, u32_max_c);
-            let not_hi_max = builder.sub(one, hi_is_max);
-            let hm1 = builder.mul(hi_diff, hi_is_max);
-            let hm1_a = builder.mul(active_has_prev, hm1);
-            builder.assert_zero(hm1_a);
-            let hm2_p = builder.mul(hi_diff, hi_diff_inv);
-            let hm2_d = builder.sub(hm2_p, not_hi_max);
-            let hm2_a = builder.mul(active_has_prev, hm2_d);
-            builder.assert_zero(hm2_a);
-            let hm3 = builder.mul(hi_is_max, lo32);
-            let hm3_a = builder.mul(active_has_prev, hm3);
-            builder.assert_zero(hm3_a);
+    for k in 0..4 {
+        let id_sr_diff = builder.sub(pis[32 + k], pis[14 + k]);
+        let id_sr_chk = builder.mul(inactive, id_sr_diff);
+        builder.assert_zero(id_sr_chk);
+        let seed_sr_s = builder.mul(active_seed, pis[14 + k]);
+        builder.assert_zero(seed_sr_s);
+        let seed_sr_e = builder.mul(active_seed, pis[32 + k]);
+        builder.assert_zero(seed_sr_e);
 
-            let elem = builder.mul_add(hi32, two_pow_32, lo32);
-            let sr_d = builder.sub(elem, pis[32 + k]);
-            let sr_a = builder.mul(active_has_prev, sr_d);
-            builder.assert_zero(sr_a);
-        }
+        let lo32 = builder.mul_add(ext_acct_u16[k * 4 + 1], two_pow_16, ext_acct_u16[k * 4]);
+        let hi32 = builder.mul_add(ext_acct_u16[k * 4 + 3], two_pow_16, ext_acct_u16[k * 4 + 2]);
 
-        let ext_daa_lo = builder.mul_add(ext_daa_u16[1], two_pow_16, ext_daa_u16[0]);
-        let ext_daa_hi = builder.mul_add(ext_daa_u16[3], two_pow_16, ext_daa_u16[2]);
-        if export_daa {
-            builder.decompose_to_bits::<F>(pis[37], 32).map_err(|e| format!("header daa_lo bits: {e:?}"))?;
-            builder.decompose_to_bits::<F>(pis[38], 32).map_err(|e| format!("header daa_hi bits: {e:?}"))?;
-            let daa_lo_d = builder.sub(pis[37], ext_daa_lo);
-            let daa_lo_a = builder.mul(active, daa_lo_d);
-            builder.assert_zero(daa_lo_a);
-            let daa_hi_d = builder.sub(pis[38], ext_daa_hi);
-            let daa_hi_a = builder.mul(active, daa_hi_d);
-            builder.assert_zero(daa_hi_a);
-        }
+        let hi_is_max = builder.alloc_private_input("acct_hi_is_max");
+        let hi_diff_inv = builder.alloc_private_input("acct_hi_diff_inv");
+        builder.assert_bool(hi_is_max);
+        let hi_diff = builder.sub(hi32, u32_max_c);
+        let not_hi_max = builder.sub(one, hi_is_max);
+        let hm1 = builder.mul(hi_diff, hi_is_max);
+        let hm1_a = builder.mul(active_has_prev, hm1);
+        builder.assert_zero(hm1_a);
+        let hm2_p = builder.mul(hi_diff, hi_diff_inv);
+        let hm2_d = builder.sub(hm2_p, not_hi_max);
+        let hm2_a = builder.mul(active_has_prev, hm2_d);
+        builder.assert_zero(hm2_a);
+        let hm3 = builder.mul(hi_is_max, lo32);
+        let hm3_a = builder.mul(active_has_prev, hm3);
+        builder.assert_zero(hm3_a);
 
-        let exports: Vec<StatementExport> = pis.into_iter().map(StatementExport::Base).collect();
-        let schema = builder.set_statement_exports::<F>(&exports).map_err(|e| format!("statement exports: {e:?}"))?;
+        let elem = builder.mul_add(hi32, two_pow_32, lo32);
+        let sr_d = builder.sub(elem, pis[32 + k]);
+        let sr_a = builder.mul(active_has_prev, sr_d);
+        builder.assert_zero(sr_a);
+    }
 
-        let circuit = builder.build().map_err(|e| format!("build chain circuit: {e:?}"))?;
+    let ext_daa_lo = builder.mul_add(ext_daa_u16[1], two_pow_16, ext_daa_u16[0]);
+    let ext_daa_hi = builder.mul_add(ext_daa_u16[3], two_pow_16, ext_daa_u16[2]);
+    if export_daa {
+        builder.decompose_to_bits::<F>(pis[37], 32).map_err(|e| format!("header daa_lo bits: {e:?}"))?;
+        builder.decompose_to_bits::<F>(pis[38], 32).map_err(|e| format!("header daa_hi bits: {e:?}"))?;
+        let daa_lo_d = builder.sub(pis[37], ext_daa_lo);
+        let daa_lo_a = builder.mul(active, daa_lo_d);
+        builder.assert_zero(daa_lo_a);
+        let daa_hi_d = builder.sub(pis[38], ext_daa_hi);
+        let daa_hi_a = builder.mul(active, daa_hi_d);
+        builder.assert_zero(daa_hi_a);
+    }
 
-        let preprocessors: Vec<Box<dyn NpoPreprocessor<F>>> = vec![
-            Box::new(KeccakF1600Preprocessor),
-            Box::new(Poseidon2Preprocessor),
-            Box::new(RecomposePreprocessor::new(true)),
-            Box::new(StatementPreprocessor::new(schema.clone())),
-        ];
-        let mut air_builders: Vec<Box<dyn NpoAirBuilder<RecursionConfig, 2>>> =
-            poseidon2_air_builders_for_configs::<RecursionConfig, 2>(vec![Poseidon2Config::GOLDILOCKS_D2_W8]);
-        air_builders.push(Box::new(KeccakF1600AirBuilder::<2>));
-        air_builders.extend(recompose_air_builders::<RecursionConfig, 2>(1, true));
-        air_builders.push(Box::new(StatementAirBuilder::<2>::new(schema.clone())));
-        let mut prover = BatchStarkProver::new(config).with_table_packing(TablePacking::new(4, 4).with_min_trace_height(32));
-        prover.register_poseidon2_table::<2>(Poseidon2Config::GOLDILOCKS_D2_W8);
-        prover.register_table_prover(Box::new(KeccakF1600Prover::<2>));
-        prover.register_recompose_table::<2>(true);
-        prover.register_table_prover(Box::new(StatementProver::<2>::new(schema)));
+    let exports: Vec<StatementExport> = pis.into_iter().map(StatementExport::Base).collect();
+    let schema = builder.set_statement_exports::<F>(&exports).map_err(|e| format!("statement exports: {e:?}"))?;
 
-        let prepared = prover
-            .prepare_circuit::<EF, 2>(&circuit, &preprocessors, &air_builders, ConstraintProfile::Standard)
-            .map_err(|e| format!("prepare chain prover: {e:?}"))?;
+    let circuit = builder.build().map_err(|e| format!("build chain circuit: {e:?}"))?;
 
-        Ok((circuit, prepared))
+    let preprocessors: Vec<Box<dyn NpoPreprocessor<F>>> = vec![
+        Box::new(KeccakF1600Preprocessor),
+        Box::new(Poseidon2Preprocessor),
+        Box::new(RecomposePreprocessor::new(true)),
+        Box::new(StatementPreprocessor::new(schema.clone())),
+    ];
+    let mut air_builders: Vec<Box<dyn NpoAirBuilder<RecursionConfig, 2>>> =
+        poseidon2_air_builders_for_configs::<RecursionConfig, 2>(vec![Poseidon2Config::GOLDILOCKS_D2_W8]);
+    air_builders.push(Box::new(KeccakF1600AirBuilder::<2>));
+    air_builders.extend(recompose_air_builders::<RecursionConfig, 2>(1, true));
+    air_builders.push(Box::new(StatementAirBuilder::<2>::new(schema.clone())));
+    let mut prover = BatchStarkProver::new(config).with_table_packing(TablePacking::new(4, 4).with_min_trace_height(32));
+    prover.register_poseidon2_table::<2>(Poseidon2Config::GOLDILOCKS_D2_W8);
+    prover.register_table_prover(Box::new(KeccakF1600Prover::<2>));
+    prover.register_recompose_table::<2>(true);
+    prover.register_table_prover(Box::new(StatementProver::<2>::new(schema)));
+
+    let prepared = prover
+        .prepare_circuit::<EF, 2>(&circuit, &preprocessors, &air_builders, ConstraintProfile::Standard)
+        .map_err(|e| format!("prepare chain prover: {e:?}"))?;
+
+    Ok((circuit, prepared))
 }
 
 impl ChainStepProver {
@@ -2446,20 +2431,49 @@ impl ChainStepProver {
     /// The result is cached because it is independent of block contents.
     pub fn fixed_v32_verifier_artifact(&self) -> Result<Vec<u8>, String> {
         static V32_PIN: std::sync::OnceLock<Result<Vec<u8>, String>> = std::sync::OnceLock::new();
-        (*V32_PIN
-            .get_or_init(|| {
-                let mut identity = self.prove_identity(0, [0u8; 32], [0u8; 32], 1)?;
-                for level in 0..CHAIN_FRONTIER_LEVELS {
-                    identity = compose_two_chain_nodes(&identity, &identity)
-                        .map_err(|e| format!("derive canonical V32 verifier at level {}: {e}", level + 1))?;
-                }
-                identity.statement.validate_canonical()?;
-                if identity.statement.step_count != 0 || identity.statement.depth_end != 1 {
-                    return Err("canonical V32 identity changed its zero-step endpoint".into());
-                }
-                identity.export_verifier_artifact()
-            }))
-            .clone()
+        (*V32_PIN.get_or_init(|| {
+            // Derive the pin through the exact archive-composition path used by
+            // ChainProofFrontierArchive::finalize_fixed_height. The native-node
+            // composition path can serialize a different verifier artifact.
+            let identity_node = self.prove_identity_with_state(
+                0,
+                [0u8; 32],
+                [0u8; 32],
+                1,
+                [0u8; 32],
+            )?;
+
+            let mut identity_archive = ChainProofArchive::from_node(&identity_node)
+                .map_err(|e| format!("archive canonical V32 identity leaf: {e}"))?;
+
+            for level in 0..CHAIN_FRONTIER_LEVELS {
+                identity_archive = compose_chain_proof_archives(
+                    &identity_archive,
+                    &identity_archive,
+                )
+                .map_err(|e| {
+                    format!(
+                        "derive canonical V32 archive verifier at level {}: {e}",
+                        level + 1
+                    )
+                })?;
+            }
+
+            identity_archive.validate_envelope()?;
+            identity_archive.wire.statement.validate_canonical()?;
+
+            if identity_archive.wire.statement.step_count != 0
+                || identity_archive.wire.statement.depth_end != 1
+            {
+                return Err(
+                    "canonical V32 identity changed its zero-step endpoint".into()
+                );
+            }
+
+            identity_archive.verify_self_consistency()?;
+            Ok(identity_archive.verifier_artifact)
+        }))
+        .clone()
     }
 
     pub fn prove_step(&self, w: &ChainStepWitness) -> Result<ChainProofNode, String> {
@@ -2507,7 +2521,8 @@ impl ChainStepProver {
 
         let pub_ef: Vec<EF> = statement.to_base_fields().into_iter().map(EF::from).collect();
 
-        let mut priv_ef: Vec<EF> = Vec::with_capacity(4 + 16 + MAX_CHAIN_PARENTS * 26 + MAX_CHAIN_PARENTS * MAX_CHAIN_PARENTS + (MAX_CHAIN_PARENTS - 1) * 9);
+        let mut priv_ef: Vec<EF> =
+            Vec::with_capacity(4 + 16 + MAX_CHAIN_PARENTS * 26 + MAX_CHAIN_PARENTS * MAX_CHAIN_PARENTS + (MAX_CHAIN_PARENTS - 1) * 9);
 
         // active, has_prev, n_parents, depth_prev_minus_1
         for _ in 0..4 {
@@ -2567,10 +2582,18 @@ impl ChainStepProver {
 
         // DAG mode is derived from public tag (identity tag 0 here), so all
         // reserved parent membership and append-path witnesses are canonical zero.
-        for _ in 0..MAX_CHAIN_PARENTS { priv_ef.push(EF::ZERO); }
-        for _ in 0..(MAX_CHAIN_PARENTS * DAG_ACCUMULATOR_DEPTH * 4) { priv_ef.push(EF::ZERO); }
-        for _ in 0..(DAG_ACCUMULATOR_DEPTH * 4) { priv_ef.push(EF::ZERO); }
-        for _ in 0..(MAX_PARENTS_BY_LEVEL_WORDS * 4 + 6) { priv_ef.push(EF::ZERO); }
+        for _ in 0..MAX_CHAIN_PARENTS {
+            priv_ef.push(EF::ZERO);
+        }
+        for _ in 0..(MAX_CHAIN_PARENTS * DAG_ACCUMULATOR_DEPTH * 4) {
+            priv_ef.push(EF::ZERO);
+        }
+        for _ in 0..(DAG_ACCUMULATOR_DEPTH * 4) {
+            priv_ef.push(EF::ZERO);
+        }
+        for _ in 0..(MAX_PARENTS_BY_LEVEL_WORDS * 4 + 6) {
+            priv_ef.push(EF::ZERO);
+        }
 
         let mut runner = self.circuit.runner();
         runner.set_public_inputs(&pub_ef).map_err(|e| format!("set identity public inputs: {e:?}"))?;
@@ -2614,9 +2637,7 @@ impl ChainStepProver {
     }
 }
 
-fn build_chain_step_witness_inputs(
-    w: &ChainStepWitness,
-) -> Result<(RecursiveChainStatement, Vec<EF>, Vec<EF>, u64), String> {
+fn build_chain_step_witness_inputs(w: &ChainStepWitness) -> Result<(RecursiveChainStatement, Vec<EF>, Vec<EF>, u64), String> {
     let (_end_w, header_acct_comm, header_daa) = parse_header_preimage_state_fields(&w.header_preimage)?;
     if w.depth_prev == 0 {
         if w.state_root_prev != [0u8; 32] || w.state_root_new != [0u8; 32] {
@@ -2625,268 +2646,268 @@ fn build_chain_step_witness_inputs(
     } else if w.state_root_new != header_acct_comm {
         return Err("non-genesis state_root_new does not match header.account_commitment".into());
     }
-        let dag_mode = w.order_tag == DAG_ACCUMULATOR_ORDER_TAG;
-        if w.other_parent_links.len() != w.other_parent_hashes.len() {
-            return Err("other parent link/hash arrays have different lengths".into());
+    let dag_mode = w.order_tag == DAG_ACCUMULATOR_ORDER_TAG;
+    if w.other_parent_links.len() != w.other_parent_hashes.len() {
+        return Err("other parent link/hash arrays have different lengths".into());
+    }
+    let expected_parent_count =
+        if dag_mode { w.other_parent_links.len() } else { w.other_parent_links.len() + if w.link_prev.is_some() { 1 } else { 0 } };
+    if w.direct_parent_hashes.len() != expected_parent_count {
+        return Err("direct header parent count differs from witness parent count".into());
+    }
+    let mut parent_pairs: Vec<([u8; 32], [u8; 32])> = Vec::with_capacity(w.direct_parent_hashes.len());
+    let has_prev = if dag_mode {
+        if w.link_prev.is_none() {
+            return Err("DAG accumulator step is missing the prior accumulator root".into());
         }
-        let expected_parent_count = if dag_mode {
-            w.other_parent_links.len()
-        } else {
-            w.other_parent_links.len() + if w.link_prev.is_some() { 1 } else { 0 }
-        };
-        if w.direct_parent_hashes.len() != expected_parent_count {
-            return Err("direct header parent count differs from witness parent count".into());
-        }
-        let mut parent_pairs: Vec<([u8; 32], [u8; 32])> = Vec::with_capacity(w.direct_parent_hashes.len());
-        let has_prev = if dag_mode {
-            if w.link_prev.is_none() {
-                return Err("DAG accumulator step is missing the prior accumulator root".into());
+        false
+    } else {
+        match (w.link_prev, w.block_hash_prev) {
+            (Some(prev_link), Some(prev_hash)) => {
+                parent_pairs.push((prev_link, prev_hash));
+                true
             }
-            false
-        } else {
-            match (w.link_prev, w.block_hash_prev) {
-                (Some(prev_link), Some(prev_hash)) => {
-                    parent_pairs.push((prev_link, prev_hash));
-                    true
-                }
-                (None, None) => false,
-                _ => return Err("selected parent hash/link presence mismatch".into()),
-            }
-        };
-        parent_pairs.extend(
-            w.other_parent_links
-                .iter()
-                .copied()
-                .zip(w.other_parent_hashes.iter().copied()),
-        );
-        if parent_pairs.len() > MAX_CHAIN_PARENTS {
-            return Err(format!("too many parents: {} > MAX_CHAIN_PARENTS ({})", parent_pairs.len(), MAX_CHAIN_PARENTS));
+            (None, None) => false,
+            _ => return Err("selected parent hash/link presence mismatch".into()),
         }
-        parent_pairs.sort_by_key(|(link, _hash)| *link);
-        if parent_pairs.windows(2).any(|pair| pair[0].0 == pair[1].0) {
-            return Err("duplicate parent link in chain step witness".into());
-        }
-        let parents: Vec<[u8; 32]> = parent_pairs.iter().map(|(link, _hash)| *link).collect();
-        let paired_parent_hashes: Vec<[u8; 32]> = parent_pairs.iter().map(|(_link, hash)| *hash).collect();
-        let mut sorted_header_hashes = w.direct_parent_hashes.clone();
-        sorted_header_hashes.sort_unstable();
-        if sorted_header_hashes.windows(2).any(|pair| pair[0] == pair[1]) {
-            return Err("duplicate direct parent hash in header witness".into());
-        }
-        let mut sorted_paired_hashes = paired_parent_hashes.clone();
-        sorted_paired_hashes.sort_unstable();
-        if sorted_paired_hashes != sorted_header_hashes {
-            return Err("parent link/hash pairs do not match the header direct-parent hash set".into());
-        }
-        if w.header_preimage.len() > MAX_HEADER_PREIMAGE_BYTES {
-            return Err(format!(
-                "canonical header preimage is {} bytes; maximum is {}",
-                w.header_preimage.len(), MAX_HEADER_PREIMAGE_BYTES
-            ));
-        }
-        if block_hash_from_header_preimage(&w.header_preimage) != w.block_hash {
-            return Err("block_hash does not match SHA3-256(BlockHash-domain || canonical header preimage)".into());
-        }
+    };
+    parent_pairs.extend(w.other_parent_links.iter().copied().zip(w.other_parent_hashes.iter().copied()));
+    if parent_pairs.len() > MAX_CHAIN_PARENTS {
+        return Err(format!("too many parents: {} > MAX_CHAIN_PARENTS ({})", parent_pairs.len(), MAX_CHAIN_PARENTS));
+    }
+    parent_pairs.sort_by_key(|(link, _hash)| *link);
+    if parent_pairs.windows(2).any(|pair| pair[0].0 == pair[1].0) {
+        return Err("duplicate parent link in chain step witness".into());
+    }
+    let parents: Vec<[u8; 32]> = parent_pairs.iter().map(|(link, _hash)| *link).collect();
+    let paired_parent_hashes: Vec<[u8; 32]> = parent_pairs.iter().map(|(_link, hash)| *hash).collect();
+    let mut sorted_header_hashes = w.direct_parent_hashes.clone();
+    sorted_header_hashes.sort_unstable();
+    if sorted_header_hashes.windows(2).any(|pair| pair[0] == pair[1]) {
+        return Err("duplicate direct parent hash in header witness".into());
+    }
+    let mut sorted_paired_hashes = paired_parent_hashes.clone();
+    sorted_paired_hashes.sort_unstable();
+    if sorted_paired_hashes != sorted_header_hashes {
+        return Err("parent link/hash pairs do not match the header direct-parent hash set".into());
+    }
+    if w.header_preimage.len() > MAX_HEADER_PREIMAGE_BYTES {
+        return Err(format!(
+            "canonical header preimage is {} bytes; maximum is {}",
+            w.header_preimage.len(),
+            MAX_HEADER_PREIMAGE_BYTES
+        ));
+    }
+    if block_hash_from_header_preimage(&w.header_preimage) != w.block_hash {
+        return Err("block_hash does not match SHA3-256(BlockHash-domain || canonical header preimage)".into());
+    }
 
-        let selected_idx = if !dag_mode {
-            if let Some(prev) = w.link_prev {
-                Some(parents.iter().position(|p| *p == prev).ok_or_else(|| "selected parent missing from sorted parents".to_string())?)
-            } else {
-                None
+    let selected_idx = if !dag_mode {
+        if let Some(prev) = w.link_prev {
+            Some(parents.iter().position(|p| *p == prev).ok_or_else(|| "selected parent missing from sorted parents".to_string())?)
+        } else {
+            None
+        }
+    } else {
+        None
+    };
+
+    let stmt = RecursiveChainStatement::from_witness(w);
+    let pub_ef: Vec<EF> = stmt.to_base_fields().into_iter().map(EF::from).collect();
+
+    if !dag_mode && w.block_hash_prev.is_some() != has_prev {
+        return Err("selected-parent block hash presence must match selected-parent link presence".into());
+    }
+    if dag_mode {
+        if w.depth_prev == 0 && w.block_hash_prev.is_some() {
+            return Err("DAG accumulator genesis must not have a prior tip hash".into());
+        }
+        if w.depth_prev > 0 && w.block_hash_prev.is_none() {
+            return Err("non-empty DAG accumulator must name its prior tip hash".into());
+        }
+    }
+    if w.depth_new != w.depth_prev.checked_add(1).ok_or_else(|| "chain depth overflow".to_string())? {
+        return Err("chain step depth must increase by exactly one".into());
+    }
+    let mut priv_ef: Vec<EF> =
+        Vec::with_capacity(4 + 16 + MAX_CHAIN_PARENTS * 26 + MAX_CHAIN_PARENTS * MAX_CHAIN_PARENTS + (MAX_CHAIN_PARENTS - 1) * 9);
+    priv_ef.push(EF::ONE); // active: real block transition
+    priv_ef.push(if has_prev { EF::ONE } else { EF::ZERO });
+    priv_ef.push(EF::from(F::from_u64(parents.len() as u64)));
+    priv_ef.push(EF::from(F::from_u64(w.depth_prev.saturating_sub(1) as u64)));
+
+    for limb in w.block_hash_prev.as_ref().map(bytes32_to_eight_u32_fields).unwrap_or([F::ZERO; 8]) {
+        priv_ef.push(EF::from(limb));
+    }
+    for limb in bytes32_to_eight_u32_fields(&w.block_hash) {
+        priv_ef.push(EF::from(limb));
+    }
+    for p in 0..MAX_CHAIN_PARENTS {
+        if p < parents.len() {
+            for limb in bytes32_to_eight_u32_fields(&parents[p]) {
+                priv_ef.push(EF::from(limb));
             }
+        } else {
+            for _ in 0..8 {
+                priv_ef.push(EF::ZERO);
+            }
+        }
+    }
+    for p in 0..MAX_CHAIN_PARENTS {
+        if p < paired_parent_hashes.len() {
+            for limb in bytes32_to_eight_u32_fields(&paired_parent_hashes[p]) {
+                priv_ef.push(EF::from(limb));
+            }
+        } else {
+            for _ in 0..8 {
+                priv_ef.push(EF::ZERO);
+            }
+        }
+    }
+    for p in 0..MAX_CHAIN_PARENTS {
+        let header_index = if p < paired_parent_hashes.len() {
+            Some(
+                w.direct_parent_hashes
+                    .iter()
+                    .position(|hash| hash == &paired_parent_hashes[p])
+                    .ok_or_else(|| "parent hash absent from canonical header parent list".to_string())?,
+            )
         } else {
             None
         };
-
-        let stmt = RecursiveChainStatement::from_witness(w);
-        let pub_ef: Vec<EF> = stmt.to_base_fields().into_iter().map(EF::from).collect();
-
-        if !dag_mode && w.block_hash_prev.is_some() != has_prev {
-            return Err("selected-parent block hash presence must match selected-parent link presence".into());
+        for j in 0..MAX_CHAIN_PARENTS {
+            priv_ef.push(if header_index == Some(j) { EF::ONE } else { EF::ZERO });
         }
-        if dag_mode {
-            if w.depth_prev == 0 && w.block_hash_prev.is_some() {
-                return Err("DAG accumulator genesis must not have a prior tip hash".into());
-            }
-            if w.depth_prev > 0 && w.block_hash_prev.is_none() {
-                return Err("non-empty DAG accumulator must name its prior tip hash".into());
-            }
-        }
-        if w.depth_new != w.depth_prev.checked_add(1).ok_or_else(|| "chain depth overflow".to_string())? {
-            return Err("chain step depth must increase by exactly one".into());
-        }
-        let mut priv_ef: Vec<EF> = Vec::with_capacity(4 + 16 + MAX_CHAIN_PARENTS * 26 + MAX_CHAIN_PARENTS * MAX_CHAIN_PARENTS + (MAX_CHAIN_PARENTS - 1) * 9);
-        priv_ef.push(EF::ONE); // active: real block transition
-        priv_ef.push(if has_prev { EF::ONE } else { EF::ZERO });
-        priv_ef.push(EF::from(F::from_u64(parents.len() as u64)));
-        priv_ef.push(EF::from(F::from_u64(w.depth_prev.saturating_sub(1) as u64)));
-
-        for limb in w.block_hash_prev.as_ref().map(bytes32_to_eight_u32_fields).unwrap_or([F::ZERO; 8]) {
-            priv_ef.push(EF::from(limb));
-        }
-        for limb in bytes32_to_eight_u32_fields(&w.block_hash) {
-            priv_ef.push(EF::from(limb));
-        }
-        for p in 0..MAX_CHAIN_PARENTS {
-            if p < parents.len() {
-                for limb in bytes32_to_eight_u32_fields(&parents[p]) {
-                    priv_ef.push(EF::from(limb));
-                }
-            } else {
-                for _ in 0..8 {
+    }
+    for p in 0..MAX_CHAIN_PARENTS {
+        priv_ef.push(if p < parents.len() { EF::ONE } else { EF::ZERO });
+    }
+    for p in 0..MAX_CHAIN_PARENTS {
+        priv_ef.push(if selected_idx == Some(p) { EF::ONE } else { EF::ZERO });
+    }
+    let mut diff_minus_1_vals: Vec<EF> = Vec::with_capacity(MAX_CHAIN_PARENTS - 1);
+    for p in 1..MAX_CHAIN_PARENTS {
+        if p < parents.len() {
+            let mut found = false;
+            for l in 0..8 {
+                let a = u32::from_be_bytes(parents[p - 1][l * 4..(l + 1) * 4].try_into().unwrap());
+                let b = u32::from_be_bytes(parents[p][l * 4..(l + 1) * 4].try_into().unwrap());
+                if !found && a != b {
+                    debug_assert!(b > a);
+                    priv_ef.push(EF::ONE);
+                    diff_minus_1_vals.push(EF::from(F::from_u64((b - a - 1) as u64)));
+                    found = true;
+                } else {
                     priv_ef.push(EF::ZERO);
                 }
             }
-        }
-        for p in 0..MAX_CHAIN_PARENTS {
-            if p < paired_parent_hashes.len() {
-                for limb in bytes32_to_eight_u32_fields(&paired_parent_hashes[p]) {
-                    priv_ef.push(EF::from(limb));
-                }
-            } else {
-                for _ in 0..8 {
-                    priv_ef.push(EF::ZERO);
-                }
+            if !found {
+                return Err("identical adjacent parents after sort".into());
             }
-        }
-        for p in 0..MAX_CHAIN_PARENTS {
-            let header_index = if p < paired_parent_hashes.len() {
-                Some(
-                    w.direct_parent_hashes
-                        .iter()
-                        .position(|hash| hash == &paired_parent_hashes[p])
-                        .ok_or_else(|| "parent hash absent from canonical header parent list".to_string())?,
-                )
-            } else {
-                None
-            };
-            for j in 0..MAX_CHAIN_PARENTS {
-                priv_ef.push(if header_index == Some(j) { EF::ONE } else { EF::ZERO });
+        } else {
+            for _ in 0..8 {
+                priv_ef.push(EF::ZERO);
             }
+            diff_minus_1_vals.push(EF::ZERO);
         }
-        for p in 0..MAX_CHAIN_PARENTS {
-            priv_ef.push(if p < parents.len() { EF::ONE } else { EF::ZERO });
-        }
-        for p in 0..MAX_CHAIN_PARENTS {
-            priv_ef.push(if selected_idx == Some(p) { EF::ONE } else { EF::ZERO });
-        }
-        let mut diff_minus_1_vals: Vec<EF> = Vec::with_capacity(MAX_CHAIN_PARENTS - 1);
-        for p in 1..MAX_CHAIN_PARENTS {
-            if p < parents.len() {
-                let mut found = false;
-                for l in 0..8 {
-                    let a = u32::from_be_bytes(parents[p - 1][l * 4..(l + 1) * 4].try_into().unwrap());
-                    let b = u32::from_be_bytes(parents[p][l * 4..(l + 1) * 4].try_into().unwrap());
-                    if !found && a != b {
-                        debug_assert!(b > a);
-                        priv_ef.push(EF::ONE);
-                        diff_minus_1_vals.push(EF::from(F::from_u64((b - a - 1) as u64)));
-                        found = true;
-                    } else {
-                        priv_ef.push(EF::ZERO);
-                    }
-                }
-                if !found {
-                    return Err("identical adjacent parents after sort".into());
-                }
-            } else {
-                for _ in 0..8 {
-                    priv_ef.push(EF::ZERO);
-                }
-                diff_minus_1_vals.push(EF::ZERO);
-            }
-        }
-        priv_ef.extend(diff_minus_1_vals);
+    }
+    priv_ef.extend(diff_minus_1_vals);
 
-        // Fixed-capacity little-endian u16 packing of the canonical header bytes.
-        let mut padded_header = vec![0u8; MAX_HEADER_PREIMAGE_BYTES];
-        padded_header[..w.header_preimage.len()].copy_from_slice(&w.header_preimage);
-        for pair in padded_header.chunks_exact(2) {
-            let limb = u16::from_le_bytes([pair[0], pair[1]]);
-            priv_ef.push(EF::from(F::from_u64(limb as u64)));
-        }
-        for index in 0..MAX_HEADER_PREIMAGE_BYTES {
-            priv_ef.push(if index < w.header_preimage.len() { EF::ONE } else { EF::ZERO });
-        }
-        priv_ef.push(EF::from(F::from_u64(w.header_preimage.len() as u64)));
+    // Fixed-capacity little-endian u16 packing of the canonical header bytes.
+    let mut padded_header = vec![0u8; MAX_HEADER_PREIMAGE_BYTES];
+    padded_header[..w.header_preimage.len()].copy_from_slice(&w.header_preimage);
+    for pair in padded_header.chunks_exact(2) {
+        let limb = u16::from_le_bytes([pair[0], pair[1]]);
+        priv_ef.push(EF::from(F::from_u64(limb as u64)));
+    }
+    for index in 0..MAX_HEADER_PREIMAGE_BYTES {
+        priv_ef.push(if index < w.header_preimage.len() { EF::ONE } else { EF::ZERO });
+    }
+    priv_ef.push(EF::from(F::from_u64(w.header_preimage.len() as u64)));
 
-        let dag_mode = w.order_tag == DAG_ACCUMULATOR_ORDER_TAG;
-        let mut ordered_dag_paths = Vec::<Option<&DagParentMerklePath>>::with_capacity(MAX_CHAIN_PARENTS);
-        if dag_mode {
-            let dag = w.dag_auth.as_ref().ok_or_else(|| "DAG accumulator leaf is missing parent membership paths".to_string())?;
-            if dag.parent_paths.len() != parent_pairs.len() {
-                return Err(format!("DAG membership path count {} differs from direct parent count {}", dag.parent_paths.len(), parent_pairs.len()));
-            }
-            if dag.insert_siblings.len() != DAG_ACCUMULATOR_DEPTH {
-                return Err(format!("DAG append path must have {} siblings", DAG_ACCUMULATOR_DEPTH));
-            }
-            if w.depth_prev == 0 && w.block_hash_prev.is_some() {
-                return Err("empty DAG accumulator cannot have a previous tip hash".into());
-            }
-            if w.depth_prev != 0 && w.block_hash_prev.is_none() {
-                return Err("non-empty DAG accumulator must carry the previous tip hash".into());
-            }
-            let prior_root = w.link_prev.ok_or_else(|| "DAG accumulator statement is missing its prior root".to_string())?;
-            if w.depth_prev == 0 && prior_root != dag_accumulator_empty_root() {
-                return Err("DAG accumulator genesis root mismatch".into());
-            }
-            for (parent_link, parent_hash) in &parent_pairs {
-                let path = dag.parent_paths.iter().find(|path| path.block_hash == *parent_hash)
-                    .ok_or_else(|| format!("missing DAG membership path for direct parent {}", hex::encode(parent_hash)))?;
-                if path.siblings.len() != DAG_ACCUMULATOR_DEPTH {
-                    return Err(format!("DAG parent {} path must have {} siblings", hex::encode(parent_hash), DAG_ACCUMULATOR_DEPTH));
-                }
-                if path.index >= w.depth_prev {
-                    return Err("DAG direct parent index is not in the already-authenticated prefix".into());
-                }
-                dag_accumulator_verify_parent(&prior_root, parent_hash, parent_link, path.index, &path.siblings)?;
-                ordered_dag_paths.push(Some(path));
-            }
-            let parent_links_sorted: Vec<[u8; 32]> = parents.clone();
-            let expected_block_link = sahyadri_smt::hash_chain_link(1, &w.block_hash, &parent_links_sorted);
-            if expected_block_link != dag.block_link {
-                return Err("DAG block-link witness does not match the current block and authenticated parent links".into());
-            }
-            let empty_roots = dag_accumulator_empty_roots();
-            let old_root = dag_accumulator_root_from_path(empty_roots[0], w.depth_prev, &dag.insert_siblings)?;
-            if old_root != prior_root {
-                return Err("DAG append empty-position path does not reach the prior accumulator root".into());
-            }
-            for (level, sibling) in dag.insert_siblings.iter().enumerate() {
-                if ((w.depth_prev >> level) & 1) == 0 && *sibling != empty_roots[level] {
-                    return Err(format!("DAG append path has a non-empty right subtree at level {level}"));
-                }
-            }
-            let new_leaf = dag_accumulator_leaf_hash(w.depth_prev, &w.block_hash, &dag.block_link);
-            let new_root = dag_accumulator_root_from_path(new_leaf, w.depth_prev, &dag.insert_siblings)?;
-            if new_root != w.link_new {
-                return Err("DAG append path does not produce the public new accumulator root".into());
-            }
-        } else if w.dag_auth.is_some() {
-            return Err("legacy selected-chain witness must not carry DAG accumulator authentication".into());
+    let dag_mode = w.order_tag == DAG_ACCUMULATOR_ORDER_TAG;
+    let mut ordered_dag_paths = Vec::<Option<&DagParentMerklePath>>::with_capacity(MAX_CHAIN_PARENTS);
+    if dag_mode {
+        let dag = w.dag_auth.as_ref().ok_or_else(|| "DAG accumulator leaf is missing parent membership paths".to_string())?;
+        if dag.parent_paths.len() != parent_pairs.len() {
+            return Err(format!(
+                "DAG membership path count {} differs from direct parent count {}",
+                dag.parent_paths.len(),
+                parent_pairs.len()
+            ));
         }
+        if dag.insert_siblings.len() != DAG_ACCUMULATOR_DEPTH {
+            return Err(format!("DAG append path must have {} siblings", DAG_ACCUMULATOR_DEPTH));
+        }
+        if w.depth_prev == 0 && w.block_hash_prev.is_some() {
+            return Err("empty DAG accumulator cannot have a previous tip hash".into());
+        }
+        if w.depth_prev != 0 && w.block_hash_prev.is_none() {
+            return Err("non-empty DAG accumulator must carry the previous tip hash".into());
+        }
+        let prior_root = w.link_prev.ok_or_else(|| "DAG accumulator statement is missing its prior root".to_string())?;
+        if w.depth_prev == 0 && prior_root != dag_accumulator_empty_root() {
+            return Err("DAG accumulator genesis root mismatch".into());
+        }
+        for (parent_link, parent_hash) in &parent_pairs {
+            let path = dag
+                .parent_paths
+                .iter()
+                .find(|path| path.block_hash == *parent_hash)
+                .ok_or_else(|| format!("missing DAG membership path for direct parent {}", hex::encode(parent_hash)))?;
+            if path.siblings.len() != DAG_ACCUMULATOR_DEPTH {
+                return Err(format!("DAG parent {} path must have {} siblings", hex::encode(parent_hash), DAG_ACCUMULATOR_DEPTH));
+            }
+            if path.index >= w.depth_prev {
+                return Err("DAG direct parent index is not in the already-authenticated prefix".into());
+            }
+            dag_accumulator_verify_parent(&prior_root, parent_hash, parent_link, path.index, &path.siblings)?;
+            ordered_dag_paths.push(Some(path));
+        }
+        let parent_links_sorted: Vec<[u8; 32]> = parents.clone();
+        let expected_block_link = sahyadri_smt::hash_chain_link(1, &w.block_hash, &parent_links_sorted);
+        if expected_block_link != dag.block_link {
+            return Err("DAG block-link witness does not match the current block and authenticated parent links".into());
+        }
+        let empty_roots = dag_accumulator_empty_roots();
+        let old_root = dag_accumulator_root_from_path(empty_roots[0], w.depth_prev, &dag.insert_siblings)?;
+        if old_root != prior_root {
+            return Err("DAG append empty-position path does not reach the prior accumulator root".into());
+        }
+        for (level, sibling) in dag.insert_siblings.iter().enumerate() {
+            if ((w.depth_prev >> level) & 1) == 0 && *sibling != empty_roots[level] {
+                return Err(format!("DAG append path has a non-empty right subtree at level {level}"));
+            }
+        }
+        let new_leaf = dag_accumulator_leaf_hash(w.depth_prev, &w.block_hash, &dag.block_link);
+        let new_root = dag_accumulator_root_from_path(new_leaf, w.depth_prev, &dag.insert_siblings)?;
+        if new_root != w.link_new {
+            return Err("DAG append path does not produce the public new accumulator root".into());
+        }
+    } else if w.dag_auth.is_some() {
+        return Err("legacy selected-chain witness must not carry DAG accumulator authentication".into());
+    }
 
-        for p in 0..MAX_CHAIN_PARENTS {
-            let path = ordered_dag_paths.get(p).and_then(|path| *path);
-            priv_ef.push(EF::from(F::from_u64(path.map(|path| path.index as u64).unwrap_or(0))));
-        }
-        for p in 0..MAX_CHAIN_PARENTS {
-            let path = ordered_dag_paths.get(p).and_then(|path| *path);
-            for level in 0..DAG_ACCUMULATOR_DEPTH {
-                let limbs = path
-                    .map(|path| bytes32_to_four_fields(&path.siblings[level]))
-                    .unwrap_or([F::ZERO; 4]);
-                for limb in limbs { priv_ef.push(EF::from(limb)); }
-            }
-        }
-        let insert_path = if dag_mode {
-            w.dag_auth.as_ref().expect("checked DAG auth").insert_siblings.as_slice()
-        } else { &[] };
+    for p in 0..MAX_CHAIN_PARENTS {
+        let path = ordered_dag_paths.get(p).and_then(|path| *path);
+        priv_ef.push(EF::from(F::from_u64(path.map(|path| path.index as u64).unwrap_or(0))));
+    }
+    for p in 0..MAX_CHAIN_PARENTS {
+        let path = ordered_dag_paths.get(p).and_then(|path| *path);
         for level in 0..DAG_ACCUMULATOR_DEPTH {
-            let limbs = insert_path.get(level).map(bytes32_to_four_fields).unwrap_or([F::ZERO; 4]);
-            for limb in limbs { priv_ef.push(EF::from(limb)); }
+            let limbs = path.map(|path| bytes32_to_four_fields(&path.siblings[level])).unwrap_or([F::ZERO; 4]);
+            for limb in limbs {
+                priv_ef.push(EF::from(limb));
+            }
         }
-
+    }
+    let insert_path = if dag_mode { w.dag_auth.as_ref().expect("checked DAG auth").insert_siblings.as_slice() } else { &[] };
+    for level in 0..DAG_ACCUMULATOR_DEPTH {
+        let limbs = insert_path.get(level).map(bytes32_to_four_fields).unwrap_or([F::ZERO; 4]);
+        for limb in limbs {
+            priv_ef.push(EF::from(limb));
+        }
+    }
 
     push_header_parser_witness(&mut priv_ef, &padded_header, w.depth_prev != 0, &header_acct_comm);
     Ok((stmt, pub_ef, priv_ef, header_daa))
@@ -2931,12 +2952,23 @@ fn push_header_parser_witness(priv_ef: &mut Vec<EF>, padded_header: &[u8], check
 
 fn build_chain_identity_private_witness(block_hash: &[u8; 32]) -> Vec<EF> {
     let mut priv_ef = Vec::new();
-    for _ in 0..12 { priv_ef.push(EF::ZERO); }
-    for limb in bytes32_to_eight_u32_fields(block_hash) { priv_ef.push(EF::from(limb)); }
-    let zeros = MAX_CHAIN_PARENTS * 18 + MAX_CHAIN_PARENTS * MAX_CHAIN_PARENTS + (MAX_CHAIN_PARENTS - 1) * 9
-        + MAX_HEADER_PREIMAGE_BYTES / 2 + MAX_HEADER_PREIMAGE_BYTES + 1
-        + MAX_CHAIN_PARENTS + MAX_CHAIN_PARENTS * DAG_ACCUMULATOR_DEPTH * 4 + DAG_ACCUMULATOR_DEPTH * 4
-        + MAX_PARENTS_BY_LEVEL_WORDS * 4 + 6;
+    for _ in 0..12 {
+        priv_ef.push(EF::ZERO);
+    }
+    for limb in bytes32_to_eight_u32_fields(block_hash) {
+        priv_ef.push(EF::from(limb));
+    }
+    let zeros = MAX_CHAIN_PARENTS * 18
+        + MAX_CHAIN_PARENTS * MAX_CHAIN_PARENTS
+        + (MAX_CHAIN_PARENTS - 1) * 9
+        + MAX_HEADER_PREIMAGE_BYTES / 2
+        + MAX_HEADER_PREIMAGE_BYTES
+        + 1
+        + MAX_CHAIN_PARENTS
+        + MAX_CHAIN_PARENTS * DAG_ACCUMULATOR_DEPTH * 4
+        + DAG_ACCUMULATOR_DEPTH * 4
+        + MAX_PARENTS_BY_LEVEL_WORDS * 4
+        + 6;
     priv_ef.resize(priv_ef.len() + zeros, EF::ZERO);
     priv_ef
 }
@@ -2986,11 +3018,26 @@ impl ChainHeaderStepProver {
         Ok(ChainHeaderStepProof { proof, statement: stmt, daa_score: header_daa, verifier: self.verifier() })
     }
 
-    pub fn prove_identity(&self, order_tag: u8, block_hash: [u8; 32], link: [u8; 32], depth: u32, state_root: [u8; 32], daa_score: u64) -> Result<ChainHeaderStepProof, String> {
+    pub fn prove_identity(
+        &self,
+        order_tag: u8,
+        block_hash: [u8; 32],
+        link: [u8; 32],
+        depth: u32,
+        state_root: [u8; 32],
+        daa_score: u64,
+    ) -> Result<ChainHeaderStepProof, String> {
         let statement = RecursiveChainStatement {
-            order_tag, block_hash_start: Some(block_hash), link_start: Some(link), depth_start: depth,
-            state_root_start: state_root, block_hash_end: block_hash, link_end: link, depth_end: depth,
-            state_root_end: state_root, step_count: 0,
+            order_tag,
+            block_hash_start: Some(block_hash),
+            link_start: Some(link),
+            depth_start: depth,
+            state_root_start: state_root,
+            block_hash_end: block_hash,
+            link_end: link,
+            depth_end: depth,
+            state_root_end: state_root,
+            step_count: 0,
         };
         statement.validate_canonical()?;
         let mut pub_ef: Vec<EF> = statement.to_base_fields().into_iter().map(EF::from).collect();
@@ -3065,8 +3112,6 @@ impl UnifiedBlockProver {
         if header_proof.statement.step_count > 0 && header_proof.statement.depth_start == 0 && state_node.statement.step_count != 0 {
             return Err("unified bind: genesis block must have 0 state steps".into());
         }
-
-
 
         let left_vk = header_proof
             .verifier
@@ -3165,7 +3210,14 @@ impl UnifiedBlockProver {
     ) -> Result<ChainProofNode, String> {
         let header_id = self.header_prover.prove_identity(order_tag, block_hash, link, depth, state_root, 0)?;
         let state_id = crate::did_state_circuit::compose_block_state_fixed_height(
-            acct_prover, did_prover, vec![], vec![], acct_height, did_height, state_root, 0,
+            acct_prover,
+            did_prover,
+            vec![],
+            vec![],
+            acct_height,
+            did_height,
+            state_root,
+            0,
         )?;
         Self::bind_header_and_state(&header_id, &state_id)
     }
@@ -3311,9 +3363,7 @@ impl ChainProofFrontier {
                     && node.statement.block_hash_start.is_none()
                     && node.statement.link_start == Some(dag_accumulator_empty_root())
             } else {
-                node.statement.depth_start == 0
-                    && node.statement.block_hash_start.is_none()
-                    && node.statement.link_start.is_none()
+                node.statement.depth_start == 0 && node.statement.block_hash_start.is_none() && node.statement.link_start.is_none()
             };
             if !valid_start {
                 return Err("first frontier leaf must start at its canonical genesis boundary".into());
@@ -3580,11 +3630,8 @@ impl ChainProofFrontier {
 
         // The proof statement contains only real blocks. Identity padding
         // must not affect the public block count or endpoint.
-        let expected_root_link_start = if root.statement.order_tag == DAG_ACCUMULATOR_ORDER_TAG {
-            Some(dag_accumulator_empty_root())
-        } else {
-            None
-        };
+        let expected_root_link_start =
+            if root.statement.order_tag == DAG_ACCUMULATOR_ORDER_TAG { Some(dag_accumulator_empty_root()) } else { None };
         if root.statement.step_count != expected_steps
             || root.statement.depth_start != 0
             || root.statement.block_hash_start.is_some()
@@ -3860,10 +3907,8 @@ mod tests {
         assert_eq!(
             block_hash_from_header_preimage(&[]),
             [
-                0x2c, 0x29, 0x86, 0xe1, 0x94, 0xae, 0xba, 0xf5,
-                0x84, 0xd8, 0xa5, 0xe2, 0x0e, 0x98, 0x66, 0x90,
-                0x39, 0x44, 0x3c, 0x88, 0xa1, 0x38, 0x20, 0xf6,
-                0x69, 0x8a, 0x0f, 0xfc, 0x67, 0xfd, 0x34, 0x33,
+                0x2c, 0x29, 0x86, 0xe1, 0x94, 0xae, 0xba, 0xf5, 0x84, 0xd8, 0xa5, 0xe2, 0x0e, 0x98, 0x66, 0x90, 0x39, 0x44, 0x3c,
+                0x88, 0xa1, 0x38, 0x20, 0xf6, 0x69, 0x8a, 0x0f, 0xfc, 0x67, 0xfd, 0x34, 0x33,
             ]
         );
     }
@@ -4089,11 +4134,8 @@ mod tests {
             Some((h, l, d)) => (Some(h), Some(l), d),
             None => (None, None, 0),
         };
-        let other_parent_hashes: Vec<[u8; 32]> = others
-            .iter()
-            .enumerate()
-            .map(|(index, _)| [0xa0u8.wrapping_add(index as u8); 32])
-            .collect();
+        let other_parent_hashes: Vec<[u8; 32]> =
+            others.iter().enumerate().map(|(index, _)| [0xa0u8.wrapping_add(index as u8); 32]).collect();
         let mut direct_parent_hashes = Vec::with_capacity(other_parent_hashes.len() + if block_hash_prev.is_some() { 1 } else { 0 });
         if let Some(hash) = block_hash_prev {
             direct_parent_hashes.push(hash);
@@ -4189,12 +4231,7 @@ mod tests {
         let prover = ChainStepProver::new().expect("ChainStepProver::new");
         let parent = make_step(1, [0x31u8; 32], None, &[]);
         let side_link = sahyadri_smt::hash_chain_link(1, &[0x77u8; 32], &[]);
-        let mut witness = make_step(
-            1,
-            [0x32u8; 32],
-            Some((parent.block_hash, parent.link_new, parent.depth_new)),
-            &[side_link],
-        );
+        let mut witness = make_step(1, [0x32u8; 32], Some((parent.block_hash, parent.link_new, parent.depth_new)), &[side_link]);
 
         // Keep the host-side pair set internally consistent while changing the
         // claimed side-parent block hash. The canonical header bytes remain
@@ -4249,12 +4286,7 @@ mod tests {
         assert!(prover.prove_step(&witness).is_err(), "non-canonical selected-parent Goldilocks limb must be rejected");
     }
 
-    fn build_header_with_state_fields(
-        seed: u8,
-        parents: &[[u8; 32]],
-        account_commitment: [u8; 32],
-        daa_score: u64,
-    ) -> Vec<u8> {
+    fn build_header_with_state_fields(seed: u8, parents: &[[u8; 32]], account_commitment: [u8; 32], daa_score: u64) -> Vec<u8> {
         let mut bytes = Vec::new();
         bytes.extend_from_slice(&0u16.to_le_bytes()); // version
         let level_count: u64 = if parents.is_empty() { 0 } else { 1 };
@@ -4282,10 +4314,8 @@ mod tests {
     fn patch3c_unified_multiblock_v32_and_adversarial_checks() {
         const GOLDILOCKS_MODULUS: u64 = 0xffff_ffff_0000_0001;
         let unified = UnifiedBlockProver::new().expect("UnifiedBlockProver::new");
-        let acct_prover = crate::account_state_circuit::AccountTransitionProver::build(4, 2)
-            .expect("AccountTransitionProver::build");
-        let did_prover = crate::did_state_circuit::DidTransitionProver::build(4, 20, 64)
-            .expect("DidTransitionProver::build");
+        let acct_prover = crate::account_state_circuit::AccountTransitionProver::build(4, 2).expect("AccountTransitionProver::build");
+        let did_prover = crate::did_state_circuit::DidTransitionProver::build(4, 20, 64).expect("DidTransitionProver::build");
 
         // Block 0 (genesis, depth 0 -> 1): MuHash -> EMPTY ([0u8; 32]), daa_score = 0
         let h0 = build_header_with_state_fields(0x10, &[], [0u8; 32], 0);
@@ -4307,17 +4337,9 @@ mod tests {
             state_root_new: [0u8; 32],
             dag_auth: None,
         };
-        let state0 = crate::did_state_circuit::compose_block_state_fixed_height(
-            &acct_prover,
-            &did_prover,
-            vec![],
-            vec![],
-            0,
-            0,
-            [0u8; 32],
-            0,
-        )
-        .expect("genesis state proof");
+        let state0 =
+            crate::did_state_circuit::compose_block_state_fixed_height(&acct_prover, &did_prover, vec![], vec![], 0, 0, [0u8; 32], 0)
+                .expect("genesis state proof");
         eprintln!("[patch3c] proving u0...");
         let u0 = unified.prove_unified_block(&w0, &state0).expect("prove genesis unified block");
         eprintln!("[patch3c] u0 OK");
@@ -4343,17 +4365,9 @@ mod tests {
             state_root_new: sr1,
             dag_auth: None,
         };
-        let state1 = crate::did_state_circuit::compose_block_state_fixed_height(
-            &acct_prover,
-            &did_prover,
-            vec![],
-            vec![],
-            0,
-            0,
-            sr1,
-            10,
-        )
-        .expect("block 1 state proof");
+        let state1 =
+            crate::did_state_circuit::compose_block_state_fixed_height(&acct_prover, &did_prover, vec![], vec![], 0, 0, sr1, 10)
+                .expect("block 1 state proof");
         eprintln!("[patch3c] proving u1...");
         let u1 = unified.prove_unified_block(&w1, &state1).expect("prove block 1 unified block");
         eprintln!("[patch3c] u1 OK");
@@ -4426,17 +4440,9 @@ mod tests {
             state_root_new: sr1,
             dag_auth: None,
         };
-        let state2 = crate::did_state_circuit::compose_block_state_fixed_height(
-            &acct_prover,
-            &did_prover,
-            vec![],
-            vec![],
-            0,
-            0,
-            sr1,
-            20,
-        )
-        .expect("block 2 state proof");
+        let state2 =
+            crate::did_state_circuit::compose_block_state_fixed_height(&acct_prover, &did_prover, vec![], vec![], 0, 0, sr1, 20)
+                .expect("block 2 state proof");
         let u2 = unified.prove_unified_block(&w2, &state2).expect("prove block 2 unified block");
         restored.append_node(&u2).expect("append u2 to restored frontier");
         eprintln!("[patch3c] finalizing 3-block V32 archive...");
@@ -4474,42 +4480,20 @@ mod tests {
 
         // Adversarial 2: daa_score mismatch between header and state proof must fail
         let hdr1 = unified.header_prover.prove_step(&w1).expect("header proof 1");
-        let state_wrong_daa = crate::did_state_circuit::compose_block_state_fixed_height(
-            &acct_prover,
-            &did_prover,
-            vec![],
-            vec![],
-            0,
-            0,
-            sr1,
-            999,
-        )
-        .expect("state proof wrong daa");
-        assert!(
-            UnifiedBlockProver::bind_header_and_state(&hdr1, &state_wrong_daa).is_err(),
-            "daa_score mismatch must fail"
-        );
+        let state_wrong_daa =
+            crate::did_state_circuit::compose_block_state_fixed_height(&acct_prover, &did_prover, vec![], vec![], 0, 0, sr1, 999)
+                .expect("state proof wrong daa");
+        assert!(UnifiedBlockProver::bind_header_and_state(&hdr1, &state_wrong_daa).is_err(), "daa_score mismatch must fail");
 
         // Adversarial 3: non-zero escrow_end must fail
-        let state_bad_escrow = crate::did_state_circuit::compose_block_state_fixed_height(
-            &acct_prover,
-            &did_prover,
-            vec![],
-            vec![],
-            0,
-            0,
-            sr1,
-            10,
-        )
-        .map(|mut s| {
-            s.statement.escrow_end = 1;
-            s
-        })
-        .expect("state proof bad escrow");
-        assert!(
-            UnifiedBlockProver::bind_header_and_state(&hdr1, &state_bad_escrow).is_err(),
-            "non-zero escrow_end must fail"
-        );
+        let state_bad_escrow =
+            crate::did_state_circuit::compose_block_state_fixed_height(&acct_prover, &did_prover, vec![], vec![], 0, 0, sr1, 10)
+                .map(|mut s| {
+                    s.statement.escrow_end = 1;
+                    s
+                })
+                .expect("state proof bad escrow");
+        assert!(UnifiedBlockProver::bind_header_and_state(&hdr1, &state_bad_escrow).is_err(), "non-zero escrow_end must fail");
 
         // Adversarial 4: non-canonical Goldilocks limb (>= p) in header.account_commitment must fail
         let mut bad_comm = [0u8; 32];
@@ -4533,21 +4517,10 @@ mod tests {
             state_root_new: bad_comm,
             dag_auth: None,
         };
-        let state_nc = crate::did_state_circuit::compose_block_state_fixed_height(
-            &acct_prover,
-            &did_prover,
-            vec![],
-            vec![],
-            0,
-            0,
-            bad_comm,
-            20,
-        )
-        .expect("state proof noncanon");
-        assert!(
-            unified.prove_unified_block(&w_nc, &state_nc).is_err(),
-            "non-canonical account_commitment >= p must fail"
-        );
+        let state_nc =
+            crate::did_state_circuit::compose_block_state_fixed_height(&acct_prover, &did_prover, vec![], vec![], 0, 0, bad_comm, 20)
+                .expect("state proof noncanon");
+        assert!(unified.prove_unified_block(&w_nc, &state_nc).is_err(), "non-canonical account_commitment >= p must fail");
     }
 
     #[test]
@@ -4731,9 +4704,7 @@ mod tests {
         // recursion, independently of any real chain leaf, block hash, archive,
         // or persisted history. This still performs identity proof work.
         let pin_started = std::time::Instant::now();
-        let independent_v32_pin = prover
-            .fixed_v32_verifier_artifact()
-            .expect("derive independent canonical V32 verifier pin");
+        let independent_v32_pin = prover.fixed_v32_verifier_artifact().expect("derive independent canonical V32 verifier pin");
         let pin_derivation = pin_started.elapsed();
         assert!(!independent_v32_pin.is_empty());
 
@@ -4772,9 +4743,7 @@ mod tests {
         let archive_bytes = root.to_bytes().expect("serialize V32 root archive");
         let restored_archive = ChainProofArchive::from_bytes(&archive_bytes).expect("restore V32 root archive");
         let archive_verify_started = std::time::Instant::now();
-        restored_archive
-            .verify_with_trusted_pin(&independent_v32_pin)
-            .expect("restored V32 archive verifies against independent pin");
+        restored_archive.verify_with_trusted_pin(&independent_v32_pin).expect("restored V32 archive verifies against independent pin");
         let archive_verify = archive_verify_started.elapsed();
 
         // This is the history-free verifier interface: a peer/light client
@@ -4782,9 +4751,7 @@ mod tests {
         let wire_bytes = restored_archive.wire.to_bytes();
         let restored_wire = ChainProofWire::from_bytes(&wire_bytes).expect("restore proof-only wire");
         let wire_verify_started = std::time::Instant::now();
-        restored_wire
-            .verify_against_pinned(&independent_v32_pin)
-            .expect("proof-only V32 wire verifies without chain history");
+        restored_wire.verify_against_pinned(&independent_v32_pin).expect("proof-only V32 wire verifies without chain history");
         let wire_verify = wire_verify_started.elapsed();
 
         // A leaf verifier, modified pin, altered endpoint/count, or modified
@@ -4862,10 +4829,7 @@ mod tests {
         let empty_root = empty_roots[DAG_ACCUMULATOR_DEPTH];
 
         let append_zero = (0..DAG_ACCUMULATOR_DEPTH).map(|level| empty_roots[level]).collect::<Vec<_>>();
-        assert_eq!(
-            dag_accumulator_root_from_path(empty_roots[0], 0, &append_zero).unwrap(),
-            empty_root
-        );
+        assert_eq!(dag_accumulator_root_from_path(empty_roots[0], 0, &append_zero).unwrap(), empty_root);
 
         let block0 = [0x10u8; 32];
         let link0 = sahyadri_smt::hash_chain_link(1, &block0, &[]);
@@ -4903,33 +4867,19 @@ mod tests {
         let empty_roots = dag_accumulator_empty_roots();
         let mut level_nodes = HashMap::<u32, [u8; 32]>::new();
         for (leaf_index, (block_hash, block_link)) in records.iter().enumerate() {
-            level_nodes.insert(
-                leaf_index as u32,
-                dag_accumulator_leaf_hash(leaf_index as u32, block_hash, block_link),
-            );
+            level_nodes.insert(leaf_index as u32, dag_accumulator_leaf_hash(leaf_index as u32, block_hash, block_link));
         }
 
         let mut position = index;
         let mut siblings = Vec::with_capacity(DAG_ACCUMULATOR_DEPTH);
         for level in 0..DAG_ACCUMULATOR_DEPTH {
-            siblings.push(
-                level_nodes
-                    .get(&(position ^ 1))
-                    .copied()
-                    .unwrap_or(empty_roots[level]),
-            );
+            siblings.push(level_nodes.get(&(position ^ 1)).copied().unwrap_or(empty_roots[level]));
 
             let parent_indices: HashSet<u32> = level_nodes.keys().map(|child| *child >> 1).collect();
             let mut next_level = HashMap::<u32, [u8; 32]>::with_capacity(parent_indices.len());
             for parent_index in parent_indices {
-                let left = level_nodes
-                    .get(&(parent_index << 1))
-                    .copied()
-                    .unwrap_or(empty_roots[level]);
-                let right = level_nodes
-                    .get(&((parent_index << 1) | 1))
-                    .copied()
-                    .unwrap_or(empty_roots[level]);
+                let left = level_nodes.get(&(parent_index << 1)).copied().unwrap_or(empty_roots[level]);
+                let right = level_nodes.get(&((parent_index << 1) | 1)).copied().unwrap_or(empty_roots[level]);
                 next_level.insert(parent_index, dag_accumulator_node_hash(level, &left, &right));
             }
             level_nodes = next_level;
@@ -4966,18 +4916,10 @@ mod tests {
         let mut previous_tip: Option<[u8; 32]> = None;
         let mut block_hashes = Vec::<[u8; 32]>::with_capacity(4);
 
-        let specs: [([u8; 32], &[usize]); 4] = [
-            ([0xA1; 32], &[]),
-            ([0xB2; 32], &[0]),
-            ([0xC3; 32], &[0]),
-            ([0xD4; 32], &[1, 2]),
-        ];
+        let specs: [([u8; 32], &[usize]); 4] = [([0xA1; 32], &[]), ([0xB2; 32], &[0]), ([0xC3; 32], &[0]), ([0xD4; 32], &[1, 2])];
 
         for (append_index, (seed, parent_indices)) in specs.into_iter().enumerate() {
-            let direct_parent_hashes: Vec<[u8; 32]> = parent_indices
-                .iter()
-                .map(|parent_index| block_hashes[*parent_index])
-                .collect();
+            let direct_parent_hashes: Vec<[u8; 32]> = parent_indices.iter().map(|parent_index| block_hashes[*parent_index]).collect();
             let header_preimage = test_header_preimage(seed, &direct_parent_hashes);
             let block_hash = block_hash_from_header_preimage(&header_preimage);
 
@@ -4990,20 +4932,10 @@ mod tests {
                     .expect("DAG parent must already be in topological prefix") as u32;
                 let parent_link = records[parent_index as usize].1;
                 let siblings = dag_test_path_for_records(&records, parent_index);
-                dag_accumulator_verify_parent(
-                    &accumulator_root,
-                    parent_hash,
-                    &parent_link,
-                    parent_index,
-                    &siblings,
-                )
-                .expect("direct parent membership path must reach prior DAG root");
+                dag_accumulator_verify_parent(&accumulator_root, parent_hash, &parent_link, parent_index, &siblings)
+                    .expect("direct parent membership path must reach prior DAG root");
                 parent_links.push(parent_link);
-                parent_paths.push(DagParentMerklePath {
-                    block_hash: *parent_hash,
-                    index: parent_index,
-                    siblings,
-                });
+                parent_paths.push(DagParentMerklePath { block_hash: *parent_hash, index: parent_index, siblings });
             }
 
             let mut sorted_parent_links = parent_links.clone();
@@ -5011,21 +4943,13 @@ mod tests {
             let block_link = hash_chain_link(1, &block_hash, &sorted_parent_links);
 
             let insert_siblings = dag_test_path_for_records(&records, append_index as u32);
-            let old_root = dag_accumulator_root_from_path(
-                dag_accumulator_empty_roots()[0],
-                append_index as u32,
-                &insert_siblings,
-            )
-            .expect("construct append-position old root");
+            let old_root = dag_accumulator_root_from_path(dag_accumulator_empty_roots()[0], append_index as u32, &insert_siblings)
+                .expect("construct append-position old root");
             assert_eq!(old_root, accumulator_root, "append path must authenticate current root");
 
             let new_leaf = dag_accumulator_leaf_hash(append_index as u32, &block_hash, &block_link);
-            let new_root = dag_accumulator_root_from_path(
-                new_leaf,
-                append_index as u32,
-                &insert_siblings,
-            )
-            .expect("construct append-position new root");
+            let new_root = dag_accumulator_root_from_path(new_leaf, append_index as u32, &insert_siblings)
+                .expect("construct append-position new root");
 
             let witness = ChainStepWitness {
                 order_tag: DAG_ACCUMULATOR_ORDER_TAG,
@@ -5042,23 +4966,14 @@ mod tests {
                 header_preimage,
                 state_root_prev: [0u8; 32],
                 state_root_new: [0u8; 32],
-                dag_auth: Some(DagAccumulatorWitness {
-                    block_link,
-                    parent_paths,
-                    insert_siblings,
-                }),
+                dag_auth: Some(DagAccumulatorWitness { block_link, parent_paths, insert_siblings }),
             };
 
             // Explicitly prove the merge is not accepted if either direct-parent
             // membership path is corrupted or omitted.
             if append_index == 3 {
                 let mut corrupted = witness.clone();
-                corrupted
-                    .dag_auth
-                    .as_mut()
-                    .expect("DAG witness")
-                    .parent_paths[0]
-                    .siblings[0][0] ^= 1;
+                corrupted.dag_auth.as_mut().expect("DAG witness").parent_paths[0].siblings[0][0] ^= 1;
                 assert!(prover.prove_step(&corrupted).is_err(), "tampered parent membership must fail");
 
                 let mut omitted = witness.clone();
@@ -5069,9 +4984,7 @@ mod tests {
             let node = prover.prove_step(&witness).unwrap_or_else(|error| {
                 panic!(
                     "DAG diamond append_index={} block_hash={:?}: prove authenticated DAG leaf failed:\n{}",
-                    append_index,
-                    block_hash,
-                    error,
+                    append_index, block_hash, error,
                 )
             });
             frontier.append_node(&node).expect("recursively append DAG leaf");
@@ -5085,15 +4998,9 @@ mod tests {
         assert_eq!(frontier.step_count(), 4);
         assert_eq!(frontier.tip_statement().map(|statement| statement.block_hash_end), block_hashes.last().copied());
 
-        let archive = frontier
-            .finalize_fixed_height(&prover)
-            .expect("finalize complete diamond ancestry at V32");
-        let trusted_pin = prover
-            .fixed_v32_verifier_artifact()
-            .expect("derive independent V32 verifier pin");
-        archive
-            .verify_with_trusted_pin(&trusted_pin)
-            .expect("verify DAG diamond root under independent V32 pin");
+        let archive = frontier.finalize_fixed_height(&prover).expect("finalize complete diamond ancestry at V32");
+        let trusted_pin = prover.fixed_v32_verifier_artifact().expect("derive independent V32 verifier pin");
+        archive.verify_with_trusted_pin(&trusted_pin).expect("verify DAG diamond root under independent V32 pin");
 
         assert_eq!(archive.wire.statement.order_tag, DAG_ACCUMULATOR_ORDER_TAG);
         assert_eq!(archive.wire.statement.step_count, 4);

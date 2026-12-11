@@ -10,7 +10,8 @@
 
 use bincode::Options;
 use p3_air::{Air, AirBuilder, BaseAir, WindowAccess};
-use p3_field::{PrimeCharacteristicRing, PrimeField64};
+use p3_field::extension::CubicTrinomialExtensionField;
+use p3_field::{BasedVectorSpace, PackedValue, PrimeCharacteristicRing, PrimeField64};
 use p3_goldilocks::poseidon1::GOLDILOCKS_S_BOX_DEGREE;
 use p3_goldilocks::{
     GenericPoseidon2LinearLayersGoldilocks, Goldilocks, Poseidon2Goldilocks, GOLDILOCKS_POSEIDON2_HALF_FULL_ROUNDS,
@@ -25,7 +26,14 @@ use rand::rngs::Xoshiro256PlusPlus;
 use rand::SeedableRng;
 use serde::{Deserialize, Serialize};
 
-use crate::config::{Challenger, Dft, MyCompress, MyHash, EF, F};
+use crate::config::{Dft, F};
+use p3_challenger::{
+    CanObserve, CanSample, CanSampleBits, FieldChallenger,
+    GrindingChallenger, HashChallenger, SerializingChallenger64,
+};
+
+use p3_symmetric::{CompressionFunctionFromHasher, CryptographicHasher, MerkleCap};
+use sha3::{Digest, Sha3_256};
 use crate::smt_stark::poseidon2_batch::{build_round_constants, Poseidon2W8Air};
 
 // ------------------------------------------------------------------
@@ -36,24 +44,258 @@ use crate::smt_stark::poseidon2_batch::{build_round_constants, Poseidon2W8Air};
 // The shared Sahyadri STARK configuration remains unchanged.
 // ------------------------------------------------------------------
 
+// SAQAS-only cubic challenge field; shared circuits retain config::SignaturelessAuthEF.
+type SignaturelessAuthEF = CubicTrinomialExtensionField<F>;
+
+
 type SignaturelessAuthPacking = <F as p3_field::Field>::Packing;
+
+const SIGNATURELESS_AUTH_SHA3_DIGEST_ELEMS: usize = 8;
+const SIGNATURELESS_AUTH_LEAF_DOMAIN: u8 = 0x01;
+const SIGNATURELESS_AUTH_NODE_DOMAIN: u8 = 0x02;
+
+#[derive(Clone, Copy, Debug)]
+struct SaqasSha3FieldHasher {
+    domain: u8,
+}
+
+impl SaqasSha3FieldHasher {
+    const fn new(domain: u8) -> Self {
+        Self { domain }
+    }
+}
+
+/// Hash canonical Goldilocks encodings and represent SHA3-256 as eight
+/// injective u32 limbs. Every output limb is strictly below 2^32 < p.
+fn saqas_sha3_hash_fields(domain: u8, values: &[F]) -> [F; SIGNATURELESS_AUTH_SHA3_DIGEST_ELEMS] {
+    let mut hasher = Sha3_256::new();
+
+    hasher.update(b"SAQAS/PCS/MERKLE/SHA3-256/V1");
+    hasher.update([domain]);
+    hasher.update((values.len() as u64).to_le_bytes());
+
+    for value in values {
+        hasher.update(value.as_canonical_u64().to_le_bytes());
+    }
+
+    let digest: [u8; 32] = hasher.finalize().into();
+
+    core::array::from_fn(|index| {
+        let offset = index * 4;
+        let word = u32::from_le_bytes([
+            digest[offset],
+            digest[offset + 1],
+            digest[offset + 2],
+            digest[offset + 3],
+        ]);
+        F::new(u64::from(word))
+    })
+}
+
+
+/// Input adapter for scalar and packed SHA3 hashing.
+///
+/// The scalar and packed types are distinct concrete types. A single
+/// CryptographicHasher implementation can therefore support both without
+/// overlapping trait implementations.
+
+/// Scalar and packed Goldilocks values share this adapter.
+/// A scalar Goldilocks value is simply a packed value of width one.
+trait SaqasSha3HashInput: Copy + Send + Sync + 'static {
+    fn hash_domain(
+        domain: u8,
+        values: &[Self],
+    ) -> [Self; SIGNATURELESS_AUTH_SHA3_DIGEST_ELEMS];
+}
+
+impl<P> SaqasSha3HashInput for P
+where
+    P: PackedValue<Value = F>,
+{
+    fn hash_domain(
+        domain: u8,
+        values: &[Self],
+    ) -> [Self; SIGNATURELESS_AUTH_SHA3_DIGEST_ELEMS] {
+        let lane_digests: Vec<[F; SIGNATURELESS_AUTH_SHA3_DIGEST_ELEMS]> =
+            (0..P::WIDTH)
+                .map(|lane| {
+                    let scalar_values: Vec<F> = values
+                        .iter()
+                        .map(|packed| packed.extract(lane))
+                        .collect();
+
+                    saqas_sha3_hash_fields(domain, &scalar_values)
+                })
+                .collect();
+
+        core::array::from_fn(|limb| {
+            P::from_fn(|lane| lane_digests[lane][limb])
+        })
+    }
+}
+
+impl<T> CryptographicHasher<T, [T; SIGNATURELESS_AUTH_SHA3_DIGEST_ELEMS]>
+    for SaqasSha3FieldHasher
+where
+    T: SaqasSha3HashInput,
+{
+    fn hash_iter<I>(
+        &self,
+        input: I,
+    ) -> [T; SIGNATURELESS_AUTH_SHA3_DIGEST_ELEMS]
+    where
+        I: IntoIterator<Item = T>,
+    {
+        let values: Vec<T> = input.into_iter().collect();
+        T::hash_domain(self.domain, &values)
+    }
+}
+
+type SignaturelessAuthNodeCompress =
+    CompressionFunctionFromHasher<SaqasSha3FieldHasher, 2, SIGNATURELESS_AUTH_SHA3_DIGEST_ELEMS>;
 
 type SignaturelessAuthValMmcs = p3_merkle_tree::MerkleTreeHidingMmcs<
     SignaturelessAuthPacking,
     SignaturelessAuthPacking,
-    MyHash,
-    MyCompress,
+    SaqasSha3FieldHasher,
+    SignaturelessAuthNodeCompress,
     rand::rngs::StdRng,
     2,
-    4,
+    SIGNATURELESS_AUTH_SHA3_DIGEST_ELEMS,
     4,
 >;
 
-type SignaturelessAuthChallengeMmcs = p3_commit::ExtensionMmcs<F, EF, SignaturelessAuthValMmcs>;
+#[derive(Clone, Copy, Debug, Default)]
+struct SaqasSha3TranscriptHasher;
+
+impl CryptographicHasher<u8, [u8; 32]> for SaqasSha3TranscriptHasher {
+    fn hash_iter<I>(&self, input: I) -> [u8; 32]
+    where
+        I: IntoIterator<Item = u8>,
+    {
+        let bytes: Vec<u8> = input.into_iter().collect();
+
+        let mut hasher = Sha3_256::new();
+        hasher.update(b"SAQAS/FIAT-SHAMIR/SHA3-256/V1");
+        hasher.update((bytes.len() as u64).to_le_bytes());
+        hasher.update(&bytes);
+
+        hasher.finalize().into()
+    }
+}
+
+
+type SignaturelessAuthByteChallenger =
+    SerializingChallenger64<F, HashChallenger<u8, SaqasSha3TranscriptHasher, 32>>;
+
+/// Adds support for the field-valued eight-limb Merkle cap.
+///
+/// SerializingChallenger64 already serializes Goldilocks field values
+/// canonically. This wrapper forwards each cap limb through that same
+/// field-observation path.
+#[derive(Clone)]
+struct SignaturelessAuthChallenger(SignaturelessAuthByteChallenger);
+
+impl SignaturelessAuthChallenger {
+    fn observe_merkle_cap(&mut self, cap: &MerkleCap<F, [F; 8]>) {
+        for digest in cap.roots() {
+            for value in digest.iter().copied() {
+                self.0.observe(value);
+            }
+        }
+    }
+}
+
+impl CanObserve<F> for SignaturelessAuthChallenger {
+    fn observe(&mut self, value: F) {
+        self.0.observe(value);
+    }
+}
+
+impl CanObserve<MerkleCap<F, [F; 8]>> for SignaturelessAuthChallenger {
+    fn observe(&mut self, cap: MerkleCap<F, [F; 8]>) {
+        self.observe_merkle_cap(&cap);
+    }
+}
+
+impl CanObserve<&MerkleCap<F, [F; 8]>> for SignaturelessAuthChallenger {
+    fn observe(&mut self, cap: &MerkleCap<F, [F; 8]>) {
+        self.observe_merkle_cap(cap);
+    }
+}
+
+impl CanSample<F> for SignaturelessAuthChallenger {
+    fn sample(&mut self) -> F {
+        self.0.sample()
+    }
+}
+
+// D3 extension challenges are sampled coefficient-by-coefficient from the
+// SHA3-backed base-field byte stream.
+impl CanSample<SignaturelessAuthEF> for SignaturelessAuthChallenger {
+    fn sample(&mut self) -> SignaturelessAuthEF {
+        <SignaturelessAuthEF as BasedVectorSpace<F>>::from_basis_coefficients_fn(
+            |_| -> F { self.0.sample() },
+        )
+    }
+}
+
+// Observe extension challenges through their canonical basis coefficients.
+impl CanObserve<SignaturelessAuthEF> for SignaturelessAuthChallenger {
+    fn observe(&mut self, value: SignaturelessAuthEF) {
+        let coefficients: &[F] =
+            <SignaturelessAuthEF as BasedVectorSpace<F>>::as_basis_coefficients_slice(&value);
+
+        self.0.observe_slice(coefficients);
+    }
+}
+
+impl CanSampleBits<usize> for SignaturelessAuthChallenger {
+    fn sample_bits(&mut self, bits: usize) -> usize {
+        self.0.sample_bits(bits)
+    }
+}
+
+impl FieldChallenger<F> for SignaturelessAuthChallenger {}
+
+impl GrindingChallenger for SignaturelessAuthChallenger {
+    type Witness = F;
+
+    fn grind(&mut self, bits: usize) -> Self::Witness {
+        self.0.grind(bits)
+    }
+
+    fn check_witness(&mut self, bits: usize, witness: Self::Witness) -> bool {
+        self.0.check_witness(bits, witness)
+    }
+}
+
+fn new_signatureless_auth_challenger_for_domain(
+    domain: &[u8],
+) -> SignaturelessAuthChallenger {
+    SignaturelessAuthChallenger(
+        SignaturelessAuthByteChallenger::from_hasher(
+            domain.to_vec(),
+            SaqasSha3TranscriptHasher,
+        ),
+    )
+}
+
+fn new_signatureless_auth_challenger() -> SignaturelessAuthChallenger {
+    new_signatureless_auth_challenger_for_domain(
+        b"SAQAS-GOLDILOCKS-D3-POSEIDON2-AIR-SHA3-PCS-FS-V1",
+    )
+}
+
+
+
+
+type SignaturelessAuthChallengeMmcs = p3_commit::ExtensionMmcs<F, SignaturelessAuthEF, SignaturelessAuthValMmcs>;
 
 type SignaturelessAuthPcs = p3_fri::HidingFriPcs<F, Dft, SignaturelessAuthValMmcs, SignaturelessAuthChallengeMmcs, rand::rngs::StdRng>;
 
-type SignaturelessAuthStarkConfig = p3_uni_stark::StarkConfig<SignaturelessAuthPcs, EF, Challenger>;
+type SignaturelessAuthStarkConfig =
+    p3_uni_stark::StarkConfig<SignaturelessAuthPcs, SignaturelessAuthEF, SignaturelessAuthChallenger>;
 
 /// Obtain fresh cryptographic randomness from the operating system.
 /// Never replace this with a fixed seed or a deterministic test RNG.
@@ -63,7 +305,6 @@ fn fresh_signatureless_auth_rng() -> rand::rngs::StdRng {
     rand::rngs::StdRng::try_from_rng(&mut os_rng).expect("OS entropy is required for signatureless proof hiding")
 }
 
-use p3_recursion::builtin_config::fixed_goldilocks_poseidon2_8;
 
 const WIDTH: usize = 8;
 const SBOX_DEGREE: u64 = GOLDILOCKS_S_BOX_DEGREE;
@@ -148,12 +389,11 @@ pub const DOMAIN_AUTH_BLOCK_2: u64 = AUTH_STAGE_BASE + 7;
 pub const DOMAIN_AUTH_PADDING: u64 = AUTH_STAGE_BASE + 8;
 
 pub const NUM_AUTH_PUBLIC_VALUES: usize = 16;
-pub const AUTH_TRACE_HEIGHT: usize = 128;
+pub const AUTH_TRACE_HEIGHT: usize = 256;
 
 // Machine-readable identity for the currently deployed SAQAS baseline.
 // This is a protocol identifier, NOT a claimed NIST security category.
-pub const SIGNATURELESS_AUTH_PROFILE_ID: &str =
-    "SAQAS-GOLDILOCKS-D2-POSEIDON2-W8-FRI-V2";
+pub const SIGNATURELESS_AUTH_PROFILE_ID: &str = "SAQAS-GOLDILOCKS-D3-POSEIDON2-AIR-SHA3-PCS-FS-V1";
 
 pub const SIGNATURELESS_AUTH_FRI_LOG_BLOWUP: usize = 4;
 pub const SIGNATURELESS_AUTH_FRI_LOG_FINAL_POLY_LEN: usize = 0;
@@ -162,7 +402,7 @@ pub const SIGNATURELESS_AUTH_FRI_NUM_QUERIES: usize = 60;
 pub const SIGNATURELESS_AUTH_FRI_COMMIT_POW_BITS: usize = 0;
 pub const SIGNATURELESS_AUTH_FRI_QUERY_POW_BITS: usize = 20;
 pub const SIGNATURELESS_AUTH_FRI_BATCH_POW_BITS: usize = 0;
-
+pub const SIGNATURELESS_AUTH_FRI_RANDOM_CODEWORDS: usize = 3;
 
 // SAQAS AIR secret-range witness layout.
 // Seven secret words maximum per Poseidon2 input row.
@@ -685,7 +925,7 @@ where
 ///
 /// The magic value and format version prevent incompatible proof encodings
 /// from being interpreted as valid authorization proofs.
-pub const SIGNATURELESS_AUTH_PROOF_MAGIC: [u8; 8] = *b"SAQASV2\0";
+pub const SIGNATURELESS_AUTH_PROOF_MAGIC: [u8; 8] = *b"SAQASV3\0";
 pub const SIGNATURELESS_AUTH_PROOF_VERSION: u16 = 2;
 
 /// Maximum serialized inner STARK proof accepted by SAQAS V2.
@@ -810,25 +1050,39 @@ fn build_public_values(sender_addr: &[u8; 32], tx_hash: &[u8; 32], auth_tag: &[u
 /// This keeps the shared Sahyadri config untouched. The larger blowup
 /// accommodates the stage-selector constraints in this AIR.
 fn build_signatureless_stark_config() -> SignaturelessAuthStarkConfig {
-    let input_perm = fixed_goldilocks_poseidon2_8();
+    build_signatureless_stark_config_for_domain(
+        b"SAQAS-GOLDILOCKS-D3-POSEIDON2-AIR-SHA3-PCS-FS-V1",
+    )
+}
 
-    let fri_perm = fixed_goldilocks_poseidon2_8();
+fn build_signatureless_stark_config_for_domain(
+    transcript_domain: &[u8],
+) -> SignaturelessAuthStarkConfig {
+    // Main trace commitment: dedicated SHA3-256 leaf/node domains and RNG.
+    let input_mmcs = SignaturelessAuthValMmcs::new(
+        SaqasSha3FieldHasher::new(SIGNATURELESS_AUTH_LEAF_DOMAIN),
+        SignaturelessAuthNodeCompress::new(SaqasSha3FieldHasher::new(
+            SIGNATURELESS_AUTH_NODE_DOMAIN,
+        )),
+        0,
+        fresh_signatureless_auth_rng(),
+    );
 
-    let challenger_perm = fixed_goldilocks_poseidon2_8();
-
-    // Main trace commitment: its own hiding Merkle tree and RNG.
-    let input_mmcs =
-        SignaturelessAuthValMmcs::new(MyHash::new(input_perm.clone()), MyCompress::new(input_perm), 0, fresh_signatureless_auth_rng());
-
-    // FRI commitments: separate hiding Merkle tree and RNG.
-    let fri_base_mmcs =
-        SignaturelessAuthValMmcs::new(MyHash::new(fri_perm.clone()), MyCompress::new(fri_perm), 0, fresh_signatureless_auth_rng());
+    // FRI commitments: independent hiding tree, SHA3 domains and RNG.
+    let fri_base_mmcs = SignaturelessAuthValMmcs::new(
+        SaqasSha3FieldHasher::new(SIGNATURELESS_AUTH_LEAF_DOMAIN),
+        SignaturelessAuthNodeCompress::new(SaqasSha3FieldHasher::new(
+            SIGNATURELESS_AUTH_NODE_DOMAIN,
+        )),
+        0,
+        fresh_signatureless_auth_rng(),
+    );
 
     let fri_challenge_mmcs = SignaturelessAuthChallengeMmcs::new(fri_base_mmcs);
 
-    // Conservative hiding budget:
-    // 2 * (60 queries + 2 extension dimensions * 2 trace openings)
-    // = 128, exactly matching AUTH_TRACE_HEIGHT.
+    // HidingFriPcs enforces this runtime budget per committed matrix:
+    // 2 * (FRI queries + extension dimension * opening points).
+    // The SAQAS trace height must cover the two-point main-trace opening.
     let fri_params = p3_fri::FriParameters {
         log_blowup: SIGNATURELESS_AUTH_FRI_LOG_BLOWUP,
         log_final_poly_len: SIGNATURELESS_AUTH_FRI_LOG_FINAL_POLY_LEN,
@@ -840,11 +1094,95 @@ fn build_signatureless_stark_config() -> SignaturelessAuthStarkConfig {
         mmcs: fri_challenge_mmcs,
     };
 
-    let pcs = SignaturelessAuthPcs::new(Dft::default(), input_mmcs, fri_params, 2, fresh_signatureless_auth_rng());
+    let pcs = SignaturelessAuthPcs::new(
+        Dft::default(),
+        input_mmcs,
+        fri_params,
+        SIGNATURELESS_AUTH_FRI_RANDOM_CODEWORDS,
+        fresh_signatureless_auth_rng(),
+    );
 
-    let challenger = Challenger::new(challenger_perm);
+    let challenger =
+        new_signatureless_auth_challenger_for_domain(transcript_domain);
 
     SignaturelessAuthStarkConfig::new(pcs, challenger)
+}
+
+
+#[cfg(test)]
+mod signatureless_sha3_hash_tests {
+    use super::*;
+    use p3_challenger::{CanObserve, CanSample};
+
+    #[test]
+    fn packed_sha3_field_hash_matches_independent_scalar_lanes() {
+        let leaf = SaqasSha3FieldHasher::new(SIGNATURELESS_AUTH_LEAF_DOMAIN);
+
+        let packed = <SignaturelessAuthPacking as PackedValue>::from_fn(|lane| {
+            F::new((lane as u64) + 0x1234)
+        });
+
+        let packed_digest =
+            <SaqasSha3FieldHasher as CryptographicHasher<
+                SignaturelessAuthPacking,
+                [SignaturelessAuthPacking; SIGNATURELESS_AUTH_SHA3_DIGEST_ELEMS],
+            >>::hash_iter(&leaf, core::iter::once(packed));
+
+        for lane in 0..SignaturelessAuthPacking::WIDTH {
+            let scalar_digest =
+                <SaqasSha3FieldHasher as CryptographicHasher<
+                    F,
+                    [F; SIGNATURELESS_AUTH_SHA3_DIGEST_ELEMS],
+                >>::hash_iter(&leaf, core::iter::once(packed.extract(lane)));
+
+            for limb in 0..SIGNATURELESS_AUTH_SHA3_DIGEST_ELEMS {
+                assert_eq!(
+                    packed_digest[limb].extract(lane),
+                    scalar_digest[limb],
+                    "packed SHA3 mismatch: lane={lane}, limb={limb}",
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn leaf_and_internal_node_hashes_are_domain_separated() {
+        let values = [
+            F::new(7),
+            F::new(11),
+        ];
+
+        let leaf = SaqasSha3FieldHasher::new(SIGNATURELESS_AUTH_LEAF_DOMAIN);
+        let node = SaqasSha3FieldHasher::new(SIGNATURELESS_AUTH_NODE_DOMAIN);
+
+        let leaf_digest =
+            <SaqasSha3FieldHasher as CryptographicHasher<F, [F; 8]>>::hash_iter(
+                &leaf,
+                values,
+            );
+
+        let node_digest =
+            <SaqasSha3FieldHasher as CryptographicHasher<F, [F; 8]>>::hash_iter(
+                &node,
+                values,
+            );
+
+        assert_ne!(leaf_digest, node_digest);
+    }
+
+    #[test]
+    fn sha3_fiat_shamir_challenger_clone_stays_in_sync() {
+        let mut prover = new_signatureless_auth_challenger();
+        prover.observe(F::new(42));
+
+        let mut verifier = prover.clone();
+
+        for _ in 0..12 {
+            let prover_sample: F = prover.sample();
+            let verifier_sample: F = verifier.sample();
+            assert_eq!(prover_sample, verifier_sample);
+        }
+    }
 }
 
 /// Append 224 bit witnesses to each authentication trace row.
@@ -975,12 +1313,32 @@ mod tests {
     use super::*;
 
     #[test]
+    fn test_native_poseidon2_matches_fixed_builtin_vectors() {
+        // This checks that the SAQAS native helper and the fixed Plonky3
+        // builtin instantiate the same W8 permutation on deterministic inputs.
+        // It is an implementation-parity test, NOT a cryptanalytic security proof.
+        let vectors: [[F; WIDTH]; 4] = [
+            [F::ZERO; WIDTH],
+            core::array::from_fn(|i| F::from_u64(i as u64 + 1)),
+            core::array::from_fn(|i| {
+                F::from_u64((i as u64 + 1) * 0x1_0000_0001u64)
+            }),
+            core::array::from_fn(|i| F::from_u64(u64::MAX - i as u64)),
+        ];
+
+        let fixed = p3_recursion::builtin_config::fixed_goldilocks_poseidon2_8();
+        for input in vectors {
+            let native_output = native_poseidon2_w8(input);
+            let mut fixed_output = input;
+            fixed.permute_mut(&mut fixed_output);
+            assert_eq!(native_output, fixed_output);
+        }
+    }
+
+    #[test]
     fn test_named_signatureless_profile_parameters() {
-        assert_eq!(
-            SIGNATURELESS_AUTH_PROFILE_ID,
-            "SAQAS-GOLDILOCKS-D2-POSEIDON2-W8-FRI-V2"
-        );
-        assert_eq!(AUTH_TRACE_HEIGHT, 128);
+        assert_eq!(SIGNATURELESS_AUTH_PROFILE_ID, "SAQAS-GOLDILOCKS-D3-POSEIDON2-AIR-SHA3-PCS-FS-V1");
+        assert_eq!(AUTH_TRACE_HEIGHT, 256);
         assert_eq!(NUM_AUTH_PUBLIC_VALUES, 16);
         assert_eq!(SIGNATURELESS_AUTH_FRI_LOG_BLOWUP, 4);
         assert_eq!(SIGNATURELESS_AUTH_FRI_LOG_FINAL_POLY_LEN, 0);
@@ -989,6 +1347,141 @@ mod tests {
         assert_eq!(SIGNATURELESS_AUTH_FRI_COMMIT_POW_BITS, 0);
         assert_eq!(SIGNATURELESS_AUTH_FRI_QUERY_POW_BITS, 20);
         assert_eq!(SIGNATURELESS_AUTH_FRI_BATCH_POW_BITS, 0);
+        assert_eq!(SIGNATURELESS_AUTH_FRI_RANDOM_CODEWORDS, 3);
+        assert_eq!(<SignaturelessAuthEF as p3_field::BasedVectorSpace<F>>::DIMENSION, 3);
+    }
+
+    // Derives the deployed SAQAS AIR/PCS geometry from the actual implementation.
+    // Collision resistance receives zero credit until independently established.
+    fn floor_log2_power(base: u64, exponent: usize) -> usize {
+        let mut limbs = vec![1u64];
+
+        for _ in 0..exponent {
+            let mut carry = 0u128;
+
+            for limb in &mut limbs {
+                let product = (*limb as u128) * (base as u128) + carry;
+                *limb = product as u64;
+                carry = product >> 64;
+            }
+
+            if carry != 0 {
+                limbs.push(carry as u64);
+            }
+        }
+
+        let top = *limbs.last().expect("integer power has a limb");
+        (limbs.len() - 1) * 64 + (63 - top.leading_zeros() as usize)
+    }
+
+    #[test]
+    fn test_emit_source_derived_security_geometry() {
+        // Exact floor(log2(p^d)) checks; bit length itself is one greater here.
+        assert_eq!(floor_log2_power(F::ORDER_U64, 1), 63);
+        assert_eq!(floor_log2_power(F::ORDER_U64, 2), 127);
+        assert_eq!(floor_log2_power(F::ORDER_U64, 3), 191);
+
+        let air = SignaturelessAuthAir::new();
+
+        let extension_degree = <SignaturelessAuthEF as p3_field::BasedVectorSpace<F>>::DIMENSION;
+
+        assert_eq!(
+            extension_degree, SIGNATURELESS_AUTH_FRI_RANDOM_CODEWORDS,
+            "HidingFriPcs needs at least one random codeword per extension coordinate",
+        );
+
+        let trace_log = AUTH_TRACE_HEIGHT.trailing_zeros() as usize;
+        let trace_domain = p3_field::coset::TwoAdicMultiplicativeCoset::new(F::ONE, trace_log)
+            .expect("SAQAS trace domain must be a valid two-adic coset");
+
+        let layout = p3_air::symbolic::AirLayout::from_air(&air);
+
+        let has_main_next = !air.main_next_row_columns().is_empty();
+        let has_preprocessed_next = !air.preprocessed_next_row_columns().is_empty();
+
+        let max_combo = 1 + usize::from(has_main_next || has_preprocessed_next);
+
+        // The unit value is used only as the unused MMCS type parameter.
+        // security_regime() and grinding_sites() map the same scalar fields
+        // that production FriParameters uses.
+        let fri_params = p3_fri::FriParameters {
+            log_blowup: SIGNATURELESS_AUTH_FRI_LOG_BLOWUP,
+            log_final_poly_len: SIGNATURELESS_AUTH_FRI_LOG_FINAL_POLY_LEN,
+            max_log_arity: SIGNATURELESS_AUTH_FRI_MAX_LOG_ARITY,
+            num_queries: SIGNATURELESS_AUTH_FRI_NUM_QUERIES,
+            batch_proof_of_work_bits: SIGNATURELESS_AUTH_FRI_BATCH_POW_BITS,
+            commit_proof_of_work_bits: SIGNATURELESS_AUTH_FRI_COMMIT_POW_BITS,
+            query_proof_of_work_bits: SIGNATURELESS_AUTH_FRI_QUERY_POW_BITS,
+            mmcs: (),
+        };
+
+        let runtime_config = build_signatureless_stark_config();
+        let mut grinding = fri_params.grinding_sites();
+        grinding.out_of_domain = p3_uni_stark::StarkGenericConfig::ood_proof_of_work_bits(&runtime_config);
+
+        let field_modulus_bits = floor_log2_power(F::ORDER_U64, extension_degree);
+
+        let security_params = p3_uni_stark::StarkSecurityParams::from_air::<F, SignaturelessAuthEF, _>(
+            fri_params.security_regime(),
+            &air,
+            layout,
+            trace_domain,
+            field_modulus_bits,
+            0, // No collision-resistance credit: currently NOT ESTABLISHED.
+            max_combo,
+            p3_uni_stark::OpeningShape::hiding(SIGNATURELESS_AUTH_FRI_RANDOM_CODEWORDS),
+            grinding,
+        );
+
+        // HidingFriPcs checks both the one-point commit budget and the
+        // two-point main-trace opening budget.
+        let commit_budget = 2 * (extension_degree + SIGNATURELESS_AUTH_FRI_NUM_QUERIES);
+        let opening_budget = 2 * (extension_degree * 2 + SIGNATURELESS_AUTH_FRI_NUM_QUERIES);
+
+        assert!(AUTH_TRACE_HEIGHT >= commit_budget, "SAQAS trace is too short for the PCS commit hiding budget",);
+        assert!(AUTH_TRACE_HEIGHT >= opening_budget, "SAQAS trace is too short for the two-point PCS opening hiding budget",);
+
+        println!("SAQAS_SECURITY_GEOMETRY_BEGIN");
+        println!("profile_id={}", SIGNATURELESS_AUTH_PROFILE_ID);
+        println!("extension_type={}", core::any::type_name::<SignaturelessAuthEF>());
+        println!("extension_degree={}", extension_degree);
+        println!("base_field_modulus={}", F::ORDER_U64);
+        println!("fri_field_log2_cardinality_floor={}", field_modulus_bits);
+
+        println!("trace_height={}", AUTH_TRACE_HEIGHT);
+        println!("trace_log2={}", trace_log);
+        println!("zk_committed_trace_height={}", AUTH_TRACE_HEIGHT * 2);
+        println!("main_width={}", air.width());
+        println!("public_values={}", air.num_public_values());
+        println!("has_main_next_row={}", has_main_next);
+        println!("has_preprocessed_next_row={}", has_preprocessed_next);
+
+        println!("fri_log_blowup={}", security_params.fri_log_blowup);
+        println!("fri_num_queries={}", security_params.fri_num_queries);
+        println!("fri_log_final_poly_len={}", security_params.fri_log_final_poly_len);
+        println!("fri_max_log_arity={}", security_params.fri_max_log_arity);
+        println!("fri_commit_pow_bits={}", security_params.fri_commit_proof_of_work_bits);
+        println!("fri_query_pow_bits={}", security_params.fri_query_proof_of_work_bits);
+
+        println!("random_codewords={}", SIGNATURELESS_AUTH_FRI_RANDOM_CODEWORDS);
+        println!("hiding_commit_budget_rows={}", commit_budget);
+        println!("hiding_two_point_open_budget_rows={}", opening_budget);
+        println!("hiding_open_budget_margin_rows={}", AUTH_TRACE_HEIGHT - opening_budget);
+
+        println!("air_constraints={}", security_params.num_constraints);
+        println!("air_max_constraint_degree={}", security_params.air_max_constraint_degree);
+        println!("quotient_chunks={}", security_params.num_quotient_chunks);
+        println!("max_combo={}", security_params.max_combo);
+        println!("num_batched_functions={}", security_params.num_batched_functions);
+
+        println!("ood_pow_bits={}", security_params.grinding.out_of_domain);
+        println!("batch_combination_pow_bits={}", security_params.grinding.batch_combination);
+        println!("lookup_pow_bits={}", security_params.grinding.lookup_challenge);
+
+        println!("collision_resistance_bits=0");
+        println!("collision_resistance_status=NOT_ESTABLISHED");
+        println!("security_category=NOT_ESTABLISHED");
+        println!("SAQAS_SECURITY_GEOMETRY_END");
     }
 
     #[test]
@@ -1382,5 +1875,390 @@ mod tests {
         let result = verify_signatureless_auth(&[0; 32], &[0; 32], &proof);
 
         assert!(result.is_err());
+    }
+}
+
+
+// -----------------------------------------------------------------------------
+// Experimental SHA3 authorization circuit.
+//
+// This is deliberately separate from the existing Poseidon2 production path.
+// It proves the complete SHA3 address + transaction-authorization relation
+// through the Goldilocks D3 Keccak Batch STARK table.
+// -----------------------------------------------------------------------------
+
+#[cfg(test)]
+mod signatureless_sha3_auth_circuit_tests {
+    use super::*;
+
+    use p3_circuit::{
+        Circuit,
+        CircuitBuilder,
+        StatementExport,
+        StatementSchema,
+    };
+    use p3_circuit::ops::NpoTypeId;
+    use p3_circuit_prover::ConstraintProfile;
+    use p3_circuit_prover::batch_stark_prover::{
+        BatchStarkProver,
+        KeccakF1600AirBuilder,
+        KeccakF1600Preprocessor,
+        KeccakF1600Prover,
+        StatementAirBuilder,
+        StatementPreprocessor,
+        StatementProver,
+        TablePacking,
+    };
+    use p3_circuit_prover::common::{
+        NpoAirBuilder,
+        NpoPreprocessor,
+    };
+    use p3_field::PrimeCharacteristicRing;
+    use sha3::{Digest, Sha3_256};
+
+    type EF = F;
+
+    const ADDRESS_DOMAIN: &[u8] = b"SAQAS/ADDRESS/V1";
+    const AUTH_DOMAIN: &[u8] = b"SAQAS/AUTHORIZATION/V1";
+
+    fn ef_from_u16(value: u16) -> EF {
+        EF::from(F::from_u64(value as u64))
+    }
+
+    fn packed_bytes_to_ef(bytes: &[u8]) -> Vec<EF> {
+        assert_eq!(bytes.len() % 2, 0);
+
+        bytes
+            .chunks_exact(2)
+            .map(|pair| ef_from_u16(u16::from_le_bytes([pair[0], pair[1]])))
+            .collect()
+    }
+
+    fn native_sha3(parts: &[&[u8]]) -> [u8; 32] {
+        let mut hasher = Sha3_256::new();
+
+        for part in parts {
+            hasher.update(part);
+        }
+
+        hasher.finalize().into()
+    }
+
+    fn public_fields(
+        address: &[u8; 32],
+        tx_hash: &[u8; 32],
+        auth_tag: &[u8; 32],
+    ) -> Vec<EF> {
+        let mut values = Vec::with_capacity(48);
+
+        values.extend(packed_bytes_to_ef(address));
+        values.extend(packed_bytes_to_ef(tx_hash));
+        values.extend(packed_bytes_to_ef(auth_tag));
+
+        values
+    }
+
+    fn build_sha3_auth_fixture(
+        secret: &[u8; 64],
+        tx_hash: &[u8; 32],
+    ) -> (
+        Circuit<EF>,
+        Vec<EF>,
+        Vec<EF>,
+        StatementSchema,
+        [u8; 32],
+        [u8; 32],
+    ) {
+        assert_eq!(ADDRESS_DOMAIN.len() % 2, 0);
+        assert_eq!(AUTH_DOMAIN.len() % 2, 0);
+
+        let address = native_sha3(&[ADDRESS_DOMAIN, secret]);
+        let auth_tag = native_sha3(&[AUTH_DOMAIN, secret, &address, tx_hash]);
+
+        let mut builder = CircuitBuilder::<EF>::new();
+
+        // Register the Keccak-f non-primitive operation before using SHA3.
+        builder.enable_keccak_f1600::<F>();
+
+        // Private input: 64-byte secret represented as 32 packed u16 limbs.
+        let secret_targets =
+            builder.alloc_private_inputs(32, "saqas_private_secret_u16");
+
+        // Public statement: address || transaction hash || authorization tag.
+        let address_targets =
+            builder.alloc_public_inputs(16, "saqas_public_address_u16");
+
+        let tx_targets =
+            builder.alloc_public_inputs(16, "saqas_public_transaction_hash_u16");
+
+        let auth_targets =
+            builder.alloc_public_inputs(16, "saqas_public_auth_tag_u16");
+
+        // The verifier's expected statement is ordered as:
+        // address || transaction hash || authorization tag.
+        let mut statement_exports = Vec::with_capacity(48);
+        statement_exports.extend(
+            address_targets.iter().copied().map(StatementExport::Base),
+        );
+        statement_exports.extend(
+            tx_targets.iter().copied().map(StatementExport::Base),
+        );
+        statement_exports.extend(
+            auth_targets.iter().copied().map(StatementExport::Base),
+        );
+
+        let statement_schema = builder
+            .set_statement_exports::<F>(&statement_exports)
+            .expect("bind SHA3 authorization public statement");
+
+        let one = builder.define_const(EF::ONE);
+
+        // ADDRESS = SHA3-256(ADDRESS_DOMAIN || secret).
+        let mut address_message: Vec<_> = ADDRESS_DOMAIN
+            .chunks_exact(2)
+            .map(|pair| {
+                builder.define_const(ef_from_u16(u16::from_le_bytes([
+                    pair[0], pair[1],
+                ])))
+            })
+            .collect();
+
+        address_message.extend(secret_targets.iter().copied());
+
+        let address_message_bytes = ADDRESS_DOMAIN.len() + 64;
+        let address_active = vec![one; address_message_bytes];
+
+        let address_length =
+            builder.define_const(EF::from(F::from_u64(address_message_bytes as u64)));
+
+        let address_digest = builder
+            .sha3_256_variable_packed_bytes::<F>(
+                &address_message,
+                address_message_bytes,
+                &address_active,
+                address_length,
+            )
+            .expect("build address SHA3 circuit");
+
+        for (computed, expected) in
+            address_digest.iter().zip(address_targets.iter())
+        {
+            builder.connect(*computed, *expected);
+        }
+
+        // AUTH_TAG = SHA3-256(
+        //     AUTH_DOMAIN || secret || derived_address || transaction_hash
+        // ).
+        let mut auth_message: Vec<_> = AUTH_DOMAIN
+            .chunks_exact(2)
+            .map(|pair| {
+                builder.define_const(ef_from_u16(u16::from_le_bytes([
+                    pair[0], pair[1],
+                ])))
+            })
+            .collect();
+
+        auth_message.extend(secret_targets.iter().copied());
+        auth_message.extend(address_digest.iter().copied());
+        auth_message.extend(tx_targets.iter().copied());
+
+        let auth_message_bytes = AUTH_DOMAIN.len() + 64 + 32 + 32;
+        let auth_active = vec![one; auth_message_bytes];
+
+        let auth_length =
+            builder.define_const(EF::from(F::from_u64(auth_message_bytes as u64)));
+
+        let computed_auth_tag = builder
+            .sha3_256_variable_packed_bytes::<F>(
+                &auth_message,
+                auth_message_bytes,
+                &auth_active,
+                auth_length,
+            )
+            .expect("build transaction authorization SHA3 circuit");
+
+        for (computed, expected) in
+            computed_auth_tag.iter().zip(auth_targets.iter())
+        {
+            builder.connect(*computed, *expected);
+        }
+
+        let circuit = builder.build().expect("build SHA3 authorization circuit");
+
+        let private_values = packed_bytes_to_ef(secret);
+        let public_values = public_fields(&address, tx_hash, &auth_tag);
+
+        (
+            circuit,
+            private_values,
+            public_values,
+            statement_schema,
+            address,
+            auth_tag,
+        )
+    }
+
+    fn assert_circuit_rejects(
+        circuit: &Circuit<EF>,
+        private_values: &[EF],
+        public_values: &[EF],
+    ) {
+        let mut runner = circuit.runner();
+
+        runner
+            .set_private_inputs(private_values)
+            .expect("set private witness");
+
+        runner
+            .set_public_inputs(public_values)
+            .expect("set public statement");
+
+        assert!(
+            runner.run().is_err(),
+            "SHA3 authorization circuit accepted an invalid relation"
+        );
+    }
+
+    #[test]
+    fn sha3_auth_relation_proves_with_goldilocks_d3_batch_stark() {
+        let secret = [0x42u8; 64];
+        let tx_hash = [0x99u8; 32];
+
+        let (
+            circuit,
+            private_values,
+            public_values,
+            statement_schema,
+            address,
+            auth_tag,
+        ) = build_sha3_auth_fixture(&secret, &tx_hash);
+
+        assert_eq!(public_values.len(), 48);
+
+        // First execute the circuit and collect all primitive and Keccak traces.
+        let mut runner = circuit.runner();
+
+        runner
+            .set_private_inputs(&private_values)
+            .expect("set secret witness");
+
+        runner
+            .set_public_inputs(&public_values)
+            .expect("set public statement");
+
+        let traces = runner
+            .run()
+            .expect("valid SHA3 authorization witness must execute");
+
+        // Use the existing SHA3 PCS + SHA3 Fiat-Shamir stack, with a distinct
+        // transcript domain for this SHA3 authorization relation.
+        let config = build_signatureless_stark_config_for_domain(
+            b"SAQAS-GOLDILOCKS-D3-SHA3-AUTH-AIR-SHA3-PCS-FS-V1",
+        );
+
+        let packing = TablePacking::new(1, 1)
+            .with_min_trace_height(256)
+            .with_npo_min_height(NpoTypeId::keccak_f1600(), 256)
+            .with_npo_min_height(NpoTypeId::statement(), 256);
+
+        let mut prover =
+            BatchStarkProver::new(config).with_table_packing(packing);
+
+        // Registration order must match the AIR-builder order below.
+        prover.register_table_prover(Box::new(KeccakF1600Prover::<1>));
+        prover.register_table_prover(Box::new(
+            StatementProver::<1>::new(statement_schema.clone()),
+        ));
+
+        let preprocessors: Vec<Box<dyn NpoPreprocessor<F>>> = vec![
+            Box::new(KeccakF1600Preprocessor),
+            Box::new(StatementPreprocessor::new(statement_schema.clone())),
+        ];
+
+        let air_builders: Vec<
+            Box<dyn NpoAirBuilder<SignaturelessAuthStarkConfig, 1>>,
+        > = vec![
+            Box::new(KeccakF1600AirBuilder::<1>),
+            Box::new(StatementAirBuilder::<1>::new(statement_schema)),
+        ];
+
+        let prepared = prover
+            .prepare_circuit::<EF, 1>(
+                &circuit,
+                &preprocessors,
+                &air_builders,
+                ConstraintProfile::Standard,
+            )
+            .expect("prepare SHA3 circuit with hiding budget and trusted statement");
+
+        let proof = prepared
+            .prove(&traces)
+            .expect("prove SHA3 authorization circuit");
+
+        let verifier = prepared.verifier();
+
+        verifier
+            .verify(&proof, &public_values)
+            .expect("verify against expected address, transaction and auth tag");
+
+        // Substituting any of the three public components must fail at the
+        // independently retained trusted verifier boundary.
+        for index in [0usize, 16usize, 32usize] {
+            let mut substituted_statement = public_values.clone();
+            substituted_statement[index] += F::ONE;
+
+            assert!(
+                verifier.verify(&proof, &substituted_statement).is_err(),
+                "trusted verifier accepted substituted statement slot {index}"
+            );
+        }
+
+        // Negative relation checks. These are native circuit executions, not
+        // merely mutations of an already accepted proof.
+        let wrong_secret = [0x43u8; 64];
+        let wrong_private = packed_bytes_to_ef(&wrong_secret);
+
+        assert_circuit_rejects(&circuit, &wrong_private, &public_values);
+
+        let mut wrong_address = address;
+        wrong_address[0] ^= 1;
+
+        let wrong_address_public =
+            public_fields(&wrong_address, &tx_hash, &auth_tag);
+
+        assert_circuit_rejects(
+            &circuit,
+            &private_values,
+            &wrong_address_public,
+        );
+
+        let mut wrong_tx_hash = tx_hash;
+        wrong_tx_hash[31] ^= 1;
+
+        let wrong_tx_public =
+            public_fields(&address, &wrong_tx_hash, &auth_tag);
+
+        assert_circuit_rejects(
+            &circuit,
+            &private_values,
+            &wrong_tx_public,
+        );
+
+        let mut wrong_auth_tag = auth_tag;
+        wrong_auth_tag[31] ^= 1;
+
+        let wrong_tag_public =
+            public_fields(&address, &tx_hash, &wrong_auth_tag);
+
+        assert_circuit_rejects(
+            &circuit,
+            &private_values,
+            &wrong_tag_public,
+        );
+
+        eprintln!("SAQAS_SHA3_AUTH_D3_CHALLENGE_PROOF=VERIFIED");
+        eprintln!("SAQAS_SHA3_AUTH_PUBLIC_INPUTS={}", public_values.len());
+        eprintln!("SAQAS_SHA3_AUTH_ADDRESS={}", hex::encode(address));
+        eprintln!("SAQAS_SHA3_AUTH_TAG={}", hex::encode(auth_tag));
     }
 }

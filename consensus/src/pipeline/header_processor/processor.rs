@@ -10,6 +10,7 @@ use crate::{
         ashwa_metrics::AshwaMetricsData,
         services::reachability::MTReachabilityService,
         stores::{
+            DB,
             ashwa_consensus::{AshwaConsensusStoreReader, DbAshwaConsensusStore},
             ashwa_metrics::{AshwaMetricsStoreReader, DbAshwaMetricsStore},
             ashwa_ordered_mergeset::{AshwaOrderedMergesetStoreReader, DbAshwaOrderedMergesetStore},
@@ -22,7 +23,6 @@ use crate::{
             reachability::{DbReachabilityStore, StagingReachabilityStore},
             relations::{DbRelationsStore, RelationsStoreReader},
             statuses::{DbStatusesStore, StatusesStore, StatusesStoreBatchExtensions, StatusesStoreReader},
-            DB,
         },
     },
     params::Params,
@@ -41,17 +41,17 @@ use parking_lot::RwLock;
 use rayon::ThreadPool;
 use rocksdb::WriteBatch;
 use sahyadri_consensus_core::{
+    BlockHashSet, BlockLevel,
     blockhash::{BlockHashes, ORIGIN},
     blockstatus::BlockStatus::{self, StatusHeaderOnly, StatusInvalid},
     config::genesis::GenesisBlock,
     header::Header,
-    BlockHashSet, BlockLevel,
 };
 use sahyadri_consensusmanager::SessionLock;
 use sahyadri_database::prelude::{StoreResultExt, StoreResultUnitExt};
 use sahyadri_hashes::Hash;
 use sahyadri_utils::vec::VecExtensions;
-use std::sync::{atomic::Ordering, Arc};
+use std::sync::{Arc, atomic::Ordering};
 
 use super::super::ProcessingCounters;
 

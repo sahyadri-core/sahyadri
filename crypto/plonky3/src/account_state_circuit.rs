@@ -7,10 +7,10 @@
 //! 4. Canonical Poseidon2 SMT update (`old_root -> new_root`) with 256-bit key-to-direction binding
 //! 5. O(1) recursive folding across all state writes in a block (`fold_block_state_nodes`).
 
-use p3_circuit::ops::{GoldilocksD2Width8, Poseidon2Config, generate_poseidon2_trace, generate_recompose_trace};
+use p3_circuit::ops::{generate_poseidon2_trace, generate_recompose_trace, GoldilocksD2Width8, Poseidon2Config};
 use p3_circuit::{Circuit, CircuitBuilder, ExprId, StateTransitionLayout, StatementExport};
 use p3_circuit_prover::batch_stark_prover::{
-    KeccakF1600AirBuilder, KeccakF1600Preprocessor, KeccakF1600Prover, poseidon2_air_builders_for_configs, recompose_air_builders,
+    poseidon2_air_builders_for_configs, recompose_air_builders, KeccakF1600AirBuilder, KeccakF1600Preprocessor, KeccakF1600Prover,
 };
 use p3_circuit_prover::common::{NpoAirBuilder, NpoPreprocessor};
 use p3_circuit_prover::{
@@ -18,8 +18,8 @@ use p3_circuit_prover::{
     RecomposePreprocessor, StatementAirBuilder, StatementPreprocessor, StatementProver, TablePacking,
 };
 use p3_field::{Field, PrimeCharacteristicRing};
-use p3_recursion::builtin_config::fixed_goldilocks_poseidon2_8;
 use p3_recursion::artifact::{ArtifactLimits, PortableArtifactExport};
+use p3_recursion::builtin_config::fixed_goldilocks_poseidon2_8;
 use p3_recursion::{
     BatchOnly, FriRecursionBackend, ProveNextLayerParams, TrustedPreparedAggregation, TrustedPreparedInput, TrustedPreparedSource,
 };
@@ -31,8 +31,8 @@ use crate::chain_recursion::build_chain_recursion_config;
 use crate::config::{EF, F};
 use crate::smt_stark::chain_blob::RecursionConfig;
 use crate::smt_update_circuit::{
-    FULL_SMT_DEPTH, SmtUpdateWitness, alloc_key_bits_and_limbs, assert_eq_ef, bytes32_to_four_fields, circuit_hash_branch,
-    circuit_hash_leaf, domain_fields, hash_12_ef, pack_pair, select_ef, smt_key_bit,
+    alloc_key_bits_and_limbs, assert_eq_ef, bytes32_to_four_fields, circuit_hash_branch, circuit_hash_leaf, domain_fields, hash_12_ef,
+    pack_pair, select_ef, smt_key_bit, SmtUpdateWitness, FULL_SMT_DEPTH,
 };
 
 pub const ACCOUNT_STATE_DOMAIN: &[u8] = b"SAHYADRI_ACCOUNT_STATE_V1";
@@ -65,16 +65,33 @@ impl BlockStateStatement {
         let (ce_lo, ce_hi) = u64_to_u32_fields(self.coinbase_end);
         let (cu_lo, cu_hi) = u64_to_u32_fields(self.daa_score);
         [
-            old_f[0], old_f[1], old_f[2], old_f[3], es_lo, es_hi, cs_lo, cs_hi, cu_lo, cu_hi,
-            new_f[0], new_f[1], new_f[2], new_f[3], ee_lo, ee_hi, ce_lo, ce_hi, cu_lo, cu_hi,
+            old_f[0],
+            old_f[1],
+            old_f[2],
+            old_f[3],
+            es_lo,
+            es_hi,
+            cs_lo,
+            cs_hi,
+            cu_lo,
+            cu_hi,
+            new_f[0],
+            new_f[1],
+            new_f[2],
+            new_f[3],
+            ee_lo,
+            ee_hi,
+            ce_lo,
+            ce_hi,
+            cu_lo,
+            cu_hi,
             F::from_u64(self.step_count as u64),
         ]
     }
 }
 
 pub fn block_state_transition_layout() -> Result<StateTransitionLayout, String> {
-    StateTransitionLayout::base(BLOCK_STATE_WIDTH, BLOCK_STATE_COUNT_BITS)
-        .map_err(|e| format!("block state layout: {e:?}"))
+    StateTransitionLayout::base(BLOCK_STATE_WIDTH, BLOCK_STATE_COUNT_BITS).map_err(|e| format!("block state layout: {e:?}"))
 }
 
 pub struct BlockStateProofNode {
@@ -87,9 +104,7 @@ impl BlockStateProofNode {
     /// Verify this O(1) block state proof against its claimed statement.
     pub fn verify(&self) -> Result<(), String> {
         let expected = self.statement.to_base_fields();
-        self.verifier
-            .verify(&self.proof, &expected)
-            .map_err(|e| format!("block state proof verify failed: {e:?}"))
+        self.verifier.verify(&self.proof, &expected).map_err(|e| format!("block state proof verify failed: {e:?}"))
     }
 
     /// Export canonical verifier artifact bytes for constant-shape verifier pinning checks.
@@ -172,12 +187,7 @@ fn u64_to_u32_fields(v: u64) -> (F, F) {
 }
 
 pub(crate) fn u64_to_u16_limbs(v: u64) -> [u16; 4] {
-    [
-        (v & 0xffff) as u16,
-        ((v >> 16) & 0xffff) as u16,
-        ((v >> 32) & 0xffff) as u16,
-        ((v >> 48) & 0xffff) as u16,
-    ]
+    [(v & 0xffff) as u16, ((v >> 16) & 0xffff) as u16, ((v >> 32) & 0xffff) as u16, ((v >> 48) & 0xffff) as u16]
 }
 
 pub(crate) fn alloc_u8_checked(builder: &mut CircuitBuilder<EF>, label: &'static str) -> Result<ExprId, String> {
@@ -199,10 +209,7 @@ pub(crate) fn bytes8_to_u16_limbs(builder: &mut CircuitBuilder<EF>, bytes: &[Exp
 
 pub(crate) fn u16_limbs_to_u32_pair(builder: &mut CircuitBuilder<EF>, limbs: &[ExprId; 4]) -> (ExprId, ExprId) {
     let c65536 = builder.define_const(EF::from(F::from_u64(65536)));
-    (
-        builder.mul_add(limbs[1], c65536, limbs[0]),
-        builder.mul_add(limbs[3], c65536, limbs[2]),
-    )
+    (builder.mul_add(limbs[1], c65536, limbs[0]), builder.mul_add(limbs[3], c65536, limbs[2]))
 }
 
 /// Exact unsigned 64-bit addition `a + b + carry_in == c` (no overflow) on 4 `u16` limbs.
@@ -378,9 +385,7 @@ fn hash_account_state_in_circuit(
         active_bytes.push(zero);
     }
 
-    let packed_limbs: Vec<ExprId> = (0..max_msg_even / 2)
-        .map(|k| builder.mul_add(bytes[2 * k + 1], c256, bytes[2 * k]))
-        .collect();
+    let packed_limbs: Vec<ExprId> = (0..max_msg_even / 2).map(|k| builder.mul_add(bytes[2 * k + 1], c256, bytes[2 * k])).collect();
 
     let base_len = builder.define_const(EF::from(F::from_u64((ACCOUNT_STATE_DOMAIN.len() + 12) as u64)));
     let c40 = builder.define_const(EF::from(F::from_u64(40)));
@@ -456,14 +461,10 @@ impl AccountTransitionProver {
         assert_eq_ef(&mut builder, pub_cu_lo, pub_cu_end_lo);
         assert_eq_ef(&mut builder, pub_cu_hi, pub_cu_end_hi);
 
-        let pub_old_ef = (
-            pack_pair(&mut builder, pub_old[0], pub_old[1], false)?,
-            pack_pair(&mut builder, pub_old[2], pub_old[3], false)?,
-        );
-        let pub_new_ef = (
-            pack_pair(&mut builder, pub_new[0], pub_new[1], false)?,
-            pack_pair(&mut builder, pub_new[2], pub_new[3], false)?,
-        );
+        let pub_old_ef =
+            (pack_pair(&mut builder, pub_old[0], pub_old[1], false)?, pack_pair(&mut builder, pub_old[2], pub_old[3], false)?);
+        let pub_new_ef =
+            (pack_pair(&mut builder, pub_new[0], pub_new[1], false)?, pack_pair(&mut builder, pub_new[2], pub_new[3], false)?);
 
         // ── 1. Operation flags & 64-bit u16-limb state counters ──
         let is_debit = builder.alloc_private_input("op_is_debit");
@@ -707,10 +708,7 @@ impl AccountTransitionProver {
         builder.assert_bool(new_is_absent);
 
         // Enforce: is_absent == 1 <=> (bal_u16 == 0 && flash_act[0] == 0)
-        for (is_abs, bal_u16, f0) in [
-            (old_is_absent, &old_bal_u16, old_f_act[0]),
-            (new_is_absent, &new_bal_u16, new_f_act[0]),
-        ] {
+        for (is_abs, bal_u16, f0) in [(old_is_absent, &old_bal_u16, old_f_act[0]), (new_is_absent, &new_bal_u16, new_f_act[0])] {
             let mut all_zero = one;
             for &limb in bal_u16.iter().chain(core::iter::once(&f0)) {
                 let z = builder.mul(is_abs, limb);
@@ -758,14 +756,10 @@ impl AccountTransitionProver {
             pack_pair(&mut builder, other_key_f[0], other_key_f[1], true)?,
             pack_pair(&mut builder, other_key_f[2], other_key_f[3], true)?,
         );
-        let old_val_ef = (
-            pack_pair(&mut builder, old_val_f[0], old_val_f[1], true)?,
-            pack_pair(&mut builder, old_val_f[2], old_val_f[3], true)?,
-        );
-        let new_val_ef = (
-            pack_pair(&mut builder, new_val_f[0], new_val_f[1], true)?,
-            pack_pair(&mut builder, new_val_f[2], new_val_f[3], true)?,
-        );
+        let old_val_ef =
+            (pack_pair(&mut builder, old_val_f[0], old_val_f[1], true)?, pack_pair(&mut builder, old_val_f[2], old_val_f[3], true)?);
+        let new_val_ef =
+            (pack_pair(&mut builder, new_val_f[0], new_val_f[1], true)?, pack_pair(&mut builder, new_val_f[2], new_val_f[3], true)?);
         let other_val_ef = (
             pack_pair(&mut builder, other_val_f[0], other_val_f[1], true)?,
             pack_pair(&mut builder, other_val_f[2], other_val_f[3], true)?,
@@ -824,10 +818,7 @@ impl AccountTransitionProver {
                 builder.assert_zero(mn);
             }
             let sib_f: [ExprId; 4] = core::array::from_fn(|_| builder.alloc_private_input("smt_sib"));
-            sibs_ef.push((
-                pack_pair(&mut builder, sib_f[0], sib_f[1], true)?,
-                pack_pair(&mut builder, sib_f[2], sib_f[3], true)?,
-            ));
+            sibs_ef.push((pack_pair(&mut builder, sib_f[0], sib_f[1], true)?, pack_pair(&mut builder, sib_f[2], sib_f[3], true)?));
         }
 
         let not_sc = builder.sub(one, is_split_or_collapse);
@@ -888,27 +879,18 @@ impl AccountTransitionProver {
             let ol = (select_ef(&mut builder, dir, cur_old.0, sib_ef.0), select_ef(&mut builder, dir, cur_old.1, sib_ef.1));
             let or = (select_ef(&mut builder, dir, sib_ef.0, cur_old.0), select_ef(&mut builder, dir, sib_ef.1, cur_old.1));
             let no = hash_12_ef(&mut builder, branch_dom_ef, ol, or)?;
-            cur_old = (
-                select_ef(&mut builder, old_active[d], cur_old.0, no.0),
-                select_ef(&mut builder, old_active[d], cur_old.1, no.1),
-            );
+            cur_old =
+                (select_ef(&mut builder, old_active[d], cur_old.0, no.0), select_ef(&mut builder, old_active[d], cur_old.1, no.1));
             let nl = (select_ef(&mut builder, dir, cur_new.0, sib_ef.0), select_ef(&mut builder, dir, cur_new.1, sib_ef.1));
             let nr = (select_ef(&mut builder, dir, sib_ef.0, cur_new.0), select_ef(&mut builder, dir, sib_ef.1, cur_new.1));
             let nn = hash_12_ef(&mut builder, branch_dom_ef, nl, nr)?;
-            cur_new = (
-                select_ef(&mut builder, new_active[d], cur_new.0, nn.0),
-                select_ef(&mut builder, new_active[d], cur_new.1, nn.1),
-            );
+            cur_new =
+                (select_ef(&mut builder, new_active[d], cur_new.0, nn.0), select_ef(&mut builder, new_active[d], cur_new.1, nn.1));
         }
 
         // Active transition: SMT roots must match public old/new roots.
         // Identity transition (step_active == 0): strict no-op pub_old == pub_new.
-        for (a, b) in [
-            (cur_old.0, pub_old_ef.0),
-            (cur_old.1, pub_old_ef.1),
-            (cur_new.0, pub_new_ef.0),
-            (cur_new.1, pub_new_ef.1),
-        ] {
+        for (a, b) in [(cur_old.0, pub_old_ef.0), (cur_old.1, pub_old_ef.1), (cur_new.0, pub_new_ef.0), (cur_new.1, pub_new_ef.1)] {
             let diff = builder.sub(a, b);
             let gated = builder.mul(step_active, diff);
             builder.assert_zero(gated);
@@ -968,18 +950,9 @@ impl AccountTransitionProver {
         }
 
         let (escrow_end, coinbase_end) = match w.op {
-            AccountOpKind::Debit => (
-                w.escrow_start.checked_add(w.delta).ok_or("escrow overflow")?,
-                w.coinbase_start,
-            ),
-            AccountOpKind::CreditFromEscrow => (
-                w.escrow_start.checked_sub(w.delta).ok_or("escrow underflow")?,
-                w.coinbase_start,
-            ),
-            AccountOpKind::CoinbaseReward => (
-                w.escrow_start,
-                w.coinbase_start.checked_add(w.delta).ok_or("coinbase overflow")?,
-            ),
+            AccountOpKind::Debit => (w.escrow_start.checked_add(w.delta).ok_or("escrow overflow")?, w.coinbase_start),
+            AccountOpKind::CreditFromEscrow => (w.escrow_start.checked_sub(w.delta).ok_or("escrow underflow")?, w.coinbase_start),
+            AccountOpKind::CoinbaseReward => (w.escrow_start, w.coinbase_start.checked_add(w.delta).ok_or("coinbase overflow")?),
         };
 
         // Compute old/new SMT roots natively
@@ -1206,10 +1179,7 @@ impl AccountTransitionProver {
         // Empty-account flags & non-zero inverses
         push_b(&mut priv_f, w.old_account.is_empty());
         push_b(&mut priv_f, w.new_account.is_empty());
-        for (bal, f0) in [
-            (w.old_account.balance, !old_sorted.is_empty()),
-            (w.new_account.balance, !new_sorted.is_empty()),
-        ] {
+        for (bal, f0) in [(w.old_account.balance, !old_sorted.is_empty()), (w.new_account.balance, !new_sorted.is_empty())] {
             for l in u64_to_u16_limbs(bal) {
                 let f = F::from_u64(l as u64);
                 priv_f.push(EF::from(if f == F::ZERO { F::ZERO } else { f.inverse() }));
@@ -1249,13 +1219,7 @@ impl AccountTransitionProver {
 
     /// Prove a strict zero-step identity state transition preserving `(root, escrow, coinbase, daa_score)`
     /// under the exact same verifier artifact as `prove()`.
-    pub fn prove_identity(
-        &self,
-        root: H256,
-        escrow: u64,
-        coinbase: u64,
-        daa_score: u64,
-    ) -> Result<BlockStateProofNode, String> {
+    pub fn prove_identity(&self, root: H256, escrow: u64, coinbase: u64, daa_score: u64) -> Result<BlockStateProofNode, String> {
         let statement = BlockStateStatement {
             old_root: root,
             new_root: root,
@@ -1451,8 +1415,6 @@ pub fn compose_two_block_state_nodes(left: &BlockStateProofNode, right: &BlockSt
         .checked_add(right.statement.step_count)
         .ok_or_else(|| "block state step_count overflow".to_string())?;
 
-
-
     let left_vk = left
         .verifier
         .encode_verifier_artifact(p3_recursion::artifact::ArtifactLimits::default())
@@ -1464,39 +1426,49 @@ pub fn compose_two_block_state_nodes(left: &BlockStateProofNode, right: &BlockSt
     let left_stmt = left.statement.to_base_fields();
     let right_stmt = right.statement.to_base_fields();
 
-    let (proof, verifier) = STATE_COMPOSE_CACHE.with(|cell| -> Result<(BatchStarkProof<RecursionConfig>, CircuitVerifier<RecursionConfig>), String> {
-        let mut cache = cell.borrow_mut();
-        let hit = cache.as_ref().map(|(lk, rk, _, _)| *lk == left_vk && *rk == right_vk).unwrap_or(false);
-        if !hit {
-            *cache = None;
-            let layout = block_state_transition_layout()?;
-            let output_config = build_chain_recursion_config()?;
-            let backend = FriRecursionBackend::<8, 4, _>::new(Poseidon2Config::GOLDILOCKS_D2_W8).for_extension_degree::<2>();
-            let owner = TrustedPreparedAggregation::<RecursionConfig, RecursionConfig, BatchOnly, BatchOnly, _, 2>::new_state_transition(
-                TrustedPreparedSource::BatchStark { verifier: left.verifier.clone(), proof: &left.proof, statement: &left_stmt },
-                TrustedPreparedSource::BatchStark { verifier: right.verifier.clone(), proof: &right.proof, statement: &right_stmt },
-                output_config,
-                backend,
-                ProveNextLayerParams::default(),
-                layout,
-            )
-            .map_err(|e| format!("prepare block state composition: {e:?}"))?;
-            let verifier = owner.verifier();
-            let prove_fn: StatePairProver = Box::new(move |lp, ls, rp, rs| {
-                owner
-                    .prove(
-                        TrustedPreparedInput::BatchStark { proof: lp, statement: ls },
-                        TrustedPreparedInput::BatchStark { proof: rp, statement: rs },
+    let (proof, verifier) =
+        STATE_COMPOSE_CACHE.with(|cell| -> Result<(BatchStarkProof<RecursionConfig>, CircuitVerifier<RecursionConfig>), String> {
+            let mut cache = cell.borrow_mut();
+            let hit = cache.as_ref().map(|(lk, rk, _, _)| *lk == left_vk && *rk == right_vk).unwrap_or(false);
+            if !hit {
+                *cache = None;
+                let layout = block_state_transition_layout()?;
+                let output_config = build_chain_recursion_config()?;
+                let backend = FriRecursionBackend::<8, 4, _>::new(Poseidon2Config::GOLDILOCKS_D2_W8).for_extension_degree::<2>();
+                let owner =
+                    TrustedPreparedAggregation::<RecursionConfig, RecursionConfig, BatchOnly, BatchOnly, _, 2>::new_state_transition(
+                        TrustedPreparedSource::BatchStark {
+                            verifier: left.verifier.clone(),
+                            proof: &left.proof,
+                            statement: &left_stmt,
+                        },
+                        TrustedPreparedSource::BatchStark {
+                            verifier: right.verifier.clone(),
+                            proof: &right.proof,
+                            statement: &right_stmt,
+                        },
+                        output_config,
+                        backend,
+                        ProveNextLayerParams::default(),
+                        layout,
                     )
-                    .map(|out| out.0)
-                    .map_err(|e| format!("prove block state composition: {e:?}"))
-            });
-            *cache = Some((left_vk, right_vk, verifier, prove_fn));
-        }
-        let (_, _, verifier, prove_fn) = cache.as_ref().expect("cached state composer");
-        let proof = prove_fn(&left.proof, &left_stmt, &right.proof, &right_stmt)?;
-        Ok((proof, verifier.clone()))
-    })?;
+                    .map_err(|e| format!("prepare block state composition: {e:?}"))?;
+                let verifier = owner.verifier();
+                let prove_fn: StatePairProver = Box::new(move |lp, ls, rp, rs| {
+                    owner
+                        .prove(
+                            TrustedPreparedInput::BatchStark { proof: lp, statement: ls },
+                            TrustedPreparedInput::BatchStark { proof: rp, statement: rs },
+                        )
+                        .map(|out| out.0)
+                        .map_err(|e| format!("prove block state composition: {e:?}"))
+                });
+                *cache = Some((left_vk, right_vk, verifier, prove_fn));
+            }
+            let (_, _, verifier, prove_fn) = cache.as_ref().expect("cached state composer");
+            let proof = prove_fn(&left.proof, &left_stmt, &right.proof, &right_stmt)?;
+            Ok((proof, verifier.clone()))
+        })?;
 
     let combined_stmt = BlockStateStatement {
         old_root: left.statement.old_root,
@@ -1679,7 +1651,8 @@ mod tests {
         // 2. Negative: keeping expiry == cutoff must fail
         let alice_keep_expired = AccountSnapshot { balance: 600, recent_flashes: vec![f_at_cutoff, f_above_cutoff] };
         let mut s_bad1 = store.clone();
-        let (_, smt_bad1) = SmtUpdateWitness::apply_and_capture(&mut s_bad1, root0, alice_key, Some(alice_keep_expired.content_hash())).unwrap();
+        let (_, smt_bad1) =
+            SmtUpdateWitness::apply_and_capture(&mut s_bad1, root0, alice_key, Some(alice_keep_expired.content_hash())).unwrap();
         assert!(
             prover
                 .prove(&AccountTransitionWitness {
@@ -1700,7 +1673,8 @@ mod tests {
         // 3. Negative: dropping expiry == cutoff + 1 must fail
         let alice_drop_live = AccountSnapshot { balance: 600, recent_flashes: vec![] };
         let mut s_bad2 = store.clone();
-        let (_, smt_bad2) = SmtUpdateWitness::apply_and_capture(&mut s_bad2, root0, alice_key, Some(alice_drop_live.content_hash())).unwrap();
+        let (_, smt_bad2) =
+            SmtUpdateWitness::apply_and_capture(&mut s_bad2, root0, alice_key, Some(alice_drop_live.content_hash())).unwrap();
         assert!(
             prover
                 .prove(&AccountTransitionWitness {

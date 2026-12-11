@@ -10,8 +10,8 @@
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet};
 
-use super::agreement::{AgreementContext, AgreementError};
 use super::DagSnapshot;
+use super::agreement::{AgreementContext, AgreementError};
 
 /// Protocol-specific agreement and rank queries.
 ///

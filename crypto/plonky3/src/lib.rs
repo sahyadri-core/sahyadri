@@ -21,7 +21,7 @@
 //! Compression: 33 MB → 30 KB = ~1,100x
 //! Security: ~116 bits (FRI 50 queries + 16-bit PoW, BabyBear + Keccak)
 
-pub mod o1_closure;
+pub mod account_state_circuit;
 pub mod aggregate;
 pub mod aggregate_a2;
 pub mod aggregate_cross;
@@ -29,16 +29,16 @@ pub mod air;
 pub mod batch;
 pub mod chain_recursion;
 pub mod config;
+pub mod did_state_circuit;
 pub mod dilithium_stark;
 pub mod hybrid_bridge;
 pub mod node;
+pub mod o1_closure;
 pub mod prover;
 pub mod sahyadrix_pow;
 pub mod signatureless_auth;
 pub mod smt_stark;
 pub mod smt_update_circuit;
-pub mod account_state_circuit;
-pub mod did_state_circuit;
 pub mod verifier;
 
 pub use aggregate::{aggregate_batch, aggregate_pair, verify_batch_stark_proof, verify_root_proof, AggregateError, RecursionConfig};

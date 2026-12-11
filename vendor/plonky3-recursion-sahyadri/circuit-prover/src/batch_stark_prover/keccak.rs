@@ -10,7 +10,7 @@ use p3_batch_stark::{StarkGenericConfig, Val};
 use p3_circuit::ops::{KeccakF1600Trace, NonPrimitivePreprocessedMap, NpoTypeId};
 use p3_circuit::tables::Traces;
 use p3_circuit::{CircuitError, PreprocessedColumns};
-use p3_field::extension::{BinomialExtensionField, QuinticTrinomialExtensionField};
+use p3_field::extension::{BinomialExtensionField, CubicTrinomialExtensionField, QuinticTrinomialExtensionField};
 use p3_field::{Algebra, ExtensionField, Field, PrimeCharacteristicRing, PrimeField64};
 use p3_goldilocks::Goldilocks;
 use p3_koala_bear::KoalaBear;
@@ -179,6 +179,7 @@ keccak_preprocessor_for!(
 keccak_preprocessor_for!(
     Goldilocks,
     (BinomialExtensionField<Goldilocks, 2>, 2),
+    (CubicTrinomialExtensionField<Goldilocks>, 3),
     (Goldilocks, 1),
 );
 

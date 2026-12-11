@@ -5,7 +5,7 @@
 //! with full 256-bit key-to-direction binding, and folds N updates into a single O(1) proof
 //! via `TrustedPreparedAggregation::new_state_transition`.
 
-use p3_circuit::ops::{GoldilocksD2Width8, Poseidon2Config, Poseidon2PermCall, generate_poseidon2_trace, generate_recompose_trace};
+use p3_circuit::ops::{generate_poseidon2_trace, generate_recompose_trace, GoldilocksD2Width8, Poseidon2Config, Poseidon2PermCall};
 use p3_circuit::{Circuit, CircuitBuilder, ExprId, StateTransitionLayout, StatementExport};
 use p3_circuit_prover::batch_stark_prover::{poseidon2_air_builders_for_configs, recompose_air_builders};
 use p3_circuit_prover::common::{NpoAirBuilder, NpoPreprocessor};
@@ -19,7 +19,7 @@ use p3_recursion::{
     BatchOnly, FriRecursionBackend, ProveNextLayerParams, TrustedPreparedAggregation, TrustedPreparedInput, TrustedPreparedSource,
 };
 use p3_symmetric::Permutation;
-use sahyadri_smt::{EMPTY, H256, NodeStore, Proof, Terminal};
+use sahyadri_smt::{NodeStore, Proof, Terminal, EMPTY, H256};
 use serde::{Deserialize, Serialize};
 
 use crate::chain_recursion::build_chain_recursion_config;
@@ -47,17 +47,7 @@ impl SmtUpdateStatement {
     pub fn to_base_fields(&self) -> [F; SMT_STATEMENT_LEN] {
         let old_f = bytes32_to_four_fields(&self.old_root);
         let new_f = bytes32_to_four_fields(&self.new_root);
-        [
-            old_f[0],
-            old_f[1],
-            old_f[2],
-            old_f[3],
-            new_f[0],
-            new_f[1],
-            new_f[2],
-            new_f[3],
-            F::from_u64(self.step_count as u64),
-        ]
+        [old_f[0], old_f[1], old_f[2], old_f[3], new_f[0], new_f[1], new_f[2], new_f[3], F::from_u64(self.step_count as u64)]
     }
 }
 
@@ -250,7 +240,12 @@ pub(crate) fn pack_pair(builder: &mut CircuitBuilder<EF>, lo: ExprId, hi: ExprId
     }
 }
 
-pub(crate) fn absorb_two_ef(builder: &mut CircuitBuilder<EF>, r0: ExprId, r1: ExprId, new_start: bool) -> Result<(ExprId, ExprId), String> {
+pub(crate) fn absorb_two_ef(
+    builder: &mut CircuitBuilder<EF>,
+    r0: ExprId,
+    r1: ExprId,
+    new_start: bool,
+) -> Result<(ExprId, ExprId), String> {
     let (op_id, outputs) = builder
         .add_poseidon2_perm(&Poseidon2PermCall {
             config: Poseidon2Config::GOLDILOCKS_D2_W8,
@@ -352,14 +347,10 @@ impl SmtUpdateProver {
         pis.extend_from_slice(&pub_new);
         pis.push(pub_step);
 
-        let pub_old_ef = (
-            pack_pair(&mut builder, pub_old[0], pub_old[1], false)?,
-            pack_pair(&mut builder, pub_old[2], pub_old[3], false)?,
-        );
-        let pub_new_ef = (
-            pack_pair(&mut builder, pub_new[0], pub_new[1], false)?,
-            pack_pair(&mut builder, pub_new[2], pub_new[3], false)?,
-        );
+        let pub_old_ef =
+            (pack_pair(&mut builder, pub_old[0], pub_old[1], false)?, pack_pair(&mut builder, pub_old[2], pub_old[3], false)?);
+        let pub_new_ef =
+            (pack_pair(&mut builder, pub_new[0], pub_new[1], false)?, pack_pair(&mut builder, pub_new[2], pub_new[3], false)?);
 
         // Private inputs: 256-bit key & other_key (recomposing directly into 4 field limbs each)
         let (key_bits, key_f) = alloc_key_bits_and_limbs(&mut builder, "smt_key_bit");
@@ -403,14 +394,10 @@ impl SmtUpdateProver {
             pack_pair(&mut builder, other_key_f[0], other_key_f[1], true)?,
             pack_pair(&mut builder, other_key_f[2], other_key_f[3], true)?,
         );
-        let old_val_ef = (
-            pack_pair(&mut builder, old_val_f[0], old_val_f[1], true)?,
-            pack_pair(&mut builder, old_val_f[2], old_val_f[3], true)?,
-        );
-        let new_val_ef = (
-            pack_pair(&mut builder, new_val_f[0], new_val_f[1], true)?,
-            pack_pair(&mut builder, new_val_f[2], new_val_f[3], true)?,
-        );
+        let old_val_ef =
+            (pack_pair(&mut builder, old_val_f[0], old_val_f[1], true)?, pack_pair(&mut builder, old_val_f[2], old_val_f[3], true)?);
+        let new_val_ef =
+            (pack_pair(&mut builder, new_val_f[0], new_val_f[1], true)?, pack_pair(&mut builder, new_val_f[2], new_val_f[3], true)?);
         let other_val_ef = (
             pack_pair(&mut builder, other_val_f[0], other_val_f[1], true)?,
             pack_pair(&mut builder, other_val_f[2], other_val_f[3], true)?,
@@ -482,10 +469,7 @@ impl SmtUpdateProver {
             }
 
             let sib_f: [ExprId; 4] = core::array::from_fn(|_| builder.alloc_private_input("smt_sib"));
-            let sib_ef = (
-                pack_pair(&mut builder, sib_f[0], sib_f[1], true)?,
-                pack_pair(&mut builder, sib_f[2], sib_f[3], true)?,
-            );
+            let sib_ef = (pack_pair(&mut builder, sib_f[0], sib_f[1], true)?, pack_pair(&mut builder, sib_f[2], sib_f[3], true)?);
             sibs_ef.push(sib_ef);
         }
 
@@ -709,11 +693,8 @@ pub fn compose_two_smt_nodes(left: &SmtUpdateProofNode, right: &SmtUpdateProofNo
     if left.statement.new_root != right.statement.old_root {
         return Err("discontinuity between left.new_root and right.old_root".into());
     }
-    let step_count = left
-        .statement
-        .step_count
-        .checked_add(right.statement.step_count)
-        .ok_or_else(|| "smt step_count overflow".to_string())?;
+    let step_count =
+        left.statement.step_count.checked_add(right.statement.step_count).ok_or_else(|| "smt step_count overflow".to_string())?;
 
     let layout = smt_transition_layout()?;
     let output_config = build_chain_recursion_config()?;
@@ -739,11 +720,7 @@ pub fn compose_two_smt_nodes(left: &SmtUpdateProofNode, right: &SmtUpdateProofNo
         )
         .map_err(|e| format!("prove smt composition: {e:?}"))?;
 
-    let combined_stmt = SmtUpdateStatement {
-        old_root: left.statement.old_root,
-        new_root: right.statement.new_root,
-        step_count,
-    };
+    let combined_stmt = SmtUpdateStatement { old_root: left.statement.old_root, new_root: right.statement.new_root, step_count };
 
     Ok(SmtUpdateProofNode { proof: output.0, statement: combined_stmt, verifier: owner.verifier() })
 }

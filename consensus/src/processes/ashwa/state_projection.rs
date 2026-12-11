@@ -219,10 +219,7 @@ where
         }
     }
 
-    let maximal: Vec<H> = frontier_items
-        .into_iter()
-        .filter(|ancestor| !subsumed.contains(ancestor))
-        .collect();
+    let maximal: Vec<H> = frontier_items.into_iter().filter(|ancestor| !subsumed.contains(ancestor)).collect();
 
     if maximal.is_empty() {
         return Err(StateProjectionError::NoStateValidAncestor);

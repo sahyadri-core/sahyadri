@@ -33,9 +33,9 @@ use std::{
     sync::{Arc, Mutex},
 };
 
+use crate::processes::ashwa::daa_asert::{AsertParams, asert_target};
 use sahyadri_consensus_core::network::NetworkType;
 use sahyadri_math::Uint256;
-use crate::processes::ashwa::daa_asert::{asert_target, AsertParams};
 
 use crate::model::ashwa_metrics::AshwaMetricsData;
 use crate::model::stores::{
@@ -70,21 +70,12 @@ pub trait AshwaDaaReader {
     /// Return an immutable cached traversal template for a historical segment.
     ///
     /// Implementations without a segment cache may keep the default behavior.
-    fn get_cached_segment(
-        &self,
-        _key: &AshwaDaaSegmentCacheKey,
-    ) -> Option<Arc<Mutex<AshwaDaaSegmentTemplate>>> {
+    fn get_cached_segment(&self, _key: &AshwaDaaSegmentCacheKey) -> Option<Arc<Mutex<AshwaDaaSegmentTemplate>>> {
         None
     }
 
     /// Store a prepared segment traversal template when the reader supports it.
-    fn store_cached_segment(
-        &self,
-        _key: AshwaDaaSegmentCacheKey,
-        _template: Arc<Mutex<AshwaDaaSegmentTemplate>>,
-    ) {
-    }
-
+    fn store_cached_segment(&self, _key: AshwaDaaSegmentCacheKey, _template: Arc<Mutex<AshwaDaaSegmentTemplate>>) {}
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -247,7 +238,11 @@ impl AshwaDaaWindowBuilder {
         let chain_parent = match reader.get_chain_parent(block)? {
             Some(parent) => parent,
             None if block == params.genesis_hash => {
-                return Ok(AshwaDaaWindow { samples: Vec::new(), daa_score: reader.get_daa_score(block)?, mergeset_non_daa: HashSet::new() });
+                return Ok(AshwaDaaWindow {
+                    samples: Vec::new(),
+                    daa_score: reader.get_daa_score(block)?,
+                    mergeset_non_daa: HashSet::new(),
+                });
             }
             None => return Err(AshwaDaaError::MissingChainParent(block)),
         };
@@ -283,20 +278,14 @@ impl AshwaDaaWindowBuilder {
         seen_past_blocks: &mut HashSet<Hash>,
         non_daa: &mut HashSet<Hash>,
     ) -> Result<(u64, AshwaMetricsData), AshwaDaaError> {
-        let cache_key = AshwaDaaSegmentCacheKey {
-            segment_block,
-            chain_parent,
-            genesis_hash: params.genesis_hash,
-            full_window_size,
-        };
+        let cache_key = AshwaDaaSegmentCacheKey { segment_block, chain_parent, genesis_hash: params.genesis_hash, full_window_size };
 
         let template = match reader.get_cached_segment(&cache_key) {
             Some(cached) => cached,
             None => {
                 // Keep the original segment setup and validation order.
                 let chain_parent_metrics = reader.get_metrics(chain_parent)?;
-                let threshold =
-                    lowest_daa_dag_score(chain_parent_metrics.dag_score, full_window_size);
+                let threshold = lowest_daa_dag_score(chain_parent_metrics.dag_score, full_window_size);
 
                 let parent_daa_score = reader.get_daa_score(chain_parent)?;
                 let ordered_mergeset = reader.get_ordered_mergeset(segment_block)?;
@@ -304,10 +293,7 @@ impl AshwaDaaWindowBuilder {
                 let mut unique_mergeset = HashSet::with_capacity(ordered_mergeset.len());
 
                 for merge in &ordered_mergeset {
-                    if *merge == segment_block
-                        || *merge == chain_parent
-                        || !unique_mergeset.insert(*merge)
-                    {
+                    if *merge == segment_block || *merge == chain_parent || !unique_mergeset.insert(*merge) {
                         return Err(AshwaDaaError::DuplicateMergesetBlock(*merge));
                     }
                 }
@@ -322,20 +308,12 @@ impl AshwaDaaWindowBuilder {
                     .into_iter()
                     .map(|hash| AshwaDaaSegmentEntry {
                         hash,
-                        metrics: if hash == chain_parent {
-                            Some(chain_parent_metrics.clone())
-                        } else {
-                            None
-                        },
+                        metrics: if hash == chain_parent { Some(chain_parent_metrics.clone()) } else { None },
                     })
                     .collect();
 
-                let built = Arc::new(Mutex::new(AshwaDaaSegmentTemplate {
-                    parent_daa_score,
-                    threshold,
-                    chain_parent_metrics,
-                    entries,
-                }));
+                let built =
+                    Arc::new(Mutex::new(AshwaDaaSegmentTemplate { parent_daa_score, threshold, chain_parent_metrics, entries }));
 
                 reader.store_cached_segment(cache_key, Arc::clone(&built));
                 built
@@ -375,9 +353,7 @@ impl AshwaDaaWindowBuilder {
             // Keep the original 1-based index and per-segment DAA-score offset.
             daa_index = daa_index.checked_add(1).ok_or(AshwaDaaError::SampleIndexOverflow)?;
 
-            let sample_position = parent_daa_score
-                .checked_add(daa_index)
-                .ok_or(AshwaDaaError::DaaScoreOverflow)?;
+            let sample_position = parent_daa_score.checked_add(daa_index).ok_or(AshwaDaaError::DaaScoreOverflow)?;
 
             if sample_position.is_multiple_of(params.sample_rate) {
                 Self::try_insert_sample(reader, entry.hash, metrics, params, heap)?;
@@ -386,7 +362,6 @@ impl AshwaDaaWindowBuilder {
 
         Ok((daa_index, chain_parent_metrics))
     }
-
 
     #[allow(dead_code)]
     fn try_insert_sample<R: AshwaDaaReader>(
@@ -512,10 +487,7 @@ pub struct AshwaDaaSegmentTemplate {
 struct AshwaDaaReadCacheState {
     entries: std::collections::HashMap<Hash, Arc<Mutex<AshwaDaaReadCacheEntry>>>,
     insertion_order: std::collections::VecDeque<Hash>,
-    segments: std::collections::HashMap<
-        AshwaDaaSegmentCacheKey,
-        Arc<Mutex<AshwaDaaSegmentTemplate>>,
-    >,
+    segments: std::collections::HashMap<AshwaDaaSegmentCacheKey, Arc<Mutex<AshwaDaaSegmentTemplate>>>,
     segment_insertion_order: std::collections::VecDeque<AshwaDaaSegmentCacheKey>,
 }
 
@@ -533,37 +505,23 @@ impl AshwaDaaReadThroughCache {
     const MAX_CACHED_MERGESET_ENTRIES: usize = 512;
 
     fn new(capacity: usize) -> Self {
-        Self {
-            capacity,
-            state: Arc::new(Mutex::new(AshwaDaaReadCacheState::default())),
-        }
+        Self { capacity, state: Arc::new(Mutex::new(AshwaDaaReadCacheState::default())) }
     }
 
     const MAX_CACHED_SEGMENTS: usize = 512;
     const MAX_CACHED_SEGMENT_ENTRIES: usize = 513;
 
-    fn get_segment(
-        &self,
-        key: &AshwaDaaSegmentCacheKey,
-    ) -> Option<Arc<Mutex<AshwaDaaSegmentTemplate>>> {
+    fn get_segment(&self, key: &AshwaDaaSegmentCacheKey) -> Option<Arc<Mutex<AshwaDaaSegmentTemplate>>> {
         let state = self.state.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
         state.segments.get(key).cloned()
     }
 
-    fn store_segment(
-        &self,
-        key: AshwaDaaSegmentCacheKey,
-        template: Arc<Mutex<AshwaDaaSegmentTemplate>>,
-    ) {
+    fn store_segment(&self, key: AshwaDaaSegmentCacheKey, template: Arc<Mutex<AshwaDaaSegmentTemplate>>) {
         if self.capacity == 0 {
             return;
         }
 
-        let entry_count = template
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .entries
-            .len();
+        let entry_count = template.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).entries.len();
 
         // Do not retain unusually large mergeset segments.
         if entry_count > Self::MAX_CACHED_SEGMENT_ENTRIES {
@@ -698,18 +656,11 @@ impl<R: AshwaDaaReader> AshwaDaaReader for AshwaDaaCachedReader<'_, R> {
         Ok(value)
     }
 
-    fn get_cached_segment(
-        &self,
-        key: &AshwaDaaSegmentCacheKey,
-    ) -> Option<Arc<Mutex<AshwaDaaSegmentTemplate>>> {
+    fn get_cached_segment(&self, key: &AshwaDaaSegmentCacheKey) -> Option<Arc<Mutex<AshwaDaaSegmentTemplate>>> {
         self.cache.get_segment(key)
     }
 
-    fn store_cached_segment(
-        &self,
-        key: AshwaDaaSegmentCacheKey,
-        template: Arc<Mutex<AshwaDaaSegmentTemplate>>,
-    ) {
+    fn store_cached_segment(&self, key: AshwaDaaSegmentCacheKey, template: Arc<Mutex<AshwaDaaSegmentTemplate>>) {
         self.cache.store_segment(key, template);
     }
 }
@@ -738,27 +689,15 @@ struct AshwaDaaCandidateOverlayReader<'a, R: AshwaDaaReader> {
 
 impl<R: AshwaDaaReader> AshwaDaaReader for AshwaDaaCandidateOverlayReader<'_, R> {
     fn get_chain_parent(&self, block: Hash) -> Result<Option<Hash>, StoreError> {
-        if block == self.candidate.hash {
-            Ok(self.candidate.chain_parent)
-        } else {
-            self.base.get_chain_parent(block)
-        }
+        if block == self.candidate.hash { Ok(self.candidate.chain_parent) } else { self.base.get_chain_parent(block) }
     }
 
     fn get_ordered_mergeset(&self, block: Hash) -> Result<Vec<Hash>, StoreError> {
-        if block == self.candidate.hash {
-            Ok(self.candidate.ordered_mergeset.clone())
-        } else {
-            self.base.get_ordered_mergeset(block)
-        }
+        if block == self.candidate.hash { Ok(self.candidate.ordered_mergeset.clone()) } else { self.base.get_ordered_mergeset(block) }
     }
 
     fn get_metrics(&self, block: Hash) -> Result<AshwaMetricsData, StoreError> {
-        if block == self.candidate.hash {
-            Ok(self.candidate.metrics.clone())
-        } else {
-            self.base.get_metrics(block)
-        }
+        if block == self.candidate.hash { Ok(self.candidate.metrics.clone()) } else { self.base.get_metrics(block) }
     }
 
     fn get_daa_score(&self, block: Hash) -> Result<u64, StoreError> {
@@ -779,22 +718,11 @@ impl<R: AshwaDaaReader> AshwaDaaReader for AshwaDaaCandidateOverlayReader<'_, R>
         }
     }
 
-    fn get_cached_segment(
-        &self,
-        key: &AshwaDaaSegmentCacheKey,
-    ) -> Option<Arc<Mutex<AshwaDaaSegmentTemplate>>> {
-        if key.segment_block == self.candidate.hash {
-            None
-        } else {
-            self.base.get_cached_segment(key)
-        }
+    fn get_cached_segment(&self, key: &AshwaDaaSegmentCacheKey) -> Option<Arc<Mutex<AshwaDaaSegmentTemplate>>> {
+        if key.segment_block == self.candidate.hash { None } else { self.base.get_cached_segment(key) }
     }
 
-    fn store_cached_segment(
-        &self,
-        key: AshwaDaaSegmentCacheKey,
-        template: Arc<Mutex<AshwaDaaSegmentTemplate>>,
-    ) {
+    fn store_cached_segment(&self, key: AshwaDaaSegmentCacheKey, template: Arc<Mutex<AshwaDaaSegmentTemplate>>) {
         if key.segment_block != self.candidate.hash {
             self.base.store_cached_segment(key, template);
         }
@@ -1182,18 +1110,11 @@ pub struct AshwaDaaEngine {
 
 impl AshwaDaaEngine {
     pub fn new(reader: Arc<DbAshwaDaaReader>, cache_capacity: usize) -> Self {
-        Self {
-            reader,
-            cache: AshwaDaaWindowCache::new(cache_capacity),
-            read_cache: AshwaDaaReadThroughCache::new(4096),
-        }
+        Self { reader, cache: AshwaDaaWindowCache::new(cache_capacity), read_cache: AshwaDaaReadThroughCache::new(4096) }
     }
 
     pub fn build_window(&self, block: Hash, params: AshwaDaaParams) -> Result<Arc<AshwaDaaWindow>, AshwaDaaError> {
-        let cached_reader = AshwaDaaCachedReader {
-            base: self.reader.as_ref(),
-            cache: &self.read_cache,
-        };
+        let cached_reader = AshwaDaaCachedReader { base: self.reader.as_ref(), cache: &self.read_cache };
         self.cache.get(&cached_reader, block, params)
     }
 
@@ -1207,14 +1128,8 @@ impl AshwaDaaEngine {
         candidate: &AshwaDaaCandidate,
         params: AshwaDaaParams,
     ) -> Result<Arc<AshwaDaaWindow>, AshwaDaaError> {
-        let cached_reader = AshwaDaaCachedReader {
-            base: self.reader.as_ref(),
-            cache: &self.read_cache,
-        };
-        let overlay = AshwaDaaCandidateOverlayReader {
-            base: &cached_reader,
-            candidate,
-        };
+        let cached_reader = AshwaDaaCachedReader { base: self.reader.as_ref(), cache: &self.read_cache };
+        let overlay = AshwaDaaCandidateOverlayReader { base: &cached_reader, candidate };
 
         self.cache.get(&overlay, candidate.hash, params)
     }
@@ -1227,14 +1142,8 @@ impl AshwaDaaEngine {
         candidate: &AshwaDaaCandidate,
         params: AshwaDaaParams,
     ) -> Result<Arc<AshwaDaaWindow>, AshwaDaaError> {
-        let cached_reader = AshwaDaaCachedReader {
-            base: self.reader.as_ref(),
-            cache: &self.read_cache,
-        };
-        let overlay = AshwaDaaCandidateOverlayReader {
-            base: &cached_reader,
-            candidate,
-        };
+        let cached_reader = AshwaDaaCachedReader { base: self.reader.as_ref(), cache: &self.read_cache };
+        let overlay = AshwaDaaCandidateOverlayReader { base: &cached_reader, candidate };
 
         Ok(Arc::new(AshwaDaaWindowBuilder::build(&overlay, candidate.hash, params)?))
     }
@@ -1441,17 +1350,11 @@ mod tests {
         let expected = AshwaDaaWindowBuilder::build(&reader, candidate, p).unwrap();
 
         let read_cache = AshwaDaaReadThroughCache::new(64);
-        let cached_reader = AshwaDaaCachedReader {
-            base: &reader,
-            cache: &read_cache,
-        };
+        let cached_reader = AshwaDaaCachedReader { base: &reader, cache: &read_cache };
 
         let first = AshwaDaaWindowBuilder::build(&cached_reader, candidate, p).unwrap();
 
-        assert!(
-            read_cache.segment_len() > 0,
-            "the cached build should retain at least one segment template"
-        );
+        assert!(read_cache.segment_len() > 0, "the cached build should retain at least one segment template");
 
         let second = AshwaDaaWindowBuilder::build(&cached_reader, candidate, p).unwrap();
 
@@ -1459,25 +1362,14 @@ mod tests {
             window
                 .samples
                 .iter()
-                .map(|sample| {
-                    (
-                        sample.hash,
-                        sample.cumulative_work.clone(),
-                        sample.timestamp,
-                        sample.bits,
-                    )
-                })
+                .map(|sample| (sample.hash, sample.cumulative_work.clone(), sample.timestamp, sample.bits))
                 .collect::<Vec<_>>()
         };
 
         assert_eq!(first.daa_score, expected.daa_score);
         assert_eq!(second.daa_score, expected.daa_score);
 
-        assert_eq!(
-            sample_projection(&first),
-            sample_projection(&expected),
-            "first cached build must match the reference builder"
-        );
+        assert_eq!(sample_projection(&first), sample_projection(&expected), "first cached build must match the reference builder");
         assert_eq!(
             sample_projection(&second),
             sample_projection(&expected),

@@ -284,22 +284,10 @@ impl DbProofRootsStore {
         let mut batch = WriteBatch::default();
         let entry_bytes = bincode::serialize(entry).expect("proof_roots: bincode serialize infallible");
         self.access.write(BatchDbWriter::new(&mut batch), block_hash, entry_bytes)?;
-        self.frontier_manifests.write(
-            BatchDbWriter::new(&mut batch),
-            dag_accumulator_state_key(),
-            state_bytes.to_vec(),
-        )?;
-        self.frontier_segments.write(
-            BatchDbWriter::new(&mut batch),
-            dag_accumulator_record_key(block_hash),
-            record_bytes.to_vec(),
-        )?;
+        self.frontier_manifests.write(BatchDbWriter::new(&mut batch), dag_accumulator_state_key(), state_bytes.to_vec())?;
+        self.frontier_segments.write(BatchDbWriter::new(&mut batch), dag_accumulator_record_key(block_hash), record_bytes.to_vec())?;
         for (level, index, node) in node_updates {
-            self.frontier_segments.write(
-                BatchDbWriter::new(&mut batch),
-                dag_accumulator_node_key(*level, *index),
-                node.to_vec(),
-            )?;
+            self.frontier_segments.write(BatchDbWriter::new(&mut batch), dag_accumulator_node_key(*level, *index), node.to_vec())?;
         }
         self.db.write(batch)?;
         Ok(())

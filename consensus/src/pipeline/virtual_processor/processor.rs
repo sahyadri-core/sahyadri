@@ -15,6 +15,7 @@ use crate::{
             relations::MTRelationsService,
         },
         stores::{
+            DB,
             acceptance_data::{AcceptanceDataStoreReader, DbAcceptanceDataStore},
             account_roots::{AccountRootsStore, DbAccountRootsStore},
             account_states::{AccountStatesStore, DbAccountStatesStore},
@@ -38,24 +39,23 @@ use crate::{
             statuses::{DbStatusesStore, StatusesStore, StatusesStoreBatchExtensions, StatusesStoreReader},
             tips::{DbTipsStore, TipsStoreReader},
             virtual_state::{AshwaVirtualStateData, LkgVirtualState, VirtualState, VirtualStateStoreReader, VirtualStores},
-            DB,
         },
     },
     params::Params,
     pipeline::{
-        deps_manager::VirtualStateProcessingMessage, pruning_processor::processor::PruningProcessingMessage,
-        virtual_processor::block_validation::BlockProcessingContext, ProcessingCounters,
+        ProcessingCounters, deps_manager::VirtualStateProcessingMessage, pruning_processor::processor::PruningProcessingMessage,
+        virtual_processor::block_validation::BlockProcessingContext,
     },
     processes::{
         ashwa::{
-            state_projection::{
-                derive_ashwa_state_context, resolve_checkpoint_state_valid_projection, resolve_state_valid_projection,
-                StateProjectionResolutionError,
-            },
             AshwaOriginalParentsReader, AshwaShadowRunner,
+            state_projection::{
+                StateProjectionResolutionError, derive_ashwa_state_context, resolve_checkpoint_state_valid_projection,
+                resolve_state_valid_projection,
+            },
         },
         coinbase::CoinbaseManager,
-        transaction_validator::{errors::TxResult, tx_validation_in_account_context::TxValidationFlags, TransactionValidator},
+        transaction_validator::{TransactionValidator, errors::TxResult, tx_validation_in_account_context::TxValidationFlags},
     },
 };
 use sahyadri_addresses::Prefix;
@@ -76,6 +76,7 @@ static VERIFY_POOL: LazyLock<rayon::ThreadPool> = LazyLock::new(|| {
         .expect("Failed to create Sahyadri verification thread pool")
 });
 use sahyadri_consensus_core::{
+    ChainPath,
     acceptance_data::AcceptanceData,
     api::args::{TransactionValidationArgs, TransactionValidationBatchArgs},
     block::{BlockTemplate, MutableBlock, TemplateBuildMode, TemplateTransactionSelector},
@@ -87,7 +88,6 @@ use sahyadri_consensus_core::{
     mining_rules::MiningRules,
     pruning::PruningPointsList,
     tx::{MutableTransaction, Transaction},
-    ChainPath,
 };
 use sahyadri_consensus_notify::{
     notification::{
@@ -112,8 +112,8 @@ use crossbeam_channel::{Receiver as CrossbeamReceiver, Sender as CrossbeamSender
 use itertools::Itertools;
 use parking_lot::{RwLock, RwLockUpgradableReadGuard};
 use rayon::{
-    prelude::{IntoParallelRefMutIterator, ParallelIterator},
     ThreadPool,
+    prelude::{IntoParallelRefMutIterator, ParallelIterator},
 };
 use rocksdb::WriteBatch;
 use std::{
@@ -295,9 +295,7 @@ impl VirtualStateProcessor {
                     // transitive ancestors before committing the tip. This closes
                     // the crash window where the process exits after block commit
                     // but before its queued proof job is consumed.
-                    if let (Some(prover), Some(trusted_pin)) =
-                        (chain_step_prover.as_ref(), o1_trusted_verifier_pin.as_deref())
-                    {
+                    if let (Some(prover), Some(trusted_pin)) = (chain_step_prover.as_ref().filter(|_| std::env::var("SAHYADRI_O1_RECOVERY").as_deref() == Ok("1")), o1_trusted_verifier_pin.as_deref()) {
                         let active_tips = match body_tips_store_worker.read().get() {
                             Ok(tips) => tips.read().iter().copied().collect::<Vec<_>>(),
                             Err(error) => {
@@ -320,14 +318,14 @@ impl VirtualStateProcessor {
                                     archive.len(),
                                     started.elapsed().as_secs_f64()
                                 ),
-                                Err(error) => log::error!(
-                                    "SAHYADRI O1 restart recovery failed for active tip {tip}: {error}"
-                                ),
+                                Err(error) => log::error!("SAHYADRI O1 restart recovery failed for active tip {tip}: {error}"),
                             }
                         }
                     }
 
-                    while let Ok(block_hash) = proof_queue_rx.recv() {
+                    while let Ok(mut block_hash) = proof_queue_rx.recv() {
+                        // ASHWA_P0_COALESCE: prove only the newest queued tip; ancestors are backfilled by produce_o1_dag_archive_for_block
+                        while let Ok(newer) = proof_queue_rx.try_recv() { block_hash = newer; }
                         if o1_chain_enabled {
                             log::info!(
                                 "SAHYADRI_O1_BENCH_V1 stage=queue block={} queued_after_dequeue={}",
@@ -1212,9 +1210,9 @@ impl VirtualStateProcessor {
         // calculate_block_state currently expects all execution bodies to
         // be locally available. Check them before calling its internal
         // transaction-loading path.
-        self.block_transactions_store
-            .get(state_parent)
-            .map_err(|error| format!("projected state-parent transactions {state_parent} for {block} (status={status:?}): {error:?}"))?;
+        self.block_transactions_store.get(state_parent).map_err(|error| {
+            format!("projected state-parent transactions {state_parent} for {block} (status={status:?}): {error:?}")
+        })?;
 
         for merged_block in state_context.state_mergeset.iter().copied() {
             self.block_transactions_store
@@ -2909,27 +2907,14 @@ impl VirtualStateProcessor {
     ///
     /// This is shared by mining templates and test templates so that the
     /// template producer and header validator use identical Ashwa metadata.
-    fn apply_authoritative_ashwa_daa_to_template(
-        &self,
-        template: &mut BlockTemplate,
-    ) -> Result<(), RuleError> {
-        let direct_parents = template
-            .block
-            .header
-            .direct_parents()
-            .iter()
-            .copied()
-            .collect::<Vec<_>>();
+    fn apply_authoritative_ashwa_daa_to_template(&self, template: &mut BlockTemplate) -> Result<(), RuleError> {
+        let direct_parents = template.block.header.direct_parents().iter().copied().collect::<Vec<_>>();
 
-        let (chain_parent, ordered_mergeset, metrics) =
-            self.ashwa_candidate_context(&direct_parents)?;
+        let (chain_parent, ordered_mergeset, metrics) = self.ashwa_candidate_context(&direct_parents)?;
 
         let candidate = crate::processes::ashwa::daa::AshwaDaaCandidate {
             hash: template.block.header.hash,
-            chain_parent: (
-                chain_parent != sahyadri_consensus_core::blockhash::ORIGIN
-            )
-                .then_some(chain_parent),
+            chain_parent: (chain_parent != sahyadri_consensus_core::blockhash::ORIGIN).then_some(chain_parent),
             ordered_mergeset,
             metrics,
             timestamp: template.block.header.timestamp,
@@ -2939,28 +2924,13 @@ impl VirtualStateProcessor {
 
         let window = self
             .ashwa_daa_engine
-            .build_candidate_window_uncached(
-                &candidate,
-                self.ashwa_daa_params,
-            )
-            .map_err(|error| {
-                RuleError::AshwaConsensusFailed(format!(
-                    "template Ashwa DAA score calculation failed: {error:?}"
-                ))
-            })?;
+            .build_candidate_window_uncached(&candidate, self.ashwa_daa_params)
+            .map_err(|error| RuleError::AshwaConsensusFailed(format!("template Ashwa DAA score calculation failed: {error:?}")))?;
 
         let expected_bits = self
             .ashwa_daa_engine
-            .calculate_candidate_difficulty_bits(
-                &candidate,
-                &window,
-                self.ashwa_difficulty_params,
-            )
-            .map_err(|error| {
-                RuleError::AshwaConsensusFailed(format!(
-                    "template ASERT difficulty calculation failed: {error:?}"
-                ))
-            })?;
+            .calculate_candidate_difficulty_bits(&candidate, &window, self.ashwa_difficulty_params)
+            .map_err(|error| RuleError::AshwaConsensusFailed(format!("template ASERT difficulty calculation failed: {error:?}")))?;
 
         template.block.header.daa_score = window.daa_score;
         template.block.header.bits = expected_bits;
@@ -3397,11 +3367,7 @@ impl VirtualStateProcessor {
     /// the SMT root produced by this node's own commitment function,
     /// so it can be read directly.
     pub(super) fn parent_account_root(&self, parent_hash: Hash, parent_header: &Header) -> sahyadri_smt::H256 {
-        if parent_hash == self.genesis.hash {
-            sahyadri_smt::EMPTY
-        } else {
-            parent_header.account_commitment.as_bytes()
-        }
+        if parent_hash == self.genesis.hash { sahyadri_smt::EMPTY } else { parent_header.account_commitment.as_bytes() }
     }
 
     /// Finalizes the pruning point registry_unitset state and imports the pruning point registry_unitset *to* virtual registry_unitset
@@ -3708,7 +3674,7 @@ fn load_o1_chain_archive_fields(
     block_hash: Hash,
     proof_roots_store: &crate::model::stores::proof_roots::DbProofRootsStore,
 ) -> Result<(Vec<u8>, Option<Hash>, [u8; 32], u32), String> {
-    use sahyadri_plonky3::chain_recursion::{is_chain_proof_archive, ChainProofArchive};
+    use sahyadri_plonky3::chain_recursion::{ChainProofArchive, is_chain_proof_archive};
 
     let entry = proof_roots_store
         .get(block_hash)
@@ -3722,7 +3688,7 @@ fn load_o1_chain_archive_fields(
     let trusted_pin = crate::pipeline::virtual_processor::chain_proof::load_o1_trusted_verifier_pin(&pin_path)?;
     let archive = ChainProofArchive::from_bytes(&entry.chain_proof).map_err(|e| format!("decode O1 archive for {block_hash}: {e}"))?;
     archive.verify_with_trusted_pin(&trusted_pin).map_err(|e| format!("verify O1 archive with operator pin for {block_hash}: {e}"))?;
-    use sahyadri_plonky3::chain_recursion::{dag_accumulator_empty_root, DAG_ACCUMULATOR_ORDER_TAG};
+    use sahyadri_plonky3::chain_recursion::{DAG_ACCUMULATOR_ORDER_TAG, dag_accumulator_empty_root};
     let statement = &archive.wire.statement;
     if Hash::from_bytes(statement.block_hash_end) != block_hash {
         return Err(format!("O1 archive tip does not match ProofRootEntry key {block_hash}"));
@@ -4156,7 +4122,7 @@ static DAG_LINK_MEMO: std::sync::LazyLock<std::sync::Mutex<std::collections::Has
     std::sync::LazyLock::new(|| std::sync::Mutex::new(std::collections::HashMap::new()));
 
 fn log_dag_link(headers_store: &crate::model::stores::headers::DbHeadersStore, block_hash: Hash) {
-    use crate::pipeline::virtual_processor::chain_proof::{LinkResolver, LINK_ORDER_GHOSTDAG};
+    use crate::pipeline::virtual_processor::chain_proof::{LINK_ORDER_GHOSTDAG, LinkResolver};
     let mut guard = DAG_LINK_MEMO.lock().unwrap_or_else(|e| e.into_inner());
     let memo = std::mem::take(&mut *guard);
     let mut resolver = LinkResolver::with_memo(

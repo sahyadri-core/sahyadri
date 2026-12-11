@@ -2,10 +2,10 @@
 //! tied directly to canonical SMT roots and emitting `BlockStateProofNode` so
 //! Account and DID transitions fold into a single O(1) block state proof.
 
-use p3_circuit::ops::{GoldilocksD2Width8, Poseidon2Config, generate_poseidon2_trace, generate_recompose_trace};
+use p3_circuit::ops::{generate_poseidon2_trace, generate_recompose_trace, GoldilocksD2Width8, Poseidon2Config};
 use p3_circuit::{Circuit, CircuitBuilder, ExprId, StatementExport};
 use p3_circuit_prover::batch_stark_prover::{
-    KeccakF1600AirBuilder, KeccakF1600Preprocessor, KeccakF1600Prover, poseidon2_air_builders_for_configs, recompose_air_builders,
+    poseidon2_air_builders_for_configs, recompose_air_builders, KeccakF1600AirBuilder, KeccakF1600Preprocessor, KeccakF1600Prover,
 };
 use p3_circuit_prover::common::{NpoAirBuilder, NpoPreprocessor};
 use p3_circuit_prover::{
@@ -19,17 +19,16 @@ use sahyadri_smt::{EMPTY, H256};
 use sha3::{Digest, Sha3_256};
 
 use crate::account_state_circuit::{
-    AccountTransitionProver, BLOCK_STATE_STATEMENT_LEN, BlockStateProofNode, BlockStateStatement, alloc_u8_checked,
-    bytes8_to_u16_limbs, compose_two_block_state_nodes, constrain_u64_add, fold_state_subtree_fixed_height,
-    u16_limbs_to_u32_pair, u64_to_u16_limbs,
+    alloc_u8_checked, bytes8_to_u16_limbs, compose_two_block_state_nodes, constrain_u64_add, fold_state_subtree_fixed_height,
+    u16_limbs_to_u32_pair, u64_to_u16_limbs, AccountTransitionProver, BlockStateProofNode, BlockStateStatement,
+    BLOCK_STATE_STATEMENT_LEN,
 };
 use crate::chain_recursion::build_chain_recursion_config;
 use crate::config::{EF, F};
 use crate::smt_stark::chain_blob::RecursionConfig;
 use crate::smt_update_circuit::{
-    FULL_SMT_DEPTH, SmtUpdateWitness, absorb_two_ef, alloc_key_bits_and_limbs, assert_eq_ef, bytes32_to_four_fields,
-    circuit_hash_branch, circuit_hash_leaf, domain_fields, four_fields_to_bytes32, hash_12_ef, pack_pair, select_ef,
-    smt_key_bit,
+    absorb_two_ef, alloc_key_bits_and_limbs, assert_eq_ef, bytes32_to_four_fields, circuit_hash_branch, circuit_hash_leaf,
+    domain_fields, four_fields_to_bytes32, hash_12_ef, pack_pair, select_ef, smt_key_bit, SmtUpdateWitness, FULL_SMT_DEPTH,
 };
 
 pub const DID_STATE_DOMAIN: &[u8] = b"SAHYADRI_DID_STATE_V1";
@@ -172,20 +171,14 @@ fn hash_did_key_in_circuit(builder: &mut CircuitBuilder<EF>, addr_bytes: &[ExprI
 
     let key_dom = domain_fields(b"SAHYADRI_SMT_KEY_V1");
     let dom_c: [ExprId; 4] = core::array::from_fn(|i| builder.define_const(EF::from(key_dom[i])));
-    let dom_ef = (
-        pack_pair(builder, dom_c[0], dom_c[1], false)?,
-        pack_pair(builder, dom_c[2], dom_c[3], false)?,
-    );
+    let dom_ef = (pack_pair(builder, dom_c[0], dom_c[1], false)?, pack_pair(builder, dom_c[2], dom_c[3], false)?);
     let _ = absorb_two_ef(builder, dom_ef.0, dom_ef.1, true)?;
 
     let mut len_bytes = [0u8; 32];
     len_bytes[..8].copy_from_slice(&(preimage.len() as u64).to_le_bytes());
     let len_f = bytes32_to_four_fields(&len_bytes);
     let len_c: [ExprId; 4] = core::array::from_fn(|i| builder.define_const(EF::from(len_f[i])));
-    let len_ef = (
-        pack_pair(builder, len_c[0], len_c[1], false)?,
-        pack_pair(builder, len_c[2], len_c[3], false)?,
-    );
+    let len_ef = (pack_pair(builder, len_c[0], len_c[1], false)?, pack_pair(builder, len_c[2], len_c[3], false)?);
     let mut out = absorb_two_ef(builder, len_ef.0, len_ef.1, false)?;
 
     for chunk in preimage.chunks(32) {
@@ -194,10 +187,7 @@ fn hash_did_key_in_circuit(builder: &mut CircuitBuilder<EF>, addr_bytes: &[ExprI
             arr[i] = b;
         }
         let limbs = pack_32_bytes_to_4_fields(builder, &arr);
-        let chunk_ef = (
-            pack_pair(builder, limbs[0], limbs[1], true)?,
-            pack_pair(builder, limbs[2], limbs[3], true)?,
-        );
+        let chunk_ef = (pack_pair(builder, limbs[0], limbs[1], true)?, pack_pair(builder, limbs[2], limbs[3], true)?);
         out = absorb_two_ef(builder, chunk_ef.0, chunk_ef.1, false)?;
     }
     Ok(out)
@@ -328,9 +318,7 @@ fn hash_did_state_in_circuit(
         msg_active.push(zero);
     }
 
-    let packed_limbs: Vec<ExprId> = (0..max_msg_even / 2)
-        .map(|k| builder.mul_add(msg[2 * k + 1], c256, msg[2 * k]))
-        .collect();
+    let packed_limbs: Vec<ExprId> = (0..max_msg_even / 2).map(|k| builder.mul_add(msg[2 * k + 1], c256, msg[2 * k])).collect();
 
     let fixed_len = builder.define_const(EF::from(F::from_u64((header_len + FIXED_SUFFIX_LEN) as u64)));
     let msg_len = builder.add(fixed_len, doc_len);
@@ -396,14 +384,10 @@ impl DidTransitionProver {
         }
         assert_eq_ef(&mut builder, pis[20], step_active);
 
-        let pub_old_ef = (
-            pack_pair(&mut builder, pub_old[0], pub_old[1], false)?,
-            pack_pair(&mut builder, pub_old[2], pub_old[3], false)?,
-        );
-        let pub_new_ef = (
-            pack_pair(&mut builder, pub_new[0], pub_new[1], false)?,
-            pack_pair(&mut builder, pub_new[2], pub_new[3], false)?,
-        );
+        let pub_old_ef =
+            (pack_pair(&mut builder, pub_old[0], pub_old[1], false)?, pack_pair(&mut builder, pub_old[2], pub_old[3], false)?);
+        let pub_new_ef =
+            (pack_pair(&mut builder, pub_new[0], pub_new[1], false)?, pack_pair(&mut builder, pub_new[2], pub_new[3], false)?);
 
         // ── 1. DID op kind & state rules ──
         let is_create = builder.alloc_private_input("did_is_create");
@@ -490,10 +474,8 @@ impl DidTransitionProver {
         }
 
         // Fixed purposes/services constants
-        let ps_const: Vec<ExprId> = canonical_purposes_services_bytes()
-            .into_iter()
-            .map(|b| builder.define_const(EF::from(F::from_u64(b as u64))))
-            .collect();
+        let ps_const: Vec<ExprId> =
+            canonical_purposes_services_bytes().into_iter().map(|b| builder.define_const(EF::from(F::from_u64(b as u64)))).collect();
 
         // ── 2. In-circuit SHA3-256 did_content_hash() for old & new ──
         let (old_val_f, old_doc_len, old_is_doc_end, old_tail) = hash_did_state_in_circuit(
@@ -554,14 +536,10 @@ impl DidTransitionProver {
             pack_pair(&mut builder, other_key_f[0], other_key_f[1], true)?,
             pack_pair(&mut builder, other_key_f[2], other_key_f[3], true)?,
         );
-        let old_val_ef = (
-            pack_pair(&mut builder, old_val_f[0], old_val_f[1], true)?,
-            pack_pair(&mut builder, old_val_f[2], old_val_f[3], true)?,
-        );
-        let new_val_ef = (
-            pack_pair(&mut builder, new_val_f[0], new_val_f[1], true)?,
-            pack_pair(&mut builder, new_val_f[2], new_val_f[3], true)?,
-        );
+        let old_val_ef =
+            (pack_pair(&mut builder, old_val_f[0], old_val_f[1], true)?, pack_pair(&mut builder, old_val_f[2], old_val_f[3], true)?);
+        let new_val_ef =
+            (pack_pair(&mut builder, new_val_f[0], new_val_f[1], true)?, pack_pair(&mut builder, new_val_f[2], new_val_f[3], true)?);
         let other_val_ef = (
             pack_pair(&mut builder, other_val_f[0], other_val_f[1], true)?,
             pack_pair(&mut builder, other_val_f[2], other_val_f[3], true)?,
@@ -613,10 +591,7 @@ impl DidTransitionProver {
                 builder.assert_zero(mn);
             }
             let sib_f: [ExprId; 4] = core::array::from_fn(|_| builder.alloc_private_input("did_smt_sib"));
-            sibs_ef.push((
-                pack_pair(&mut builder, sib_f[0], sib_f[1], true)?,
-                pack_pair(&mut builder, sib_f[2], sib_f[3], true)?,
-            ));
+            sibs_ef.push((pack_pair(&mut builder, sib_f[0], sib_f[1], true)?, pack_pair(&mut builder, sib_f[2], sib_f[3], true)?));
         }
 
         let not_split = builder.sub(one, is_split);
@@ -686,12 +661,7 @@ impl DidTransitionProver {
             );
         }
 
-        for (a, b) in [
-            (cur_old.0, pub_old_ef.0),
-            (cur_old.1, pub_old_ef.1),
-            (cur_new.0, pub_new_ef.0),
-            (cur_new.1, pub_new_ef.1),
-        ] {
+        for (a, b) in [(cur_old.0, pub_old_ef.0), (cur_old.1, pub_old_ef.1), (cur_new.0, pub_new_ef.0), (cur_new.1, pub_new_ef.1)] {
             let diff = builder.sub(a, b);
             let gated = builder.mul(step_active, diff);
             builder.assert_zero(gated);
@@ -756,10 +726,8 @@ impl DidTransitionProver {
             return Err(format!("smt siblings {} < needed_depth {needed_depth}", w.smt.siblings.len()));
         }
 
-        let old_snap = w.old_doc.clone().unwrap_or_else(|| DidSnapshot {
-            csm_address: w.new_doc.csm_address.clone(),
-            ..Default::default()
-        });
+        let old_snap =
+            w.old_doc.clone().unwrap_or_else(|| DidSnapshot { csm_address: w.new_doc.csm_address.clone(), ..Default::default() });
 
         // Compute old/new SMT roots natively
         let other_leaf = circuit_hash_leaf(&w.smt.other_key, &w.smt.other_value);
@@ -892,13 +860,7 @@ impl DidTransitionProver {
 
     /// Prove a strict zero-step identity DID transition preserving `(root, escrow, coinbase, daa_score)`
     /// under the exact same verifier artifact as `prove()`.
-    pub fn prove_identity(
-        &self,
-        root: H256,
-        escrow: u64,
-        coinbase: u64,
-        daa_score: u64,
-    ) -> Result<BlockStateProofNode, String> {
+    pub fn prove_identity(&self, root: H256, escrow: u64, coinbase: u64, daa_score: u64) -> Result<BlockStateProofNode, String> {
         let statement = BlockStateStatement {
             old_root: root,
             new_root: root,
@@ -991,15 +953,9 @@ pub fn compose_block_state_fixed_height(
     parent_root: H256,
     daa_score: u64,
 ) -> Result<BlockStateProofNode, String> {
-    let acct_tree = fold_state_subtree_fixed_height(
-        acct_nodes,
-        acct_height,
-        parent_root,
-        0,
-        0,
-        daa_score,
-        |r, e, c, d| acct_prover.prove_identity(r, e, c, d),
-    )?;
+    let acct_tree = fold_state_subtree_fixed_height(acct_nodes, acct_height, parent_root, 0, 0, daa_score, |r, e, c, d| {
+        acct_prover.prove_identity(r, e, c, d)
+    })?;
     let did_tree = fold_state_subtree_fixed_height(
         did_nodes,
         did_height,
@@ -1016,8 +972,8 @@ pub fn compose_block_state_fixed_height(
 mod tests {
     use super::*;
     use crate::account_state_circuit::{
-        AccountOpKind, AccountSnapshot, AccountTransitionProver, AccountTransitionWitness, fold_block_state_nodes,
-        verify_block_state_node,
+        fold_block_state_nodes, verify_block_state_node, AccountOpKind, AccountSnapshot, AccountTransitionProver,
+        AccountTransitionWitness,
     };
     use sahyadri_smt::MemStore;
 
@@ -1212,17 +1168,8 @@ mod tests {
         let did_prover = DidTransitionProver::build(8, 24, 64).expect("build did prover");
 
         // 1. Empty block (0 account ops, 0 DID ops)
-        let empty_block = compose_block_state_fixed_height(
-            &acct_prover,
-            &did_prover,
-            vec![],
-            vec![],
-            1,
-            1,
-            EMPTY,
-            100,
-        )
-        .expect("prove empty constant-shape block");
+        let empty_block = compose_block_state_fixed_height(&acct_prover, &did_prover, vec![], vec![], 1, 1, EMPTY, 100)
+            .expect("prove empty constant-shape block");
         assert_eq!(empty_block.statement.old_root, EMPTY);
         assert_eq!(empty_block.statement.new_root, EMPTY);
         assert_eq!(empty_block.statement.step_count, 0);
@@ -1303,17 +1250,8 @@ mod tests {
             })
             .expect("prove did op");
 
-        let active_block = compose_block_state_fixed_height(
-            &acct_prover,
-            &did_prover,
-            vec![n_acct],
-            vec![n_did],
-            1,
-            1,
-            EMPTY,
-            250,
-        )
-        .expect("prove active constant-shape block");
+        let active_block = compose_block_state_fixed_height(&acct_prover, &did_prover, vec![n_acct], vec![n_did], 1, 1, EMPTY, 250)
+            .expect("prove active constant-shape block");
         assert_eq!(active_block.statement.old_root, EMPTY);
         assert_ne!(active_block.statement.new_root, EMPTY);
         assert_eq!(active_block.statement.step_count, 2);

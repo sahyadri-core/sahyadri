@@ -14,8 +14,8 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::mem::size_of;
 use std::sync::{Arc, Mutex};
 
-use super::k_coloring::{ContextualKColoringRules, KColoringError, KColoringRules};
 use super::DagSnapshot;
+use super::k_coloring::{ContextualKColoringRules, KColoringError, KColoringRules};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum OrderDagError {

@@ -289,14 +289,24 @@ mod tests {
         let mut bs = vec![];
         let mut rs = vec![];
         for i in 0..n {
-            let parents = if i == 0 { vec![] } else if i == 1 { vec![id(0)] } else { vec![id(i - 1), id(i - 2)] };
+            let parents = if i == 0 {
+                vec![]
+            } else if i == 1 {
+                vec![id(0)]
+            } else {
+                vec![id(i - 1), id(i - 2)]
+            };
             bs.push(DagBlock { hash: id(i), parents: parents.clone() });
             rs.push(BlockProofRecord { hash: id(i), parents, proof_bytes: pb(i) });
         }
         (bs, rs)
     }
-    fn ok(_: &BlockProofRecord) -> bool { true }
-    fn none() -> HashMap<Hash32, ExternalParentProof> { HashMap::new() }
+    fn ok(_: &BlockProofRecord) -> bool {
+        true
+    }
+    fn none() -> HashMap<Hash32, ExternalParentProof> {
+        HashMap::new()
+    }
     fn run(b: &[DagBlock], r: &[BlockProofRecord], a: &mut Mmr) -> Result<(), ClosureError> {
         verify_dag_set(h, b, r, &ok, &none(), a)
     }
@@ -415,10 +425,7 @@ mod tests {
         let mut bad = ext.clone();
         bad.get_mut(&id(59)).unwrap().index = 58;
         let mut resumed = Mmr::restart_trusted(part.count, part.peaks.clone(), &trusted, h).unwrap();
-        assert_eq!(
-            verify_dag_set(h, &b[60..], &r[60..], &ok, &bad, &mut resumed),
-            Err(ClosureError::BadExternalParent(id(59)))
-        );
+        assert_eq!(verify_dag_set(h, &b[60..], &r[60..], &ok, &bad, &mut resumed), Err(ClosureError::BadExternalParent(id(59))));
     }
     #[test]
     fn restart_shape_checks() {
@@ -432,10 +439,14 @@ mod tests {
         let count = (1u64 << 32) + 5;
         let mut peaks = vec![None; 64];
         for i in 0..64 {
-            if (count >> i) & 1 == 1 { peaks[i] = Some(id(i as u32)); }
+            if (count >> i) & 1 == 1 {
+                peaks[i] = Some(id(i as u32));
+            }
         }
         let mut m = Mmr::restart(count, peaks).unwrap();
-        for k in 0..10u32 { m.push(h, id(k)).unwrap(); }
+        for k in 0..10u32 {
+            m.push(h, id(k)).unwrap();
+        }
         assert_eq!(m.count, count + 10);
     }
 }

@@ -247,16 +247,15 @@ const DAG_ACCUMULATOR_RECORD_MAGIC: &[u8; 8] = b"SAHYDR01";
 pub fn load_o1_trusted_verifier_pin(path: impl AsRef<std::path::Path>) -> Result<Vec<u8>, String> {
     const MAX_PIN_BYTES: u64 = 1024 * 1024;
     let path = path.as_ref();
-    let metadata = std::fs::metadata(path)
-        .map_err(|e| format!("read O1 verifier pin metadata {}: {e}", path.display()))?;
+    let metadata = std::fs::metadata(path).map_err(|e| format!("read O1 verifier pin metadata {}: {e}", path.display()))?;
     if metadata.len() == 0 || metadata.len() > MAX_PIN_BYTES {
         return Err(format!(
             "O1 verifier pin {} has invalid size {} bytes (expected 1..={MAX_PIN_BYTES})",
-            path.display(), metadata.len()
+            path.display(),
+            metadata.len()
         ));
     }
-    let bytes = std::fs::read(path)
-        .map_err(|e| format!("read O1 verifier pin {}: {e}", path.display()))?;
+    let bytes = std::fs::read(path).map_err(|e| format!("read O1 verifier pin {}: {e}", path.display()))?;
     if bytes.is_empty() {
         return Err(format!("O1 verifier pin {} is empty", path.display()));
     }
@@ -309,7 +308,7 @@ impl DagAccumulatorState {
     }
 
     fn validate(&self) -> Result<(), String> {
-        use sahyadri_plonky3::chain_recursion::{dag_accumulator_empty_root, DAG_ACCUMULATOR_ORDER_TAG};
+        use sahyadri_plonky3::chain_recursion::{DAG_ACCUMULATOR_ORDER_TAG, dag_accumulator_empty_root};
         if self.version != DAG_ACCUMULATOR_STATE_VERSION {
             return Err(format!("unsupported DAG accumulator state version {}", self.version));
         }
@@ -349,8 +348,7 @@ fn decode_dag_record(bytes: &[u8]) -> Result<DagAccumulatorRecord, String> {
     if !bytes.starts_with(DAG_ACCUMULATOR_RECORD_MAGIC) {
         return Err("DAG accumulator record magic mismatch".into());
     }
-    bincode::deserialize(&bytes[DAG_ACCUMULATOR_RECORD_MAGIC.len()..])
-        .map_err(|e| format!("deserialize DAG accumulator record: {e}"))
+    bincode::deserialize(&bytes[DAG_ACCUMULATOR_RECORD_MAGIC.len()..]).map_err(|e| format!("deserialize DAG accumulator record: {e}"))
 }
 
 /// Chain links and depths for a DAG, derived from block-parent relations only.
@@ -973,14 +971,39 @@ pub fn produce_o1_chain_proof_wire(steps: &[(u8, Hash, Vec<[u8; 32]>)]) -> Resul
 pub fn produce_o1_chain_proof_wire_with_preimages(
     steps: &[(u8, Hash, Vec<([u8; 32], [u8; 32])>, Vec<u8>)],
 ) -> Result<(Vec<u8>, Vec<u8>, [u8; 32], u32), ChainProofError> {
-    use sahyadri_plonky3::chain_recursion::{ChainProofNode, ChainStepProver, ChainStepWitness, fold_chain_nodes};
+    use sahyadri_plonky3::chain_recursion::ChainStepProver;
+
+    let prover = ChainStepProver::new().map_err(ChainProofError::Serialize)?;
+    produce_o1_chain_proof_wire_with_preimages_using_prover(&prover, steps)
+}
+
+/// Produce a chain proof using a long-lived prover.
+///
+/// Async workers should construct `ChainStepProver` once and reuse it for
+/// successive blocks instead of rebuilding its circuits and prepared state.
+pub fn produce_o1_chain_proof_wire_with_preimages_using_prover(
+    prover: &sahyadri_plonky3::chain_recursion::ChainStepProver,
+    steps: &[(u8, Hash, Vec<([u8; 32], [u8; 32])>, Vec<u8>)],
+) -> Result<(Vec<u8>, Vec<u8>, [u8; 32], u32), ChainProofError> {
+    use sahyadri_plonky3::chain_recursion::{ChainProofNode, ChainStepWitness, fold_chain_nodes};
+    fn o1_bench_mem(tag: &str) {
+        if std::env::var("SAHYADRI_O1_BENCH").is_ok() {
+            let m: Vec<String> = std::fs::read_to_string("/proc/self/status")
+                .unwrap_or_default()
+                .lines()
+                .filter(|l| l.starts_with("VmHWM") || l.starts_with("VmRSS"))
+                .map(|l| l.replace('\t', ""))
+                .collect();
+            eprintln!("[o1-bench] {} {}", tag, m.join(" "));
+        }
+    }
     use sahyadri_smt::hash_chain_link;
 
     if steps.is_empty() {
         return Err(ChainProofError::NoProofBytes);
     }
 
-    let prover = ChainStepProver::new().map_err(ChainProofError::Serialize)?;
+    o1_bench_mem("prover_reused");
     let mut nodes: Vec<ChainProofNode> = Vec::with_capacity(steps.len());
     let mut link_prev: Option<[u8; 32]> = None;
     let mut block_hash_prev: Option<[u8; 32]> = None;
@@ -1008,13 +1031,21 @@ pub fn produce_o1_chain_proof_wire_with_preimages(
             other_parent_hashes: other_parent_pairs.iter().map(|(parent_hash, _parent_link)| *parent_hash).collect(),
             direct_parent_hashes: {
                 let mut hashes = Vec::with_capacity(other_parent_pairs.len() + if block_hash_prev.is_some() { 1 } else { 0 });
-                if let Some(hash) = block_hash_prev { hashes.push(hash); }
+                if let Some(hash) = block_hash_prev {
+                    hashes.push(hash);
+                }
                 hashes.extend(other_parent_pairs.iter().map(|(parent_hash, _parent_link)| *parent_hash));
                 hashes
             },
             header_preimage: header_preimage.clone(),
             state_root_prev: [0u8; 32],
-            state_root_new: if depth_prev == 0 { [0u8; 32] } else { sahyadri_plonky3::chain_recursion::parse_header_preimage_state_fields(header_preimage).map_err(ChainProofError::Serialize)?.1 },
+            state_root_new: if depth_prev == 0 {
+                [0u8; 32]
+            } else {
+                sahyadri_plonky3::chain_recursion::parse_header_preimage_state_fields(header_preimage)
+                    .map_err(ChainProofError::Serialize)?
+                    .1
+            },
             dag_auth: None,
         };
         let node = prover.prove_step(&witness).map_err(ChainProofError::Serialize)?;
@@ -1023,14 +1054,28 @@ pub fn produce_o1_chain_proof_wire_with_preimages(
         block_hash_prev = Some(block_hash.as_bytes());
     }
 
+    o1_bench_mem("after_leaves");
     let root_node =
         if nodes.len() == 1 { nodes.pop().unwrap() } else { fold_chain_nodes(nodes).map_err(ChainProofError::Serialize)? };
+    o1_bench_mem("after_fold");
 
     let pin = root_node.export_verifier_artifact().map_err(ChainProofError::Serialize)?;
     let wire = root_node.to_wire().map_err(ChainProofError::Serialize)?;
     let end_link = wire.statement.link_end;
     let end_depth = wire.statement.depth_end;
     Ok((wire.to_bytes(), pin, end_link, end_depth))
+}
+
+/// Prove exactly one selected-chain block using a reusable prover.
+///
+/// This is the async-worker entry point: it creates a leaf proof only.
+/// The caller appends the returned node to its persistent
+/// `ChainProofFrontierArchive`; it must not fold the entire history.
+pub fn prove_o1_chain_step_node_using_prover(
+    prover: &sahyadri_plonky3::chain_recursion::ChainStepProver,
+    witness: &sahyadri_plonky3::chain_recursion::ChainStepWitness,
+) -> Result<sahyadri_plonky3::chain_recursion::ChainProofNode, ChainProofError> {
+    prover.prove_step(witness).map_err(ChainProofError::Serialize)
 }
 
 // ── Ashwa-authoritative recursive chain-step witness ────────────────────────
@@ -1159,12 +1204,11 @@ pub fn build_ashwa_chain_step_witness(
         // A persisted link scalar is not an authentication proof. Require the
         // parent's archive to verify under the independently derived V32 pin,
         // and bind its public endpoint to the exact ProofRootEntry key/value.
-        let parent_archive = ChainProofArchive::from_bytes(&entry.chain_proof).map_err(|e| {
-            ChainProofError::Serialize(format!("O1 parent {parent} has no valid fixed-height proof archive: {e}"))
-        })?;
-        parent_archive.verify_with_trusted_pin(parent_root_verifier_pin).map_err(|e| {
-            ChainProofError::Serialize(format!("O1 parent {parent} V32 proof failed trusted-pin verification: {e}"))
-        })?;
+        let parent_archive = ChainProofArchive::from_bytes(&entry.chain_proof)
+            .map_err(|e| ChainProofError::Serialize(format!("O1 parent {parent} has no valid fixed-height proof archive: {e}")))?;
+        parent_archive
+            .verify_with_trusted_pin(parent_root_verifier_pin)
+            .map_err(|e| ChainProofError::Serialize(format!("O1 parent {parent} V32 proof failed trusted-pin verification: {e}")))?;
         let parent_statement = &parent_archive.wire.statement;
         if parent_statement.order_tag != LINK_ORDER_ASHWA
             || parent_statement.block_hash_end != hash_to_array(parent)
@@ -1172,9 +1216,7 @@ pub fn build_ashwa_chain_step_witness(
             || parent_statement.depth_end != entry.chain_depth
             || parent_statement.step_count != entry.chain_depth
         {
-            return Err(ChainProofError::Serialize(format!(
-                "O1 parent {parent} V32 statement disagrees with ProofRootEntry"
-            )));
+            return Err(ChainProofError::Serialize(format!("O1 parent {parent} V32 statement disagrees with ProofRootEntry")));
         }
 
         let parent_link = entry.chain_commitment;
@@ -1202,7 +1244,9 @@ pub fn build_ashwa_chain_step_witness(
                 _ => {
                     let entry = proof_roots_store
                         .get(parent)
-                        .map_err(|e| ChainProofError::Serialize(format!("O1 selected-parent depth lookup failed for {parent}: {e:?}")))?
+                        .map_err(|e| {
+                            ChainProofError::Serialize(format!("O1 selected-parent depth lookup failed for {parent}: {e:?}"))
+                        })?
                         .ok_or_else(|| ChainProofError::Serialize(format!("O1 selected-parent metadata missing for {parent}")))?;
                     if entry.chain_depth == 0 {
                         return Err(ChainProofError::Serialize(format!("O1 selected-parent depth is zero for {parent}")));
@@ -1221,29 +1265,22 @@ pub fn build_ashwa_chain_step_witness(
     all_parent_links.sort_unstable();
     let link_new = sahyadri_smt::hash_chain_link(LINK_ORDER_ASHWA, &hash_to_array(&block_hash), &all_parent_links);
 
-    let depth_new = depth_prev
-        .checked_add(1)
-        .ok_or_else(|| ChainProofError::Serialize("Ashwa selected-chain depth overflow".into()))?;
+    let depth_new =
+        depth_prev.checked_add(1).ok_or_else(|| ChainProofError::Serialize("Ashwa selected-chain depth overflow".into()))?;
 
     depth_memo.insert(block_hash, depth_new);
     link_memo.insert(block_hash, (link_new, depth_new));
 
     let mut other_parent_pairs: Vec<([u8; 32], [u8; 32])> = parent_links
         .into_iter()
-        .filter_map(|(parent, link)| {
-            (Some(parent) != selected_parent).then_some((hash_to_array(&parent), link))
-        })
+        .filter_map(|(parent, link)| (Some(parent) != selected_parent).then_some((hash_to_array(&parent), link)))
         .collect();
     other_parent_pairs.sort_by_key(|(_parent_hash, link)| *link);
     let other_parent_hashes: Vec<[u8; 32]> = other_parent_pairs.iter().map(|(hash, _link)| *hash).collect();
     let other_parent_links: Vec<[u8; 32]> = other_parent_pairs.iter().map(|(_hash, link)| *link).collect();
     let direct_parent_hashes: Vec<[u8; 32]> = direct_parents.iter().map(hash_to_array).collect();
 
-    let header_preimage = sahyadri_consensus_core::hashing::header::serialize_header_preimage(
-        &header,
-        header.nonce,
-        header.timestamp,
-    );
+    let header_preimage = sahyadri_consensus_core::hashing::header::serialize_header_preimage(&header, header.nonce, header.timestamp);
 
     Ok(ChainStepWitness {
         order_tag: LINK_ORDER_ASHWA,
@@ -1257,7 +1294,13 @@ pub fn build_ashwa_chain_step_witness(
         other_parent_hashes,
         direct_parent_hashes,
         state_root_prev: [0u8; 32],
-        state_root_new: if depth_prev == 0 { [0u8; 32] } else { sahyadri_plonky3::chain_recursion::parse_header_preimage_state_fields(&header_preimage).map_err(ChainProofError::Serialize)?.1 },
+        state_root_new: if depth_prev == 0 {
+            [0u8; 32]
+        } else {
+            sahyadri_plonky3::chain_recursion::parse_header_preimage_state_fields(&header_preimage)
+                .map_err(ChainProofError::Serialize)?
+                .1
+        },
         header_preimage,
         dag_auth: None,
     })
@@ -1460,7 +1503,7 @@ pub fn produce_o1_chain_archive_for_block(
             link_memo,
             depth_memo,
         )
-            .map_err(|e| format!("build Ashwa O1 witness for {current}: {e}"))?;
+        .map_err(|e| format!("build Ashwa O1 witness for {current}: {e}"))?;
 
         if witness.block_hash_prev != selected_parent.map(|parent| hash_to_array(&parent)) {
             return Err(format!("Ashwa O1 selected-parent witness mismatch at {current}"));
@@ -1606,12 +1649,8 @@ pub fn produce_o1_chain_archive_for_block(
 
     Ok(root_bytes)
 }
-fn dag_accumulator_path_for_index(
-    store: &DbProofRootsStore,
-    index: u32,
-    count: u32,
-) -> Result<Vec<[u8; 32]>, String> {
-    use sahyadri_plonky3::chain_recursion::{dag_accumulator_empty_roots, DAG_ACCUMULATOR_DEPTH};
+fn dag_accumulator_path_for_index(store: &DbProofRootsStore, index: u32, count: u32) -> Result<Vec<[u8; 32]>, String> {
+    use sahyadri_plonky3::chain_recursion::{DAG_ACCUMULATOR_DEPTH, dag_accumulator_empty_roots};
     let empty_roots = dag_accumulator_empty_roots();
     let mut path = Vec::with_capacity(DAG_ACCUMULATOR_DEPTH);
     for level in 0..DAG_ACCUMULATOR_DEPTH {
@@ -1650,13 +1689,12 @@ pub fn produce_o1_dag_archive_for_block(
 ) -> Result<Vec<u8>, String> {
     use crate::model::stores::headers::HeaderStoreReader;
     use sahyadri_plonky3::chain_recursion::{
-        block_hash_from_header_preimage, dag_accumulator_empty_roots, dag_accumulator_empty_root,
-        dag_accumulator_leaf_hash, dag_accumulator_node_hash, dag_accumulator_root_from_path,
-        ChainProofArchive, ChainStepWitness, DagAccumulatorWitness, DagParentMerklePath,
-        DAG_ACCUMULATOR_DEPTH, DAG_ACCUMULATOR_ORDER_TAG, MAX_CHAIN_PARENTS,
+        ChainProofArchive, ChainStepWitness, DAG_ACCUMULATOR_DEPTH, DAG_ACCUMULATOR_ORDER_TAG, DagAccumulatorWitness,
+        DagParentMerklePath, MAX_CHAIN_PARENTS, block_hash_from_header_preimage, dag_accumulator_empty_root,
+        dag_accumulator_empty_roots, dag_accumulator_leaf_hash, dag_accumulator_node_hash, dag_accumulator_root_from_path,
     };
     use sahyadri_smt::hash_chain_link;
-    use std::collections::{HashMap, HashSet};
+    use std::collections::HashSet;
 
     let started = std::time::Instant::now();
     if trusted_verifier_pin.is_empty() {
@@ -1694,66 +1732,133 @@ pub fn produce_o1_dag_archive_for_block(
 
     // Restore the canonical global accumulator. The persisted frontier is
     // bounded to 32 slots; old per-selected-parent manifests are not consulted.
-    let mut state = match proof_roots_store
-        .get_dag_accumulator_state_sync()
-        .map_err(|e| format!("read DAG accumulator state: {e:?}"))?
-    {
-        Some(bytes) => DagAccumulatorState::from_bytes(&bytes)?,
-        None => DagAccumulatorState::empty(),
-    };
+    let mut state =
+        match proof_roots_store.get_dag_accumulator_state_sync().map_err(|e| format!("read DAG accumulator state: {e:?}"))? {
+            Some(bytes) => DagAccumulatorState::from_bytes(&bytes)?,
+            None => DagAccumulatorState::empty(),
+        };
 
-    // Build a topological suffix for all ancestors not yet committed. Existing
-    // records are authenticated by membership in the current root; no history
-    // walk is performed for already-indexed blocks.
-    let mut order = Vec::<Hash>::new();
-    let mut visiting = HashSet::<Hash>::new();
-    let mut visited = HashSet::<Hash>::new();
-    let mut headers = HashMap::<Hash, std::sync::Arc<sahyadri_consensus_core::header::Header>>::new();
-    let mut stack = vec![(block_hash, false)];
-    while let Some((current, leaving)) = stack.pop() {
+    // Normal live-block path: when every direct parent already has an
+    // authenticated accumulator record, only this block needs to be appended.
+    // Parent count is bounded by MAX_CHAIN_PARENTS, so this path does not grow
+    // with total DAG history.
+    let target_header =
+        headers_store.get_header(block_hash).map_err(|e| format!("header lookup for DAG block {block_hash}: {e:?}"))?;
+    let target_parents: Vec<Hash> =
+        target_header.parents_by_level.get(0).map(|items| items.to_vec()).unwrap_or_default();
+
+    if target_parents.len() > MAX_CHAIN_PARENTS {
+        return Err(format!(
+            "DAG block {block_hash} has {} direct parents; circuit limit is {MAX_CHAIN_PARENTS}",
+            target_parents.len()
+        ));
+    }
+
+    let mut target_unique = HashSet::with_capacity(target_parents.len());
+    if target_parents.iter().any(|parent| !target_unique.insert(*parent)) {
+        return Err(format!("DAG block {block_hash} contains duplicate direct parents"));
+    }
+
+    let mut parents_already_indexed = true;
+    for parent in &target_parents {
         if proof_roots_store
-            .get_dag_accumulator_record_sync(current)
-            .map_err(|e| format!("DAG record lookup for ancestor {current}: {e:?}"))?
-            .is_some()
+            .get_dag_accumulator_record_sync(*parent)
+            .map_err(|e| format!("DAG record lookup for direct parent {parent}: {e:?}"))?
+            .is_none()
         {
-            visited.insert(current);
-            continue;
-        }
-        if leaving {
-            visiting.remove(&current);
-            if visited.insert(current) {
-                order.push(current);
-            }
-            continue;
-        }
-        if visited.contains(&current) {
-            continue;
-        }
-        if !visiting.insert(current) {
-            return Err(format!("cycle detected while topologically indexing DAG block {current}"));
-        }
-        let header = headers_store
-            .get_header(current)
-            .map_err(|e| format!("header lookup for DAG block {current}: {e:?}"))?;
-        let parents = header.parents_by_level.get(0).map(|items| items.to_vec()).unwrap_or_default();
-        if parents.len() > MAX_CHAIN_PARENTS {
-            return Err(format!("DAG block {current} has {} direct parents; circuit limit is {MAX_CHAIN_PARENTS}", parents.len()));
-        }
-        let mut unique = HashSet::new();
-        if parents.iter().any(|parent| !unique.insert(*parent)) {
-            return Err(format!("DAG block {current} contains duplicate direct parents"));
-        }
-        headers.insert(current, header);
-        stack.push((current, true));
-        for parent in parents.into_iter().rev() {
-            if !visited.contains(&parent) {
-                stack.push((parent, false));
-            }
+            parents_already_indexed = false;
+            break;
         }
     }
 
-    if order.is_empty() {
-        return Err(format!("DAG block {block_hash} is absent from the accumulator but produced no topological work"));
+    let mut order = Vec::<Hash>::new();
+
+    if parents_already_indexed {
+        order.push(block_hash);
+        log::info!(
+            "SAHYADRI_O1_DAG stage=traversal_complete target={} nodes=1 ordered_blocks=1 steady_state_fast_path=1 direct_parents={}",
+            block_hash,
+            target_parents.len(),
+        );
+    } else {
+        // Recovery path: build a topological suffix for ancestors not yet
+        // committed. This is only needed for initial indexing or backlog recovery.
+        let mut visiting = HashSet::<Hash>::new();
+        let mut visited = HashSet::<Hash>::new();
+        let mut stack = vec![(block_hash, false)];
+
+        while let Some((current, leaving)) = stack.pop() {
+            if proof_roots_store
+                .get_dag_accumulator_record_sync(current)
+                .map_err(|e| format!("DAG record lookup for ancestor {current}: {e:?}"))?
+                .is_some()
+            {
+                visited.insert(current);
+                continue;
+            }
+
+            if leaving {
+                visiting.remove(&current);
+                if visited.insert(current) {
+                    order.push(current);
+                }
+                continue;
+            }
+
+            if visited.contains(&current) {
+                continue;
+            }
+
+            if !visiting.insert(current) {
+                return Err(format!("cycle detected while topologically indexing DAG block {current}"));
+            }
+
+            let header = if current == block_hash {
+                target_header.clone()
+            } else {
+                headers_store.get_header(current).map_err(|e| format!("header lookup for DAG block {current}: {e:?}"))?
+            };
+
+            let parents = header.parents_by_level.get(0).map(|items| items.to_vec()).unwrap_or_default();
+
+            if parents.len() > MAX_CHAIN_PARENTS {
+                return Err(format!(
+                    "DAG block {current} has {} direct parents; circuit limit is {MAX_CHAIN_PARENTS}",
+                    parents.len()
+                ));
+            }
+
+            let mut unique = HashSet::new();
+            if parents.iter().any(|parent| !unique.insert(*parent)) {
+                return Err(format!("DAG block {current} contains duplicate direct parents"));
+            }
+
+            stack.push((current, true));
+            for parent in parents.into_iter().rev() {
+                if !visited.contains(&parent) {
+                    stack.push((parent, false));
+                }
+            }
+        }
+
+        if order.is_empty() {
+            return Err(format!("DAG block {block_hash} is absent from the accumulator but produced no topological work"));
+        }
+
+        let dfs_stack_capacity = stack.capacity();
+        let visited_nodes = visited.len();
+
+        log::info!(
+            "SAHYADRI_O1_DAG stage=traversal_complete target={} nodes={} ordered_blocks={} dfs_stack_capacity={} steady_state_fast_path=0",
+            block_hash,
+            visited_nodes,
+            order.len(),
+            dfs_stack_capacity,
+        );
+
+        drop(stack);
+        drop(visiting);
+        drop(visited);
     }
 
     // The worker must verify each produced archive against the operator-supplied
@@ -1761,15 +1866,25 @@ pub fn produce_o1_dag_archive_for_block(
     let empty_roots = dag_accumulator_empty_roots();
 
     for current in order {
-        let header = headers
-            .get(&current)
-            .cloned()
-            .ok_or_else(|| format!("topological DAG header cache missing {current}"))?;
-        let direct_parents: Vec<Hash> = header.parents_by_level.get(0).map(|items| items.to_vec()).unwrap_or_default();
+        let block_started = std::time::Instant::now();
+
+        // Load only the header currently being proved; never retain the entire
+        // historical suffix in RAM.
+        let header = if current == block_hash {
+            target_header.clone()
+        } else {
+            headers_store.get_header(current).map_err(|e| format!("header lookup for DAG block {current}: {e:?}"))?
+        };
+        let direct_parents: Vec<Hash> = if current == block_hash {
+            target_parents.clone()
+        } else {
+            header.parents_by_level.get(0).map(|items| items.to_vec()).unwrap_or_default()
+        };
         if direct_parents.len() > MAX_CHAIN_PARENTS {
             return Err(format!("DAG block {current} exceeds direct-parent circuit bound"));
         }
 
+        let parent_lookup_started = std::time::Instant::now();
         let mut parent_paths = Vec::<DagParentMerklePath>::with_capacity(direct_parents.len());
         let mut parent_links = Vec::<([u8; 32], [u8; 32])>::with_capacity(direct_parents.len());
         for parent in &direct_parents {
@@ -1786,6 +1901,8 @@ pub fn produce_o1_dag_archive_for_block(
             parent_paths.push(DagParentMerklePath { block_hash: parent_hash, index: record.index, siblings });
             parent_links.push((parent_hash, record.block_link));
         }
+
+        let parent_lookup_us = parent_lookup_started.elapsed().as_micros();
 
         // The block-link relation is the existing Ashwa link (tag 1); tag 2
         // labels the recursive statement as a global accumulator transition.
@@ -1808,11 +1925,8 @@ pub fn produce_o1_dag_archive_for_block(
         let new_root = dag_accumulator_root_from_path(new_leaf, state.count, &insert_siblings)?;
         let depth_new = state.count.checked_add(1).ok_or_else(|| "DAG accumulator count overflow".to_string())?;
 
-        let header_preimage = sahyadri_consensus_core::hashing::header::serialize_header_preimage(
-            &header,
-            header.nonce,
-            header.timestamp,
-        );
+        let header_preimage =
+            sahyadri_consensus_core::hashing::header::serialize_header_preimage(&header, header.nonce, header.timestamp);
         if block_hash_from_header_preimage(&header_preimage) != current_hash {
             return Err(format!("canonical header preimage does not hash to DAG key {current}"));
         }
@@ -1829,13 +1943,22 @@ pub fn produce_o1_dag_archive_for_block(
             other_parent_hashes: parent_links.iter().map(|(hash, _)| *hash).collect(),
             direct_parent_hashes: direct_parents.iter().map(hash_to_array).collect(),
             state_root_prev: state.frontier.tip_statement().map(|t| t.state_root_end).unwrap_or([0u8; 32]),
-            state_root_new: if state.count == 0 { [0u8; 32] } else { sahyadri_plonky3::chain_recursion::parse_header_preimage_state_fields(&header_preimage)?.1 },
+            state_root_new: if state.count == 0 {
+                [0u8; 32]
+            } else {
+                sahyadri_plonky3::chain_recursion::parse_header_preimage_state_fields(&header_preimage)?.1
+            },
             header_preimage,
             dag_auth: Some(DagAccumulatorWitness { block_link, parent_paths, insert_siblings: insert_siblings.clone() }),
         };
 
+        let prove_started = std::time::Instant::now();
         let leaf = prover.prove_step(&witness).map_err(|e| format!("prove authenticated DAG leaf {current}: {e}"))?;
+        let prove_us = prove_started.elapsed().as_micros();
+
+        let append_started = std::time::Instant::now();
         state.frontier.append_node(&leaf).map_err(|e| format!("append authenticated DAG leaf {current}: {e}"))?;
+        let append_us = append_started.elapsed().as_micros();
         state.count = depth_new;
         state.root = new_root;
         state.last_block_hash = Some(current_hash);
@@ -1843,8 +1966,13 @@ pub fn produce_o1_dag_archive_for_block(
 
         // Independently pinned, fixed-height root for this block. Each stored
         // entry can be verified without trusting the database's parent records.
+        let finalize_started = std::time::Instant::now();
         let root_archive = state.frontier.finalize_fixed_height(prover)?;
+        let finalize_us = finalize_started.elapsed().as_micros();
+
+        let verify_started = std::time::Instant::now();
         root_archive.verify_with_trusted_pin(trusted_verifier_pin)?;
+        let verify_us = verify_started.elapsed().as_micros();
         let statement = &root_archive.wire.statement;
         if statement.order_tag != DAG_ACCUMULATOR_ORDER_TAG
             || statement.depth_start != 0
@@ -1857,7 +1985,9 @@ pub fn produce_o1_dag_archive_for_block(
         {
             return Err(format!("fixed V32 DAG accumulator statement mismatch at {current}"));
         }
+        let serialize_started = std::time::Instant::now();
         let archive_bytes = root_archive.to_bytes()?;
+        let archive_serialize_us = serialize_started.elapsed().as_micros();
 
         // Materialize all changed sparse-tree nodes. The node store is a
         // witness cache; every membership relation is still checked in-circuit.
@@ -1871,20 +2001,15 @@ pub fn produce_o1_dag_archive_for_block(
             } else {
                 dag_accumulator_node_hash(level, &sibling, &node)
             };
-            let parent_index = if level + 1 == DAG_ACCUMULATOR_DEPTH {
-                0
-            } else {
-                (state.count - 1) >> (level + 1)
-            };
+            let parent_index = if level + 1 == DAG_ACCUMULATOR_DEPTH { 0 } else { (state.count - 1) >> (level + 1) };
             node_updates.push((level + 1, parent_index, node));
         }
         if node != state.root {
             return Err(format!("native DAG node update root mismatch after inserting {current}"));
         }
 
-        let previous_entry = proof_roots_store
-            .get(current)
-            .map_err(|e| format!("read existing ProofRootEntry for {current}: {e:?}"))?;
+        let previous_entry =
+            proof_roots_store.get(current).map_err(|e| format!("read existing ProofRootEntry for {current}: {e:?}"))?;
         let nearest_checkpoint = if state.count == 1 || state.count % CHECKPOINT_INTERVAL == 0 {
             Some(current)
         } else {
@@ -1905,18 +2030,28 @@ pub fn produce_o1_dag_archive_for_block(
         let record = DagAccumulatorRecord { index: state.count - 1, block_link };
         let record_bytes = encode_dag_record(&record)?;
         let state_bytes = state.to_bytes()?;
+        let commit_started = std::time::Instant::now();
         proof_roots_store
             .commit_dag_accumulator_state_sync(current, &entry, &state_bytes, &record_bytes, &node_updates)
             .map_err(|e| format!("atomic DAG accumulator commit for {current}: {e:?}"))?;
+        let commit_us = commit_started.elapsed().as_micros();
 
         log::info!(
-            "SAHYADRI_O1_DAG stage=block block={} index={} count={} direct_parents={} root={} archive_bytes={} elapsed_us={}",
+            "SAHYADRI_O1_DAG stage=block block={} index={} count={} direct_parents={} root={} archive_bytes={} parent_lookup_us={} prove_us={} append_us={} finalize_us={} verify_us={} archive_serialize_us={} commit_us={} block_elapsed_us={} worker_elapsed_us={}",
             current,
             record.index,
             state.count,
             direct_parents.len(),
             state.root.iter().map(|byte| format!("{byte:02x}")).collect::<Vec<_>>().join(""),
             entry.chain_proof.len(),
+            parent_lookup_us,
+            prove_us,
+            append_us,
+            finalize_us,
+            verify_us,
+            archive_serialize_us,
+            commit_us,
+            block_started.elapsed().as_micros(),
             started.elapsed().as_micros(),
         );
         let _ = crate::PROOF_BROADCAST.0.try_send(current);

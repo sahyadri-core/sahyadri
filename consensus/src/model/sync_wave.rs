@@ -16,10 +16,10 @@ use std::sync::Arc;
 use sahyadri_consensus_core::model::sync_wave::{
     SyncWaveDidState, SyncWaveFlashEntry, SyncWaveMetadata, SyncWaveNode, SyncWaveSnapshot, SyncWaveState,
 };
-use sahyadri_consensus_core::{tx::ScriptPublicKey, Hash};
+use sahyadri_consensus_core::{Hash, tx::ScriptPublicKey};
 use sahyadri_database::prelude::StoreError;
 use sahyadri_smt::EMPTY as SMT_EMPTY;
-use sahyadri_smt::{Node as SmtNode, NodeStore as SmtNodeStoreTrait, H256};
+use sahyadri_smt::{H256, Node as SmtNode, NodeStore as SmtNodeStoreTrait};
 
 use crate::model::stores::account_roots::AccountRootsStore;
 use crate::model::stores::account_states::{AccountStatesStore, AccountStatesStoreReader, DbAccountStatesStore};
@@ -28,7 +28,7 @@ use crate::model::stores::did_states::{DbDidStatesStore, DidStatesStore, DidStat
 use crate::model::stores::did_store::DidDocument;
 use crate::model::stores::headers::{DbHeadersStore, HeaderStoreReader};
 use crate::model::stores::proof_roots::{DbProofRootsStore, ProofRootsStoreReader};
-use crate::model::stores::smt_nodes::{h256_to_hash, hash_to_h256, DbSmtNodeStore, DbSmtNodeStoreBase, SmtNodeStore};
+use crate::model::stores::smt_nodes::{DbSmtNodeStore, DbSmtNodeStoreBase, SmtNodeStore, h256_to_hash, hash_to_h256};
 use crate::pipeline::virtual_processor::did_changes::{did_content_hash, did_key_hash};
 
 // ═══════════════════════════════════════════════════════════════
@@ -496,7 +496,7 @@ fn from_sync_did_state(s: &SyncWaveDidState) -> DidDocument {
 mod tests {
     use super::*;
     use sahyadri_consensus_core::model::sync_wave::SyncWaveNode;
-    use sahyadri_smt::{update, MemStore, EMPTY};
+    use sahyadri_smt::{EMPTY, MemStore, update};
 
     /// Build an in-memory SMT, return (store, root, snapshot).
     fn build_snapshot(num_leaves: u8) -> (MemStore, H256, SyncWaveSnapshot) {
@@ -679,9 +679,16 @@ mod tests {
         let h2 = block_hash_from_header_preimage(&p2);
         let b1 = Hash::from_bytes(h1);
         let b2 = Hash::from_bytes(h2);
+        let t_prove = std::time::Instant::now();
         let (wire_bytes, pin, end_link, end_depth) =
             produce_o1_chain_proof_wire_with_preimages(&[(1u8, b1, Vec::new(), p1), (1u8, b2, Vec::new(), p2)])
                 .expect("produce_o1_chain_proof_wire_with_preimages");
+        eprintln!(
+            "[o1-bench] prove_secs={:.2} wire_bytes={} pin_bytes={}",
+            t_prove.elapsed().as_secs_f64(),
+            wire_bytes.len(),
+            pin.len()
+        );
         assert_eq!(end_depth, 2);
         let archive_wire =
             sahyadri_plonky3::chain_recursion::ChainProofWire::from_bytes(&wire_bytes).expect("decode chain wire for local archive");
@@ -715,7 +722,14 @@ mod tests {
         };
 
         // 1. Valid pin succeeds and matches statement
+        let t_ver = std::time::Instant::now();
         let stmt = SyncWaveExporter::verify_chain_proof(&meta, &pin).expect("valid pin should pass");
+        eprintln!("[o1-bench] verify_first_ms={:.2}", t_ver.elapsed().as_secs_f64() * 1000.0);
+        let t_v5 = std::time::Instant::now();
+        for _ in 0..5 {
+            SyncWaveExporter::verify_chain_proof(&meta, &pin).expect("repeat verify");
+        }
+        eprintln!("[o1-bench] verify_avg5_ms={:.2}", t_v5.elapsed().as_secs_f64() * 1000.0 / 5.0);
         assert_eq!(stmt.step_count, 2);
         assert_eq!(stmt.depth_end, 2);
         assert_eq!(stmt.link_end, end_link);

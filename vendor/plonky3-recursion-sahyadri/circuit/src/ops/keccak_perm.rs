@@ -666,7 +666,11 @@ where
         if message.len() != message_bytes.div_ceil(2) {
             return Err(CircuitBuilderError::NonPrimitiveOpArity {
                 op: "Sha3_256",
-                expected: format!("{} packed 16-bit limbs for {} bytes", message_bytes.div_ceil(2), message_bytes),
+                expected: format!(
+                    "{} packed 16-bit limbs for {} bytes",
+                    message_bytes.div_ceil(2),
+                    message_bytes
+                ),
                 got: message.len(),
             });
         }
@@ -679,7 +683,9 @@ where
         // SHA3-256 domain separation: 0b10 (0x06 with the first padding bit).
         constants[message_bytes / 2] = 0x06 << (8 * (message_bytes % 2));
         // Multirate padding: set the most significant bit of the final rate byte.
-        *constants.last_mut().expect("padded SHA3 message has a tail") |= 0x8000;
+        *constants
+            .last_mut()
+            .expect("padded SHA3 message has a tail") |= 0x8000;
 
         let zero = self.define_const(F::ZERO);
         let mut state: Vec<ExprId> = Vec::new();
@@ -729,7 +735,6 @@ where
         Ok(state)
     }
 }
-
 
 impl<F> crate::CircuitBuilder<F>
 where
@@ -837,7 +842,11 @@ where
         for index in 1..message_max_bytes {
             tail.push(self.sub(active_bytes[index - 1], active_bytes[index]));
         }
-        tail.push(*active_bytes.last().expect("nonzero maximum has active flags"));
+        tail.push(
+            *active_bytes
+                .last()
+                .expect("nonzero maximum has active flags"),
+        );
 
         // One block is always available for SHA3 padding, including when the
         // message length is an exact multiple of the 136-byte rate.

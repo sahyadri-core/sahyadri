@@ -14,15 +14,9 @@ use p3_uni_stark::{prove, verify, Proof};
 use sahyadri_smt::{hash_branch, hash_leaf, H256};
 
 use crate::config::{SahyadriStarkConfig, F};
-use crate::smt_stark::air::{
-    SmtAir, ALPHA_U64, COL_FOLD, HASH_LIMBS, NUM_PUBLIC_VALUES, NUM_TRACE_COLS, SMT_DEPTH,
-};
-use crate::smt_stark::sponge_bound::{
-    branch_chunks, leaf_chunks, prove_sponge_hash, verify_sponge_hash, SpongeHashProof,
-};
-use crate::smt_stark::trace::{
-    generate_smt_trace, h256_to_limbs, limbs_to_h256, SmtTraceInput,
-};
+use crate::smt_stark::air::{SmtAir, ALPHA_U64, COL_FOLD, HASH_LIMBS, NUM_PUBLIC_VALUES, NUM_TRACE_COLS, SMT_DEPTH};
+use crate::smt_stark::sponge_bound::{branch_chunks, leaf_chunks, prove_sponge_hash, verify_sponge_hash, SpongeHashProof};
+use crate::smt_stark::trace::{generate_smt_trace, h256_to_limbs, limbs_to_h256, SmtTraceInput};
 
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct SmtPublicInputs {
@@ -90,15 +84,9 @@ fn fold_hash(fold: &mut [F; HASH_LIMBS], hash: &[F; HASH_LIMBS], first: bool) {
 }
 
 /// Construct all Poseidon2 proofs that authenticate the native SMT path.
-fn prove_path_hashes(
-    config: &SahyadriStarkConfig,
-    input: &SmtTraceInput,
-) -> (Vec<SpongeHashProof>, H256) {
+fn prove_path_hashes(config: &SahyadriStarkConfig, input: &SmtTraceInput) -> (Vec<SpongeHashProof>, H256) {
     assert!(input.siblings.len() <= SMT_DEPTH, "SMT path exceeds maximum depth");
-    assert!(
-        !input.is_absent || input.value == [0u8; 32],
-        "an absent SMT terminal must carry the zero value"
-    );
+    assert!(!input.is_absent || input.value == [0u8; 32], "an absent SMT terminal must carry the zero value");
 
     let mut proofs = Vec::with_capacity(input.siblings.len() + (if input.is_absent { 0 } else { 1 }));
     let mut current: H256;
@@ -117,11 +105,7 @@ fn prove_path_hashes(
     // SMT siblings are consumed from the terminal level toward the root.
     for sibling_index in (0..input.siblings.len()).rev() {
         let sibling = input.siblings[sibling_index];
-        let (left, right) = if key_bit(&input.key, sibling_index) {
-            (sibling, current)
-        } else {
-            (current, sibling)
-        };
+        let (left, right) = if key_bit(&input.key, sibling_index) { (sibling, current) } else { (current, sibling) };
         let branch_proof = prove_sponge_hash(config, branch_chunks(&left, &right));
         let next = limbs_to_h256(&branch_proof.output);
         let native = hash_branch(&left, &right);
@@ -136,32 +120,19 @@ fn prove_path_hashes(
 pub fn prove_smt_state(config: &SahyadriStarkConfig, input: &SmtTraceInput) -> SmtStateProof {
     let (trace, public) = prepare_smt_input(input);
     let (sponge_proofs, authenticated_root) = prove_path_hashes(config, input);
-    assert_eq!(
-        h256_to_limbs(&authenticated_root),
-        public.root,
-        "authenticated Poseidon2 path does not match native SMT root"
-    );
+    assert_eq!(h256_to_limbs(&authenticated_root), public.root, "authenticated Poseidon2 path does not match native SMT root");
 
     let pv = public.to_vec();
     let air = SmtAir;
     let proof = prove(config, &air, trace, &pv).expect("SMT STARK proving failed");
 
-    SmtStateProof {
-        proof,
-        public,
-        witness: input.clone(),
-        sponge_proofs,
-    }
+    SmtStateProof { proof, public, witness: input.clone(), sponge_proofs }
 }
 
 /// Verify an authenticated SMT proof against a caller-trusted root.
 /// Prefer this entrypoint when the expected root comes from a validated
 /// parent/header commitment rather than from the proof itself.
-pub fn verify_smt_state_against_root(
-    config: &SahyadriStarkConfig,
-    proof: &SmtStateProof,
-    expected_root: &H256,
-) -> Result<(), String> {
+pub fn verify_smt_state_against_root(config: &SahyadriStarkConfig, proof: &SmtStateProof, expected_root: &H256) -> Result<(), String> {
     if proof.public.root != h256_to_limbs(expected_root) {
         return Err("SMT proof root does not match caller-trusted root".to_string());
     }
@@ -196,16 +167,11 @@ pub fn verify_smt_state(config: &SahyadriStarkConfig, proof: &SmtStateProof) -> 
     // independently checked against the Poseidon2-authenticated witness below.
     let air = SmtAir;
     let pv = proof.public.to_vec();
-    verify(config, &air, &proof.proof, &pv)
-        .map_err(|e| format!("SMT structural STARK verification failed: {:?}", e))?;
+    verify(config, &air, &proof.proof, &pv).map_err(|e| format!("SMT structural STARK verification failed: {:?}", e))?;
 
     let expected_count = input.siblings.len() + (if input.is_absent { 0 } else { 1 });
     if proof.sponge_proofs.len() != expected_count {
-        return Err(format!(
-            "expected {} path sponge proofs, got {}",
-            expected_count,
-            proof.sponge_proofs.len()
-        ));
+        return Err(format!("expected {} path sponge proofs, got {}", expected_count, proof.sponge_proofs.len()));
     }
 
     let mut proof_index = 0usize;
@@ -225,8 +191,7 @@ pub fn verify_smt_state(config: &SahyadriStarkConfig, proof: &SmtStateProof) -> 
         if leaf_proof.chunks != expected_chunks {
             return Err("leaf sponge chunks do not match SMT key/value".to_string());
         }
-        verify_sponge_hash(config, leaf_proof)
-            .map_err(|e| format!("leaf Poseidon2 sponge proof failed: {}", e))?;
+        verify_sponge_hash(config, leaf_proof).map_err(|e| format!("leaf Poseidon2 sponge proof failed: {}", e))?;
         current = limbs_to_h256(&leaf_proof.output);
         fold_hash(&mut computed_fold, &leaf_proof.output, fold_first);
         fold_first = false;
@@ -234,19 +199,12 @@ pub fn verify_smt_state(config: &SahyadriStarkConfig, proof: &SmtStateProof) -> 
 
     for sibling_index in (0..input.siblings.len()).rev() {
         let sibling = input.siblings[sibling_index];
-        let (left, right) = if key_bit(&input.key, sibling_index) {
-            (sibling, current)
-        } else {
-            (current, sibling)
-        };
+        let (left, right) = if key_bit(&input.key, sibling_index) { (sibling, current) } else { (current, sibling) };
         let branch_proof = &proof.sponge_proofs[proof_index];
         proof_index += 1;
         let expected_chunks = branch_chunks(&left, &right);
         if branch_proof.chunks != expected_chunks {
-            return Err(format!(
-                "branch sponge chunks do not match authenticated path at sibling index {}",
-                sibling_index
-            ));
+            return Err(format!("branch sponge chunks do not match authenticated path at sibling index {}", sibling_index));
         }
         verify_sponge_hash(config, branch_proof)
             .map_err(|e| format!("branch Poseidon2 sponge proof at sibling {} failed: {}", sibling_index, e))?;

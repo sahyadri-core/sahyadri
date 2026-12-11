@@ -225,11 +225,7 @@ impl<F: Field> VerifiedStatementTargets<F> {
             return Err(CircuitBuilderError::StatementTargetCapabilityMismatch);
         }
         let output = bind(builder, &left.base_targets, &right.base_targets)?;
-        builder.set_statement_base_targets::<BF>(
-            &left.builder_capability,
-            output_schema,
-            &output,
-        )
+        builder.set_statement_base_targets::<BF>(&left.builder_capability, output_schema, &output)
     }
 }
 

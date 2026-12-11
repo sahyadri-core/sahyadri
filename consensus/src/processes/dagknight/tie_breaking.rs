@@ -9,9 +9,9 @@
 use std::cmp::Ordering;
 use std::collections::BTreeSet;
 
-use super::k_coloring::{k_coloring_virtual, KColoringError, KColoringRules};
-use super::rank::rank_deficit;
 use super::DagSnapshot;
+use super::k_coloring::{KColoringError, KColoringRules, k_coloring_virtual};
+use super::rank::rank_deficit;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum TieBreakingError {

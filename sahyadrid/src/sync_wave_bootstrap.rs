@@ -211,6 +211,14 @@ pub async fn bootstrap_from_peer(config: SyncWaveBootstrapConfig, consensus: &dy
     }
 
     // ─── 2c. Verify O(1) recursive chain proof if a verifier pin is configured ───
+    let require_proof =
+        matches!(std::env::var("SAHYADRI_REQUIRE_CHAIN_PROOF").as_deref(), Ok("1") | Ok("true") | Ok("TRUE") | Ok("yes"));
+    if require_proof && (config.pinned_chain_verifier.is_none() || metadata.chain_proof_wire.is_none()) {
+        return Err(SyncWaveBootstrapError::Verify(
+            "SAHYADRI_REQUIRE_CHAIN_PROOF is set but the seed sent no chain proof, or no SAHYADRI_CHAIN_VERIFIER_PIN is configured"
+                .into(),
+        ));
+    }
     if let Some(ref pin) = config.pinned_chain_verifier {
         let preview_meta = sahyadri_consensus_core::model::sync_wave::SyncWaveMetadata {
             block_hash: metadata.block_hash,
@@ -225,6 +233,16 @@ pub async fn bootstrap_from_peer(config: SyncWaveBootstrapConfig, consensus: &dy
         };
         let stmt = SyncWaveExporter::verify_chain_proof(&preview_meta, pin)
             .map_err(|e| SyncWaveBootstrapError::Verify(format!("O(1) chain proof: {e}")))?;
+        if stmt.state_root_end != metadata.account_root.as_bytes() {
+            if require_proof {
+                return Err(SyncWaveBootstrapError::Verify(
+                    "chain proof state_root_end does not match the snapshot account root".into(),
+                ));
+            }
+            log::warn!(
+                "SyncWave: chain proof state_root_end != snapshot account_root (not enforced; set SAHYADRI_REQUIRE_CHAIN_PROOF=1 to enforce)"
+            );
+        }
         info!("SyncWave: O(1) chain proof verified ✓ (steps={}, depth_end={})", stmt.step_count, stmt.depth_end);
     }
 

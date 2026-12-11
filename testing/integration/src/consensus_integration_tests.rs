@@ -1007,17 +1007,12 @@ async fn difficulty_test() {
 
         // Build the exact candidate template so its parent-specific Ashwa PMT
         // is used as the lower timestamp bound.
-        let phase_timing_enabled =
-            std::env::var_os("SAHYADRI_DAA_TEST_PHASE_TIMING").is_some();
+        let phase_timing_enabled = std::env::var_os("SAHYADRI_DAA_TEST_PHASE_TIMING").is_some();
 
-        static PHASE_TIMING_CALLS: std::sync::atomic::AtomicU64 =
-            std::sync::atomic::AtomicU64::new(0);
+        static PHASE_TIMING_CALLS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
-        let phase_call = if phase_timing_enabled {
-            PHASE_TIMING_CALLS.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1
-        } else {
-            0
-        };
+        let phase_call =
+            if phase_timing_enabled { PHASE_TIMING_CALLS.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1 } else { 0 };
 
         let template_started = std::time::Instant::now();
 
@@ -1033,16 +1028,13 @@ async fn difficulty_test() {
         let candidate_minimum_timestamp = block.header.timestamp;
 
         let target_timestamp =
-            consensus.headers_store().get_timestamp(selected_parent).unwrap()
-                + consensus.params().target_time_per_block();
+            consensus.headers_store().get_timestamp(selected_parent).unwrap() + consensus.params().target_time_per_block();
 
         let requested_timestamp = block_time.unwrap_or(target_timestamp);
 
         // Preserve normal target-time progression without ever producing a
         // block timestamp that violates the candidate-specific Ashwa PMT.
         let effective_timestamp = requested_timestamp.max(candidate_minimum_timestamp);
-
-
 
         block.header.timestamp = effective_timestamp;
         let header = block.header.clone();
@@ -1058,8 +1050,7 @@ async fn difficulty_test() {
         validation_result.unwrap_or_else(|error| {
             panic!(
                 "Ashwa test block rejected: timestamp={} minimum={} error={error:?}",
-                effective_timestamp,
-                candidate_minimum_timestamp,
+                effective_timestamp, candidate_minimum_timestamp,
             )
         });
 
@@ -1091,18 +1082,14 @@ async fn difficulty_test() {
 
         let minimum_timestamp = block.header.timestamp;
 
-
-
         block.header.timestamp = minimum_timestamp;
         let header = block.header.clone();
 
-        consensus.validate_and_insert_block(block.to_immutable()).virtual_state_task.await
-            .unwrap_or_else(|error| {
-                panic!(
-                    "Ashwa minimum-time block rejected: timestamp={} error={error:?}",
-                    minimum_timestamp,
-                )
-            });
+        consensus
+            .validate_and_insert_block(block.to_immutable())
+            .virtual_state_task
+            .await
+            .unwrap_or_else(|error| panic!("Ashwa minimum-time block rejected: timestamp={} error={error:?}", minimum_timestamp,));
 
         header
     }
@@ -1123,9 +1110,7 @@ async fn difficulty_test() {
 
     // FAST profile for normal development iterations.
     // Set SAHYADRI_TEST_FULL_SIZE_DAA=1 for full MAINNET-sized DAA.
-    let full_size_daa = std::env::var("SAHYADRI_TEST_FULL_SIZE_DAA")
-        .map(|value| value == "1")
-        .unwrap_or(false);
+    let full_size_daa = std::env::var("SAHYADRI_TEST_FULL_SIZE_DAA").map(|value| value == "1").unwrap_or(false);
 
     let sampled_window_size: usize = if full_size_daa { 11 } else { 5 };
     let sample_rate: u64 = if full_size_daa { 6 } else { 2 };
@@ -1246,8 +1231,7 @@ async fn difficulty_test() {
             }
         }
 
-        let injected_past_block =
-            injected_past_block.expect("Stage 2 failed to produce its backdated block");
+        let injected_past_block = injected_past_block.expect("Stage 2 failed to produce its backdated block");
 
         [(tip.bits, test.config.genesis.bits), (full_window_bits(&consensus, tip.hash), stage_1_bits)].iter().for_each(|(a, b)| {
             assert_eq!(*a, *b, "{}: block_in_the_past shouldn't affect its own difficulty, but only its future", test.name);
@@ -1283,69 +1267,47 @@ async fn difficulty_test() {
         // Stage 3
         // Increase block rate to increase difficulty
         info!("{} - Stage 3", test.name);
-        let stage3_trace_enabled =
-            std::env::var_os("SAHYADRI_DAA_STAGE3_TRACE").is_some();
+        let stage3_trace_enabled = std::env::var_os("SAHYADRI_DAA_STAGE3_TRACE").is_some();
 
         for stage3_step in 0..expanded_window_size {
             let parent_hash = tip.hash;
             let prev_bits = tip.bits;
 
             let trace_context = if stage3_trace_enabled {
-                let parent_timestamp =
-                    consensus.headers_store().get_timestamp(parent_hash).unwrap();
+                let parent_timestamp = consensus.headers_store().get_timestamp(parent_hash).unwrap();
 
-                let selected_chain_parent =
-                    consensus.ashwa_chain_parent_for_parents(&[parent_hash]);
+                let selected_chain_parent = consensus.ashwa_chain_parent_for_parents(&[parent_hash]);
 
-                let parent_pmt =
-                    consensus.ashwa_past_median_time_for_parents(&[parent_hash]);
+                let parent_pmt = consensus.ashwa_past_median_time_for_parents(&[parent_hash]);
 
-                let before_samples =
-                    consensus.ashwa_daa_window_sample_hashes_for_hash(parent_hash);
+                let before_samples = consensus.ashwa_daa_window_sample_hashes_for_hash(parent_hash);
 
                 let before_sample_trace = before_samples
                     .iter()
                     .map(|sample_hash| {
-                        let timestamp =
-                            consensus.headers_store().get_timestamp(*sample_hash).unwrap();
-                        let daa_score =
-                            consensus.headers_store().get_daa_score(*sample_hash).unwrap();
+                        let timestamp = consensus.headers_store().get_timestamp(*sample_hash).unwrap();
+                        let daa_score = consensus.headers_store().get_daa_score(*sample_hash).unwrap();
 
                         format!("{:?}:daa={}:ts={}", sample_hash, daa_score, timestamp)
                     })
                     .collect::<Vec<_>>()
                     .join("|");
 
-                Some((
-                    parent_timestamp,
-                    selected_chain_parent,
-                    parent_pmt,
-                    before_sample_trace,
-                ))
+                Some((parent_timestamp, selected_chain_parent, parent_pmt, before_sample_trace))
             } else {
                 None
             };
 
-            let next_tip =
-                add_block_with_min_time(&consensus, vec![parent_hash]).await;
+            let next_tip = add_block_with_min_time(&consensus, vec![parent_hash]).await;
 
-            if let Some((
-                parent_timestamp,
-                selected_chain_parent,
-                parent_pmt,
-                before_sample_trace,
-            )) = trace_context
-            {
-                let after_samples =
-                    consensus.ashwa_daa_window_sample_hashes_for_hash(next_tip.hash);
+            if let Some((parent_timestamp, selected_chain_parent, parent_pmt, before_sample_trace)) = trace_context {
+                let after_samples = consensus.ashwa_daa_window_sample_hashes_for_hash(next_tip.hash);
 
                 let after_sample_trace = after_samples
                     .iter()
                     .map(|sample_hash| {
-                        let timestamp =
-                            consensus.headers_store().get_timestamp(*sample_hash).unwrap();
-                        let daa_score =
-                            consensus.headers_store().get_daa_score(*sample_hash).unwrap();
+                        let timestamp = consensus.headers_store().get_timestamp(*sample_hash).unwrap();
+                        let daa_score = consensus.headers_store().get_daa_score(*sample_hash).unwrap();
 
                         format!("{:?}:daa={}:ts={}", sample_hash, daa_score, timestamp)
                     })
@@ -1354,15 +1316,11 @@ async fn difficulty_test() {
 
                 let sample_timestamps = after_samples
                     .iter()
-                    .map(|sample_hash| {
-                        consensus.headers_store().get_timestamp(*sample_hash).unwrap()
-                    })
+                    .map(|sample_hash| consensus.headers_store().get_timestamp(*sample_hash).unwrap())
                     .collect::<Vec<_>>();
 
-                let min_sample_timestamp =
-                    sample_timestamps.iter().copied().min().unwrap_or(0);
-                let max_sample_timestamp =
-                    sample_timestamps.iter().copied().max().unwrap_or(0);
+                let min_sample_timestamp = sample_timestamps.iter().copied().min().unwrap_or(0);
+                let max_sample_timestamp = sample_timestamps.iter().copied().max().unwrap_or(0);
 
                 let recomputed_bits = full_window_bits(&consensus, next_tip.hash);
 
@@ -1426,14 +1384,11 @@ async fn difficulty_test() {
 
         info!(
             "{} - Stage 4 config: required_stable={} max_attempts={} expanded_window={} sample_rate={}",
-            test.name,
-            required_stable_blocks,
-            max_stabilization_blocks,
-            expanded_window_size,
-            sample_rate,
+            test.name, required_stable_blocks, max_stabilization_blocks, expanded_window_size, sample_rate,
         );
 
-        let stage4_trace_cap: usize = std::env::var("SAHYADRI_STAGE4_TRACE_CAP").ok().and_then(|v| v.parse().ok()).unwrap_or(usize::MAX);
+        let stage4_trace_cap: usize =
+            std::env::var("SAHYADRI_STAGE4_TRACE_CAP").ok().and_then(|v| v.parse().ok()).unwrap_or(usize::MAX);
         while same_bits_count < required_stable_blocks && stabilization_blocks < max_stabilization_blocks {
             if stabilization_blocks >= stage4_trace_cap {
                 info!("STAGE4_TRACE cap reached; stopping early for diagnosis");
@@ -1445,7 +1400,12 @@ async fn difficulty_test() {
             stabilization_blocks += 1;
             info!(
                 "STAGE4_TRACE n={} daa={} ts={} dt={} bits={:#010x} changed={}",
-                stabilization_blocks, tip.daa_score, tip.timestamp, tip.timestamp as i64 - prev_ts as i64, tip.bits, tip.bits != prev_bits
+                stabilization_blocks,
+                tip.daa_score,
+                tip.timestamp,
+                tip.timestamp as i64 - prev_ts as i64,
+                tip.bits,
+                tip.bits != prev_bits
             );
 
             if tip.bits == prev_bits {
@@ -1465,7 +1425,6 @@ async fn difficulty_test() {
                     stage_4_started.elapsed().as_secs(),
                 );
             }
-
         }
 
         assert!(
@@ -1536,54 +1495,31 @@ async fn difficulty_test() {
         let tip_without_red_past = add_block(&consensus, None, vec![blue_tip_hash]).await;
 
         // ASHWA_STAGE7_DIAGNOSTICS
-        let selected_with_red =
-            consensus.ashwa_chain_parent_for_parents(&[red_tip_hash, blue_tip_hash]);
-        let selected_without_red =
-            consensus.ashwa_chain_parent_for_parents(&[blue_tip_hash]);
+        let selected_with_red = consensus.ashwa_chain_parent_for_parents(&[red_tip_hash, blue_tip_hash]);
+        let selected_without_red = consensus.ashwa_chain_parent_for_parents(&[blue_tip_hash]);
 
-        let with_red_samples =
-            consensus.ashwa_daa_window_sample_hashes_for_hash(tip_with_red_past.hash);
-        let without_red_samples =
-            consensus.ashwa_daa_window_sample_hashes_for_hash(tip_without_red_past.hash);
+        let with_red_samples = consensus.ashwa_daa_window_sample_hashes_for_hash(tip_with_red_past.hash);
+        let without_red_samples = consensus.ashwa_daa_window_sample_hashes_for_hash(tip_without_red_past.hash);
 
-        let with_red_set: std::collections::HashSet<Hash> =
-            with_red_samples.iter().copied().collect();
-        let without_red_set: std::collections::HashSet<Hash> =
-            without_red_samples.iter().copied().collect();
+        let with_red_set: std::collections::HashSet<Hash> = with_red_samples.iter().copied().collect();
+        let without_red_set: std::collections::HashSet<Hash> = without_red_samples.iter().copied().collect();
 
-        let only_with_red: Vec<Hash> = with_red_samples
-            .iter()
-            .copied()
-            .filter(|hash| !without_red_set.contains(hash))
-            .collect();
+        let only_with_red: Vec<Hash> = with_red_samples.iter().copied().filter(|hash| !without_red_set.contains(hash)).collect();
 
-        let only_without_red: Vec<Hash> = without_red_samples
-            .iter()
-            .copied()
-            .filter(|hash| !with_red_set.contains(hash))
-            .collect();
+        let only_without_red: Vec<Hash> = without_red_samples.iter().copied().filter(|hash| !with_red_set.contains(hash)).collect();
 
         let headers = consensus.headers_store();
 
         let describe_samples = |hashes: &[Hash]| {
             hashes
                 .iter()
-                .map(|hash| (
-                    *hash,
-                    headers.get_daa_score(*hash).unwrap(),
-                    headers.get_timestamp(*hash).unwrap(),
-                ))
+                .map(|hash| (*hash, headers.get_daa_score(*hash).unwrap(), headers.get_timestamp(*hash).unwrap()))
                 .collect::<Vec<_>>()
         };
 
         info!(
             "ASHWA_STAGE7_PARENT_AUDIT selected_with_red={:?} selected_without_red={:?} blue_tip={:?} red_tip={:?} with_red_bits={:#x} without_red_bits={:#x}",
-            selected_with_red,
-            selected_without_red,
-            blue_tip_hash,
-            red_tip_hash,
-            tip_with_red_past.bits,
-            tip_without_red_past.bits,
+            selected_with_red, selected_without_red, blue_tip_hash, red_tip_hash, tip_with_red_past.bits, tip_without_red_past.bits,
         );
 
         info!(
@@ -1618,7 +1554,6 @@ async fn difficulty_test() {
         for _ in 0..expanded_window_size + red_chain_len + sample_rate as usize {
             blue_tip_hash = add_block(&consensus, None, vec![blue_tip_hash]).await.hash;
         }
-
 
         red_tip_hash = split_hash;
         for _ in 0..red_chain_len {
@@ -2380,7 +2315,6 @@ async fn indirect_parents_test() {
 
     consensus.shutdown(wait_handles);
 }
-
 
 #[cfg(test)]
 mod asert_end_to_end {

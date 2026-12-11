@@ -7,7 +7,8 @@ use sahyadri_smt::{hash_branch, hash_leaf, Terminal};
 
 use sahyadri_plonky3::config::{build_stark_config, SahyadriStarkConfig};
 use sahyadri_plonky3::smt_stark::{
-    generate_smt_trace, h256_to_limbs, prove_smt_state, verify_smt_state, verify_smt_state_against_root, SmtTraceInput, HASH_LIMBS, NUM_TRACE_COLS,
+    generate_smt_trace, h256_to_limbs, prove_smt_state, verify_smt_state, verify_smt_state_against_root, SmtTraceInput, HASH_LIMBS,
+    NUM_TRACE_COLS,
 };
 
 type F = Goldilocks;
@@ -142,10 +143,8 @@ fn smt_absent_inclusion_differs() {
 fn from_native_rejects_compressed_leaf_exclusion_it_cannot_encode() {
     let query_key = [0x00u8; 32];
     let different_terminal_key = [0x80u8; 32];
-    let native_proof = sahyadri_smt::Proof {
-        siblings: vec![],
-        terminal: Terminal::Leaf { key: different_terminal_key, value: [0x55u8; 32] },
-    };
+    let native_proof =
+        sahyadri_smt::Proof { siblings: vec![], terminal: Terminal::Leaf { key: different_terminal_key, value: [0x55u8; 32] } };
     let converted = std::panic::catch_unwind(|| SmtTraceInput::from_native(query_key, &native_proof));
     assert!(converted.is_err(), "compressed-leaf exclusion must not be silently misrepresented");
 }
