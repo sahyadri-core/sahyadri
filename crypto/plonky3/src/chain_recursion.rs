@@ -1078,8 +1078,19 @@ impl ChainProofFrontierArchive {
         let max_padding_level = padding_levels.iter().copied().max().unwrap_or(0);
         let max_identity_level = max_real_level.max(max_padding_level).max(HEIGHT);
 
+        // Release prepared composers retained by real-block proving before
+        // constructing the expensive unified identity proof.
+        clear_unified_binder_cache();
+        crate::account_state_circuit::clear_state_compose_cache();
+        clear_archive_compose_cache();
+
         let identity_leaf = make_identity(&tip)
             .map_err(|e| format!("prove V32 identity leaf: {e}"))?;
+
+        // The identity leaf is now self-contained; release its preparation
+        // caches before building the fixed-height identity ladder.
+        clear_unified_binder_cache();
+        crate::account_state_circuit::clear_state_compose_cache();
 
         let mut identity_nodes = Vec::<ChainProofArchive>::with_capacity(max_identity_level + 1);
         identity_nodes.push(ChainProofArchive::from_node(&identity_leaf)?);
@@ -1105,6 +1116,12 @@ impl ChainProofFrontierArchive {
         }
 
         let identity_pins: Vec<Vec<u8>> = identity_nodes.iter().map(|archive| archive.verifier_artifact.clone()).collect();
+        for (l, pin) in identity_pins.iter().enumerate().take(4) {
+            eprintln!("[pin-diag] identity_pin[{}]={}", l, pin_tag(pin));
+        }
+        for (st, lv, a) in real_segments.iter() {
+            eprintln!("[pin-diag] real_segment start={} level={} verifier={}", st, lv, pin_tag(&a.verifier_artifact));
+        }
         let mut reusable_identity_nodes: Vec<Option<ChainProofArchive>> = identity_nodes.into_iter().map(Some).collect();
 
         let mut stack: Vec<(u64, usize, ChainProofArchive)> = Vec::new();
@@ -1180,6 +1197,25 @@ impl Default for ChainProofFrontierArchive {
 /// Import two archived proofs under their stored verifier identities and
 /// compose them into one native recursive proof. The returned archive is
 /// independently importable after another restart.
+type ArchivePairProver = Box<
+    dyn Fn(
+        TrustedPreparedInput<'_, RecursionConfig>,
+        TrustedPreparedInput<'_, RecursionConfig>,
+    ) -> Result<BatchStarkProof<RecursionConfig>, String>,
+>;
+
+thread_local! {
+    static ARCHIVE_COMPOSE_CACHE: std::cell::RefCell<
+        Option<(Vec<u8>, Vec<u8>, CircuitVerifier<RecursionConfig>, ArchivePairProver)>,
+    > = std::cell::RefCell::new(None);
+}
+
+pub fn clear_archive_compose_cache() {
+    ARCHIVE_COMPOSE_CACHE.with(|cell| {
+        *cell.borrow_mut() = None;
+    });
+}
+
 fn compose_chain_proof_archives(left: &ChainProofArchive, right: &ChainProofArchive) -> Result<ChainProofArchive, String> {
     left.validate_envelope()?;
     right.validate_envelope()?;
@@ -1217,17 +1253,7 @@ fn compose_chain_proof_archives(left: &ChainProofArchive, right: &ChainProofArch
     let output_config = build_chain_recursion_config()?;
     let backend = FriRecursionBackend::<8, 4, _>::new(Poseidon2Config::GOLDILOCKS_D2_W8).for_extension_degree::<2>();
 
-    type ArchivePairProver = Box<
-        dyn Fn(
-            TrustedPreparedInput<'_, RecursionConfig>,
-            TrustedPreparedInput<'_, RecursionConfig>,
-        ) -> Result<BatchStarkProof<RecursionConfig>, String>,
-    >;
-    thread_local! {
-        static ARCHIVE_COMPOSE_CACHE: std::cell::RefCell<
-            Option<(Vec<u8>, Vec<u8>, CircuitVerifier<RecursionConfig>, ArchivePairProver)>,
-        > = std::cell::RefCell::new(None);
-    }
+
 
     let (proof, verifier) = ARCHIVE_COMPOSE_CACHE.with(|cell| -> Result<(BatchStarkProof<RecursionConfig>, CircuitVerifier<RecursionConfig>), String> {
         let mut cache = cell.borrow_mut();
@@ -1236,6 +1262,7 @@ fn compose_chain_proof_archives(left: &ChainProofArchive, right: &ChainProofArch
             .map(|(lk, rk, _, _)| *lk == left.verifier_artifact && *rk == right.verifier_artifact)
             .unwrap_or(false);
         if !hit {
+            *cache = None;
             let owner = TrustedPreparedAggregation::<RecursionConfig, RecursionConfig, BatchOnly, BatchOnly, _, 2>::new_state_transition(
                 left_imported.as_source(),
                 right_imported.as_source(),
@@ -1303,7 +1330,7 @@ fn push_fixed_height_archive_segment(
 
     let expected = expected_pins.get(level).ok_or_else(|| format!("missing canonical verifier pin for V32 level {}", level))?;
     if &carry.verifier_artifact != expected {
-        return Err(format!("archive segment verifier mismatch at V32 level {}", level));
+        return Err(format!("archive segment verifier mismatch at V32 level {} (carry={} expected={})", level, pin_tag(&carry.verifier_artifact), pin_tag(expected)));
     }
 
     loop {
@@ -1347,6 +1374,13 @@ fn push_fixed_height_archive_segment(
 
     stack.push((start, level, carry));
     Ok(())
+}
+
+pub(crate) fn pin_tag(bytes: &[u8]) -> String {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    bytes.hash(&mut h);
+    format!("len={} h={:016x}", bytes.len(), h.finish())
 }
 
 fn check_statement_contiguous(left: &RecursiveChainStatement, right: &RecursiveChainStatement) -> Result<(), String> {
@@ -2972,6 +3006,27 @@ impl ChainHeaderStepProver {
     }
 }
 
+type UnifiedBinderFn = Box<
+    dyn Fn(
+        &BatchStarkProof<RecursionConfig>,
+        &[F; HEADER_STEP_STATEMENT_LEN],
+        &BatchStarkProof<RecursionConfig>,
+        &[F; crate::account_state_circuit::BLOCK_STATE_STATEMENT_LEN],
+    ) -> Result<BatchStarkProof<RecursionConfig>, String>,
+>;
+
+thread_local! {
+    static UNIFIED_BINDER_CACHE: std::cell::RefCell<
+        Option<(Vec<u8>, Vec<u8>, CircuitVerifier<RecursionConfig>, UnifiedBinderFn)>,
+    > = std::cell::RefCell::new(None);
+}
+
+pub fn clear_unified_binder_cache() {
+    UNIFIED_BINDER_CACHE.with(|cell| {
+        *cell.borrow_mut() = None;
+    });
+}
+
 pub struct UnifiedBlockProver {
     pub header_prover: ChainHeaderStepProver,
 }
@@ -3011,19 +3066,7 @@ impl UnifiedBlockProver {
             return Err("unified bind: genesis block must have 0 state steps".into());
         }
 
-        type UnifiedBinderFn = Box<
-            dyn Fn(
-                &BatchStarkProof<RecursionConfig>,
-                &[F; HEADER_STEP_STATEMENT_LEN],
-                &BatchStarkProof<RecursionConfig>,
-                &[F; crate::account_state_circuit::BLOCK_STATE_STATEMENT_LEN],
-            ) -> Result<BatchStarkProof<RecursionConfig>, String>,
-        >;
-        thread_local! {
-            static UNIFIED_BINDER_CACHE: std::cell::RefCell<
-                Option<(Vec<u8>, Vec<u8>, CircuitVerifier<RecursionConfig>, UnifiedBinderFn)>,
-            > = std::cell::RefCell::new(None);
-        }
+
 
         let left_vk = header_proof
             .verifier
@@ -3040,6 +3083,7 @@ impl UnifiedBlockProver {
             let mut cache = cell.borrow_mut();
             let hit = cache.as_ref().map(|(lk, rk, _, _)| *lk == left_vk && *rk == right_vk).unwrap_or(false);
             if !hit {
+                *cache = None;
                 let output_config = build_chain_recursion_config()?;
                 let backend = FriRecursionBackend::<8, 4, _>::new(Poseidon2Config::GOLDILOCKS_D2_W8).for_extension_degree::<2>();
                 let owner = TrustedPreparedAggregation::<RecursionConfig, RecursionConfig, BatchOnly, BatchOnly, _, 2>::new_custom_composition(
@@ -4274,7 +4318,9 @@ mod tests {
             0,
         )
         .expect("genesis state proof");
+        eprintln!("[patch3c] proving u0...");
         let u0 = unified.prove_unified_block(&w0, &state0).expect("prove genesis unified block");
+        eprintln!("[patch3c] u0 OK");
 
         // Block 1 (depth 1 -> 2): empty-tx block preserving EMPTY state_root, daa_score = 10
         let sr1 = [0u8; 32];
@@ -4308,12 +4354,36 @@ mod tests {
             10,
         )
         .expect("block 1 state proof");
+        eprintln!("[patch3c] proving u1...");
         let u1 = unified.prove_unified_block(&w1, &state1).expect("prove block 1 unified block");
+        eprintln!("[patch3c] u1 OK");
+        eprintln!("[pin-diag] u0_leaf_verifier={:?}", u0.export_verifier_artifact().map(|v| super::pin_tag(&v)));
+        eprintln!("[pin-diag] u1_leaf_verifier={:?}", u1.export_verifier_artifact().map(|v| super::pin_tag(&v)));
+        {
+            let probe = unified
+                .prove_unified_identity(
+                    u1.statement.order_tag,
+                    u1.statement.block_hash_end,
+                    u1.statement.link_end,
+                    u1.statement.depth_end,
+                    u1.statement.state_root_end,
+                    &acct_prover,
+                    &did_prover,
+                    0,
+                    0,
+                )
+                .expect("identity leaf probe");
+            let probe_v = probe.export_verifier_artifact().expect("probe verifier");
+            let block_v = u0.export_verifier_artifact().expect("u0 verifier");
+            assert!(probe_v == block_v, "identity leaf verifier must equal block leaf verifier (shape mismatch: check acct/did heights and header identity vs step)");
+            eprintln!("[pin-diag] identity leaf probe == block leaf verifier: OK");
+        }
 
         // Finalize multi-block unified chain via existing V32 ChainProofFrontierArchive
         let mut frontier = ChainProofFrontierArchive::new();
         frontier.append_node(&u0).expect("append u0");
         frontier.append_node(&u1).expect("append u1");
+        eprintln!("[patch3c] finalizing 2-block V32 archive...");
         let archive = frontier
             .finalize_fixed_height_with_identity(|tip| {
                 unified.prove_unified_identity(
@@ -4324,8 +4394,8 @@ mod tests {
                     tip.state_root_end,
                     &acct_prover,
                     &did_prover,
-                    2,
-                    2,
+                    0,
+                    0,
                 )
             })
             .expect("finalize unified V32 archive");
@@ -4369,6 +4439,7 @@ mod tests {
         .expect("block 2 state proof");
         let u2 = unified.prove_unified_block(&w2, &state2).expect("prove block 2 unified block");
         restored.append_node(&u2).expect("append u2 to restored frontier");
+        eprintln!("[patch3c] finalizing 3-block V32 archive...");
         let archive3 = restored
             .finalize_fixed_height_with_identity(|tip| {
                 unified.prove_unified_identity(
@@ -4379,8 +4450,8 @@ mod tests {
                     tip.state_root_end,
                     &acct_prover,
                     &did_prover,
-                    2,
-                    2,
+                    0,
+                    0,
                 )
             })
             .expect("finalize 3-block unified V32 archive");

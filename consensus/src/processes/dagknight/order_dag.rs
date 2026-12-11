@@ -5,8 +5,9 @@
 //! rank-based elimination, and final DAG ordering.
 //!
 //! Calculate-Rank (Algorithm 3) and Tie-Breaking (Algorithm 4) are
-//! explicit strategy hooks. They must be connected to the actual
-//! DAGKnight Rank/K-Colouring implementation before protocol use.
+//! exposed through `OrderDagDecisions`. Its default implementations
+//! invoke the paper-defined Rank/UMC and Tie-Breaking/K-Colouring
+//! routines; protocol-specific implementations may override them.
 
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};

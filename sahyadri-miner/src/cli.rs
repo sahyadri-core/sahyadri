@@ -29,6 +29,16 @@ pub struct Opt {
     /// Sahyadrid port [default: Mainnet = 26110, Testnet = 16210]
     port: Option<u16>,
 
+    #[clap(long = "rpc-cert", value_name = "PATH", display_order = 12)]
+    /// PEM certificate used to verify the sahyadrid RPC TLS certificate
+    pub rpc_cert: Option<String>,
+    #[clap(long = "rpc-auth", value_name = "USER:PASS", display_order = 13)]
+    /// RPC Basic-Auth USER:PASS, or @PATH to a protected file containing USER:PASS
+    pub rpc_auth: Option<String>,
+    #[clap(long = "rpc-domain", value_name = "DNS_NAME", display_order = 14)]
+    /// Override TLS certificate DNS name/SNI when it differs from the RPC address
+    pub rpc_domain: Option<String>,
+
     #[clap(long, display_order = 4)]
     /// Use testnet instead of mainnet [default: false]
     testnet: bool,
@@ -80,10 +90,20 @@ impl Opt {
             self.sahyadrid_address = "127.0.0.1".to_string();
         }
 
-        if !self.sahyadrid_address.starts_with("grpc://") {
+        let tls_enabled = self.rpc_cert.is_some();
+        if self.sahyadrid_address.starts_with("grpc://") {
+            if tls_enabled {
+                self.sahyadrid_address = self.sahyadrid_address.replacen("grpc://", "https://", 1);
+            }
+        } else if self.sahyadrid_address.starts_with("http://") {
+            if tls_enabled {
+                self.sahyadrid_address = self.sahyadrid_address.replacen("http://", "https://", 1);
+            }
+        } else if !self.sahyadrid_address.starts_with("https://") {
             IpAddr::from_str(&self.sahyadrid_address)?;
             let port = self.port();
-            self.sahyadrid_address = format!("grpc://{}:{}", self.sahyadrid_address, port);
+            let scheme = if tls_enabled { "https" } else { "grpc" };
+            self.sahyadrid_address = format!("{}://{}:{}", scheme, self.sahyadrid_address, port);
         }
         log::info!("Sahyadrid address: {}", self.sahyadrid_address);
 

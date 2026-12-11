@@ -13,12 +13,36 @@ use log::{error, info, warn};
 use tokio::sync::mpsc::{self, error::SendError, Sender};
 use tokio_stream::wrappers::ReceiverStream;
 use tonic::{transport::Channel as TonicChannel, Streaming};
+use tonic::transport::{Certificate, ClientTlsConfig, Endpoint};
 
 static EXTRA_DATA: &str = concat!(env!("CARGO_PKG_VERSION"));
 
+#[derive(Clone)]
+struct RpcAuthInterceptor {
+    authorization: Option<String>,
+}
+
+impl tonic::service::Interceptor for RpcAuthInterceptor {
+    fn call(
+        &mut self,
+        mut request: tonic::Request<()>,
+    ) -> Result<tonic::Request<()>, tonic::Status> {
+        if let Some(authorization) = &self.authorization {
+            let value = authorization
+                .parse()
+                .map_err(|_| tonic::Status::internal("invalid RPC authorization metadata"))?;
+            request.metadata_mut().insert("authorization", value);
+        }
+        Ok(request)
+    }
+}
+
+type AuthenticatedRpcClient =
+    tonic::service::interceptor::InterceptedService<TonicChannel, RpcAuthInterceptor>;
+
 #[allow(dead_code)]
 pub struct SahyadridHandler {
-    client: RpcClient<TonicChannel>,
+    client: RpcClient<AuthenticatedRpcClient>,
     pub send_channel: Sender<SahyadridRequest>,
     stream: Streaming<SahyadridResponse>,
     miner_address: String,
@@ -30,12 +54,50 @@ pub struct SahyadridHandler {
 }
 
 impl SahyadridHandler {
-    pub async fn connect<D>(address: D, miner_address: String, mine_when_not_synced: bool) -> Result<Self, Error>
+    pub async fn connect<D>(
+        address: D,
+        miner_address: String,
+        mine_when_not_synced: bool,
+        rpc_cert: Option<String>,
+        rpc_auth: Option<String>,
+        rpc_domain: Option<String>,
+    ) -> Result<Self, Error>
     where
-        D: TryInto<tonic::transport::Endpoint>,
+        D: TryInto<Endpoint>,
         D::Error: Into<Error>,
     {
-        let mut client = RpcClient::connect(address).await?;
+        let mut endpoint: Endpoint = address.try_into().map_err(Into::<Error>::into)?;
+
+        if let Some(cert_path) = rpc_cert.as_deref() {
+            let cert_pem = std::fs::read(cert_path).map_err(|error| {
+                tonic::Status::internal(format!("cannot read RPC CA certificate {cert_path}: {error}"))
+            })?;
+            let mut tls = ClientTlsConfig::new().ca_certificate(Certificate::from_pem(cert_pem));
+            if let Some(domain) = rpc_domain.filter(|value| !value.trim().is_empty()) {
+                tls = tls.domain_name(domain);
+            }
+            endpoint = endpoint.tls_config(tls)?;
+        }
+
+        let channel = endpoint.connect().await?;
+        let credentials = match rpc_auth {
+            Some(value) if value.starts_with('@') => {
+                let path = &value[1..];
+                Some(std::fs::read_to_string(path).map_err(|error| {
+                    tonic::Status::internal(format!("cannot read RPC auth file {path}: {error}"))
+                })?.trim().to_owned())
+            }
+            other => other,
+        };
+        let authorization = credentials.map(|credentials| {
+            use base64::Engine;
+            let encoded = base64::engine::general_purpose::STANDARD.encode(credentials.as_bytes());
+            format!("Basic {encoded}")
+        });
+        let mut client = RpcClient::with_interceptor(
+            channel,
+            RpcAuthInterceptor { authorization },
+        );
         let (send_channel, recv) = mpsc::channel(3);
 
         let stream = client.message_stream(ReceiverStream::new(recv)).await?.into_inner();

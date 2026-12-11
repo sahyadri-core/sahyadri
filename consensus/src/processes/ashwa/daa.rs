@@ -191,6 +191,7 @@ pub fn lowest_daa_dag_score(dag_score: u64, full_window_size: u64) -> u64 {
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
+#[allow(dead_code)]
 struct WorkKey {
     hash: Hash,
     cumulative_work: sahyadri_consensus_core::BlueWorkType,
@@ -209,6 +210,7 @@ impl PartialOrd for WorkKey {
 }
 
 #[derive(Clone, Debug)]
+#[allow(dead_code)]
 struct HeapEntry {
     key: WorkKey,
     timestamp: u64,
@@ -269,6 +271,7 @@ impl AshwaDaaWindowBuilder {
     }
 
     #[allow(clippy::too_many_arguments)]
+    #[allow(dead_code)]
     fn process_segment<R: AshwaDaaReader>(
         reader: &R,
         segment_block: Hash,
@@ -385,6 +388,7 @@ impl AshwaDaaWindowBuilder {
     }
 
 
+    #[allow(dead_code)]
     fn try_insert_sample<R: AshwaDaaReader>(
         reader: &R,
         hash: Hash,
@@ -488,6 +492,7 @@ pub struct AshwaDaaSegmentCacheKey {
     full_window_size: u64,
 }
 
+#[allow(dead_code)]
 struct AshwaDaaSegmentEntry {
     hash: Hash,
     // Populated lazily, after the global duplicate check. This preserves
@@ -495,6 +500,7 @@ struct AshwaDaaSegmentEntry {
     metrics: Option<AshwaMetricsData>,
 }
 
+#[allow(dead_code)]
 pub struct AshwaDaaSegmentTemplate {
     parent_daa_score: u64,
     threshold: u64,
@@ -586,6 +592,7 @@ impl AshwaDaaReadThroughCache {
         state.segments.insert(key, template);
     }
 
+    #[allow(dead_code)]
     fn segment_len(&self) -> usize {
         let state = self.state.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
         state.segments.len()

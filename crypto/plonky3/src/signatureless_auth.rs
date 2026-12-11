@@ -148,7 +148,21 @@ pub const DOMAIN_AUTH_BLOCK_2: u64 = AUTH_STAGE_BASE + 7;
 pub const DOMAIN_AUTH_PADDING: u64 = AUTH_STAGE_BASE + 8;
 
 pub const NUM_AUTH_PUBLIC_VALUES: usize = 16;
-const AUTH_TRACE_HEIGHT: usize = 128;
+pub const AUTH_TRACE_HEIGHT: usize = 128;
+
+// Machine-readable identity for the currently deployed SAQAS baseline.
+// This is a protocol identifier, NOT a claimed NIST security category.
+pub const SIGNATURELESS_AUTH_PROFILE_ID: &str =
+    "SAQAS-GOLDILOCKS-D2-POSEIDON2-W8-FRI-V2";
+
+pub const SIGNATURELESS_AUTH_FRI_LOG_BLOWUP: usize = 4;
+pub const SIGNATURELESS_AUTH_FRI_LOG_FINAL_POLY_LEN: usize = 0;
+pub const SIGNATURELESS_AUTH_FRI_MAX_LOG_ARITY: usize = 1;
+pub const SIGNATURELESS_AUTH_FRI_NUM_QUERIES: usize = 60;
+pub const SIGNATURELESS_AUTH_FRI_COMMIT_POW_BITS: usize = 0;
+pub const SIGNATURELESS_AUTH_FRI_QUERY_POW_BITS: usize = 20;
+pub const SIGNATURELESS_AUTH_FRI_BATCH_POW_BITS: usize = 0;
+
 
 // SAQAS AIR secret-range witness layout.
 // Seven secret words maximum per Poseidon2 input row.
@@ -816,13 +830,13 @@ fn build_signatureless_stark_config() -> SignaturelessAuthStarkConfig {
     // 2 * (60 queries + 2 extension dimensions * 2 trace openings)
     // = 128, exactly matching AUTH_TRACE_HEIGHT.
     let fri_params = p3_fri::FriParameters {
-        log_blowup: 4,
-        log_final_poly_len: 0,
-        max_log_arity: 1,
-        num_queries: 60,
-        commit_proof_of_work_bits: 0,
-        query_proof_of_work_bits: 20,
-        batch_proof_of_work_bits: 0,
+        log_blowup: SIGNATURELESS_AUTH_FRI_LOG_BLOWUP,
+        log_final_poly_len: SIGNATURELESS_AUTH_FRI_LOG_FINAL_POLY_LEN,
+        max_log_arity: SIGNATURELESS_AUTH_FRI_MAX_LOG_ARITY,
+        num_queries: SIGNATURELESS_AUTH_FRI_NUM_QUERIES,
+        commit_proof_of_work_bits: SIGNATURELESS_AUTH_FRI_COMMIT_POW_BITS,
+        query_proof_of_work_bits: SIGNATURELESS_AUTH_FRI_QUERY_POW_BITS,
+        batch_proof_of_work_bits: SIGNATURELESS_AUTH_FRI_BATCH_POW_BITS,
         mmcs: fri_challenge_mmcs,
     };
 
@@ -959,6 +973,23 @@ pub fn verify_signatureless_auth(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn test_named_signatureless_profile_parameters() {
+        assert_eq!(
+            SIGNATURELESS_AUTH_PROFILE_ID,
+            "SAQAS-GOLDILOCKS-D2-POSEIDON2-W8-FRI-V2"
+        );
+        assert_eq!(AUTH_TRACE_HEIGHT, 128);
+        assert_eq!(NUM_AUTH_PUBLIC_VALUES, 16);
+        assert_eq!(SIGNATURELESS_AUTH_FRI_LOG_BLOWUP, 4);
+        assert_eq!(SIGNATURELESS_AUTH_FRI_LOG_FINAL_POLY_LEN, 0);
+        assert_eq!(SIGNATURELESS_AUTH_FRI_MAX_LOG_ARITY, 1);
+        assert_eq!(SIGNATURELESS_AUTH_FRI_NUM_QUERIES, 60);
+        assert_eq!(SIGNATURELESS_AUTH_FRI_COMMIT_POW_BITS, 0);
+        assert_eq!(SIGNATURELESS_AUTH_FRI_QUERY_POW_BITS, 20);
+        assert_eq!(SIGNATURELESS_AUTH_FRI_BATCH_POW_BITS, 0);
+    }
 
     #[test]
     fn test_injective_u32_encoding_roundtrips() {

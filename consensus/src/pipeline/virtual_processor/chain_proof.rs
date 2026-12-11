@@ -1039,6 +1039,7 @@ pub fn produce_o1_chain_proof_wire_with_preimages(
 // selected-chain depth come exclusively from persisted Ashwa consensus metadata.
 // Do not use LinkResolver's max-parent DAG depth as selected-chain depth.
 
+#[allow(dead_code)]
 fn resolve_ashwa_selected_chain_depth<F>(
     start: Hash,
     depth_cache: &mut std::collections::HashMap<Hash, u32>,

@@ -1416,6 +1416,27 @@ pub fn verify_block_state_node(node: &BlockStateProofNode) -> Result<(), String>
 }
 
 /// Compose two contiguous `BlockStateProofNode`s into one O(1) proof.
+type StatePairProver = Box<
+    dyn Fn(
+        &BatchStarkProof<RecursionConfig>,
+        &[F; BLOCK_STATE_STATEMENT_LEN],
+        &BatchStarkProof<RecursionConfig>,
+        &[F; BLOCK_STATE_STATEMENT_LEN],
+    ) -> Result<BatchStarkProof<RecursionConfig>, String>,
+>;
+
+thread_local! {
+    static STATE_COMPOSE_CACHE: std::cell::RefCell<
+        Option<(Vec<u8>, Vec<u8>, CircuitVerifier<RecursionConfig>, StatePairProver)>,
+    > = std::cell::RefCell::new(None);
+}
+
+pub fn clear_state_compose_cache() {
+    STATE_COMPOSE_CACHE.with(|cell| {
+        *cell.borrow_mut() = None;
+    });
+}
+
 pub fn compose_two_block_state_nodes(left: &BlockStateProofNode, right: &BlockStateProofNode) -> Result<BlockStateProofNode, String> {
     if left.statement.new_root != right.statement.old_root
         || left.statement.escrow_end != right.statement.escrow_start
@@ -1430,19 +1451,7 @@ pub fn compose_two_block_state_nodes(left: &BlockStateProofNode, right: &BlockSt
         .checked_add(right.statement.step_count)
         .ok_or_else(|| "block state step_count overflow".to_string())?;
 
-    type StatePairProver = Box<
-        dyn Fn(
-            &BatchStarkProof<RecursionConfig>,
-            &[F; BLOCK_STATE_STATEMENT_LEN],
-            &BatchStarkProof<RecursionConfig>,
-            &[F; BLOCK_STATE_STATEMENT_LEN],
-        ) -> Result<BatchStarkProof<RecursionConfig>, String>,
-    >;
-    thread_local! {
-        static STATE_COMPOSE_CACHE: std::cell::RefCell<
-            Option<(Vec<u8>, Vec<u8>, CircuitVerifier<RecursionConfig>, StatePairProver)>,
-        > = std::cell::RefCell::new(None);
-    }
+
 
     let left_vk = left
         .verifier
@@ -1459,6 +1468,7 @@ pub fn compose_two_block_state_nodes(left: &BlockStateProofNode, right: &BlockSt
         let mut cache = cell.borrow_mut();
         let hit = cache.as_ref().map(|(lk, rk, _, _)| *lk == left_vk && *rk == right_vk).unwrap_or(false);
         if !hit {
+            *cache = None;
             let layout = block_state_transition_layout()?;
             let output_config = build_chain_recursion_config()?;
             let backend = FriRecursionBackend::<8, 4, _>::new(Poseidon2Config::GOLDILOCKS_D2_W8).for_extension_degree::<2>();

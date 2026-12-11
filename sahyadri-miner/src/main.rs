@@ -78,9 +78,15 @@ async fn main() -> Result<(), Error> {
 
     while !shutdown.is_shutdown() {
         let session_result: Result<(), Error> = async {
-        let mut client =
-            SahyadridHandler::connect(opt.sahyadrid_address.clone(), opt.mining_address.clone(), opt.mine_when_not_synced)
-                .await?;
+        let mut client = SahyadridHandler::connect(
+            opt.sahyadrid_address.clone(),
+            opt.mining_address.clone(),
+            opt.mine_when_not_synced,
+            opt.rpc_cert.clone(),
+            opt.rpc_auth.clone(),
+            opt.rpc_domain.clone(),
+        )
+        .await?;
         if let Some(devfund_address) = &opt.devfund_address {
             client.add_devfund(devfund_address.clone(), opt.devfund_percent);
             info!(
