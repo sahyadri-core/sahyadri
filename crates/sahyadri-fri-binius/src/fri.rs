@@ -478,6 +478,34 @@ mod tests {
         verifier.verify(c0, &proof, seed).unwrap();
     }
 
+    // B2 baseline, run by hand with --ignored (see research/BASELINE.md)
+    #[test]
+    #[ignore]
+    fn b2_baseline() {
+        fn status_kb(key: &str) -> u64 {
+            std::fs::read_to_string("/proc/self/status")
+                .ok()
+                .and_then(|s| s.lines().find(|l| l.starts_with(key)).and_then(|l| l.split_whitespace().nth(1)).and_then(|v| v.parse().ok()))
+                .unwrap_or(0)
+        }
+        let log_n: u32 = std::env::var("B2_LOG_N").ok().and_then(|v| v.parse().ok()).unwrap_or(12);
+        let evs: Vec<_> = (0..(1u128 << log_n)).map(block).collect();
+        let params = FriParams::production();
+        let prover = FriProver::new(params.clone());
+        let verifier = FriVerifier::new(params);
+        let seed = b"b2-baseline";
+        let t = std::time::Instant::now();
+        let proof = prover.prove(evs, seed).unwrap();
+        let prove_ms = t.elapsed().as_millis();
+        let hwm_kb = status_kb("VmHWM:");
+        let c0 = proof.rounds[0].root;
+        let t = std::time::Instant::now();
+        verifier.verify(c0, &proof, seed).unwrap();
+        let verify_ms = t.elapsed().as_millis();
+        let size = crate::serialize::proof_to_bytes(&proof).len();
+        eprintln!("[b2] log_n={} prove_ms={} verify_ms={} proof_bytes={} vmhwm_kb={}", log_n, prove_ms, verify_ms, size, hwm_kb);
+    }
+
     #[test]
     fn grinding_works() {
         let params = FriParams { log_inv_rate: 2, num_queries: 4, pow_bits: 8 };
