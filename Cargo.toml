@@ -31,6 +31,7 @@ members = [
     "crypto/smt",
     "crypto/dilithium",
     "crypto/plonky3",
+    "crypto/dhara",
     "crates/sahyadri-fri-binius",
     "crates/sahyadri-ivc-core",
     "crates/sahyadri-ivc-prover",

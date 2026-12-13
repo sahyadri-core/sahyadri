@@ -5291,6 +5291,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "sahyadri-dhara"
+version = "0.0.1"
+dependencies = [
+ "sahyadri-fri-binius",
+]
+
+[[package]]
 name = "sahyadri-dilithium"
 version = "1.1.0"
 dependencies = [
