@@ -1,1 +1,3 @@
-//! Dhara::field - M0 stub (spec first, code later).
+pub mod gf128;
+
+pub use gf128::Gf128;

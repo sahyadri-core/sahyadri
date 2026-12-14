@@ -489,10 +489,12 @@ mod tests {
                 .unwrap_or(0)
         }
         let log_n: u32 = std::env::var("B2_LOG_N").ok().and_then(|v| v.parse().ok()).unwrap_or(12);
+        let hwm_start = status_kb("VmHWM:");
         let evs: Vec<_> = (0..(1u128 << log_n)).map(block).collect();
         let params = FriParams::production();
         let prover = FriProver::new(params.clone());
         let verifier = FriVerifier::new(params);
+        let hwm_setup = status_kb("VmHWM:");
         let seed = b"b2-baseline";
         let t = std::time::Instant::now();
         let proof = prover.prove(evs, seed).unwrap();
@@ -503,7 +505,7 @@ mod tests {
         verifier.verify(c0, &proof, seed).unwrap();
         let verify_ms = t.elapsed().as_millis();
         let size = crate::serialize::proof_to_bytes(&proof).len();
-        eprintln!("[b2] log_n={} prove_ms={} verify_ms={} proof_bytes={} vmhwm_kb={}", log_n, prove_ms, verify_ms, size, hwm_kb);
+        eprintln!("[b2] log_n={} prove_ms={} verify_ms={} proof_bytes={} vmhwm_kb={} start_kb={} setup_kb={}", log_n, prove_ms, verify_ms, size, hwm_kb, hwm_start, hwm_setup);
     }
 
     #[test]
