@@ -863,6 +863,148 @@ impl StarkFlashTransaction {
     }
 }
 
+
+// ============================================================================
+// SAHYADRI SALHER TRANSACTION — Stateful Hash-Chain Authorization
+// ============================================================================
+
+pub const SALHER_TX_MAGIC: &[u8; 9] = b"SALHER_TX";
+pub const SALHER_TX_VERSION: u16 = 1;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SalherTransaction {
+    pub version: u16,
+    /// 32-byte SALHER account address H(domain || profile || salt || C_0).
+    pub sender_addr: [u8; 32],
+    /// 32-byte recipient address (same csm1s 32-byte raw format).
+    pub recipient: [u8; 32],
+    pub amount: u64,
+    pub fee: u64,
+    /// Monotonic one-time authorization state index (0 for first spend, ratchets +1 per spend).
+    pub state_index: u64,
+    pub expiry_daa_score: u64,
+    /// Serialized SalherPayload (2200 B for state_index == 0, 2184 B for state_index >= 1, empty when stripped).
+    pub auth_payload: Vec<u8>,
+}
+
+impl SalherTransaction {
+    pub fn salher_id(&self) -> sahyadri_hashes::Hash {
+        use sha3::{Digest, Sha3_256};
+        let mut h = Sha3_256::new();
+        h.update(b"SAHYADRI_SALHER_ID");
+        h.update(self.version.to_le_bytes());
+        h.update(&self.sender_addr);
+        h.update(&self.recipient);
+        h.update(self.amount.to_le_bytes());
+        h.update(self.fee.to_le_bytes());
+        h.update(self.state_index.to_le_bytes());
+        h.update(self.expiry_daa_score.to_le_bytes());
+        let out: [u8; 32] = h.finalize().into();
+        sahyadri_hashes::Hash::from_bytes(out)
+    }
+
+    /// Canonical transaction body bytes bound by SALHER authorize() / verify().
+    pub fn signing_bytes(&self, network_prefix: &[u8]) -> Vec<u8> {
+        let mut out = Vec::with_capacity(network_prefix.len() + 98);
+        out.extend_from_slice(network_prefix);
+        out.extend_from_slice(&self.version.to_le_bytes());
+        out.extend_from_slice(&self.sender_addr);
+        out.extend_from_slice(&self.recipient);
+        out.extend_from_slice(&self.amount.to_le_bytes());
+        out.extend_from_slice(&self.fee.to_le_bytes());
+        out.extend_from_slice(&self.state_index.to_le_bytes());
+        out.extend_from_slice(&self.expiry_daa_score.to_le_bytes());
+        out
+    }
+
+    /// Encode with SALHER authorization payload for mempool and block propagation.
+    pub fn to_transaction(&self) -> Transaction {
+        let mut payload = Vec::with_capacity(111 + self.auth_payload.len());
+        payload.extend_from_slice(SALHER_TX_MAGIC);
+        payload.extend_from_slice(&self.version.to_le_bytes());
+        payload.extend_from_slice(&self.sender_addr);
+        payload.extend_from_slice(&self.recipient);
+        payload.extend_from_slice(&self.amount.to_le_bytes());
+        payload.extend_from_slice(&self.fee.to_le_bytes());
+        payload.extend_from_slice(&self.state_index.to_le_bytes());
+        payload.extend_from_slice(&self.expiry_daa_score.to_le_bytes());
+        payload.extend_from_slice(&(self.auth_payload.len() as u32).to_le_bytes());
+        payload.extend_from_slice(&self.auth_payload);
+
+        Transaction::new(
+            0,
+            vec![],
+            vec![],
+            0,
+            crate::subnets::SubnetworkId::from_bytes([0u8; 20]),
+            0,
+            payload,
+        )
+    }
+
+    /// Strip authorization payload once covered by recursive block proof folding.
+    pub fn to_stripped_transaction(&self) -> Transaction {
+        let mut stripped = self.clone();
+        stripped.auth_payload.clear();
+        stripped.to_transaction()
+    }
+
+    /// Decode a SalherTransaction from a consensus Transaction payload.
+    pub fn from_transaction(tx: &Transaction) -> Option<Self> {
+        let p = &tx.payload;
+        if p.len() < 111 || &p[..9] != SALHER_TX_MAGIC {
+            return None;
+        }
+        let mut off = 9;
+
+        let version = u16::from_le_bytes(p[off..off + 2].try_into().ok()?);
+        off += 2;
+
+        let mut sender_addr = [0u8; 32];
+        sender_addr.copy_from_slice(&p[off..off + 32]);
+        off += 32;
+
+        let mut recipient = [0u8; 32];
+        recipient.copy_from_slice(&p[off..off + 32]);
+        off += 32;
+
+        let amount = u64::from_le_bytes(p[off..off + 8].try_into().ok()?);
+        off += 8;
+
+        let fee = u64::from_le_bytes(p[off..off + 8].try_into().ok()?);
+        off += 8;
+
+        let state_index = u64::from_le_bytes(p[off..off + 8].try_into().ok()?);
+        off += 8;
+
+        let expiry_daa_score = u64::from_le_bytes(p[off..off + 8].try_into().ok()?);
+        off += 8;
+
+        let auth_len = u32::from_le_bytes(p[off..off + 4].try_into().ok()?) as usize;
+        off += 4;
+
+        if off.checked_add(auth_len)? != p.len() {
+            return None;
+        }
+        let auth_payload = p[off..off + auth_len].to_vec();
+
+        Some(Self {
+            version,
+            sender_addr,
+            recipient,
+            amount,
+            fee,
+            state_index,
+            expiry_daa_score,
+            auth_payload,
+        })
+    }
+
+    pub fn is_salher_tx(tx: &Transaction) -> bool {
+        tx.payload.len() >= 9 && &tx.payload[..9] == SALHER_TX_MAGIC
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -1,6 +1,5 @@
 // SAHYADRI: DID support
 use crate::model::stores::did_states::{DbDidStatesStore, DidStatesStore};
-use crate::model::stores::proof_roots::ProofRootsStoreReader;
 use crate::{
     consensus::{
         services::{ConsensusServices, DbBlockDepthManager, DbDagTraversalManager, DbParentsManager, DbPruningPointManager},
@@ -60,7 +59,7 @@ use crate::{
 };
 use sahyadri_addresses::Prefix;
 use sahyadri_consensus_core::{blockhash::ORIGIN, network::NetworkType};
-use sahyadri_dilithium::{PUBKEY_SIZE, SIG_SIZE};
+use sahyadri_dilithium::SIG_SIZE;
 // ═══════════════════════════════════════════════════════
 // PARALLEL VERIFICATION (Rayon + AVX2 for High TPS)
 // ═══════════════════════════════════════════════════════
@@ -171,7 +170,6 @@ pub struct VirtualStateProcessor {
     pub(super) account_roots_store: Arc<DbAccountRootsStore>,
     pub(super) account_states_store: Arc<DbAccountStatesStore>,
     pub(super) did_states_store: Arc<DbDidStatesStore>,
-    pub(super) proof_queue: crossbeam_channel::Sender<Hash>,
     pub(super) pruning_meta_stores: Arc<RwLock<PruningMetaStores>>,
 
     /// The "last known good" virtual state. To be used by any logic which does not want to wait
@@ -227,152 +225,6 @@ impl VirtualStateProcessor {
         mining_rules: Arc<MiningRules>,
         enable_flash_tx: bool,
     ) -> Self {
-        // ── Proof worker: hash queue + single dedicated thread ────
-        // Ensures 1 BPS block production does not spawn 1 thread per
-        // second (which would pile up ~30 threads in 30s).
-        // The queue carries only block hashes. O1 DAG proving is serial so every parent
-        // membership record is committed before a child is added to the accumulator.
-        let (proof_queue_tx, proof_queue_rx) = crossbeam_channel::unbounded::<Hash>();
-
-        let proof_roots_store_worker = storage.proof_roots_store.clone();
-        let block_transactions_store_worker = storage.block_transactions_store.clone();
-        let headers_store_worker = storage.headers_store.clone();
-        let body_tips_store_worker = storage.body_tips_store.clone();
-        let disable_worker = std::env::var("SAHYADRI_DISABLE_PROOF_WORKER").is_ok();
-        // MAINNET SAFETY GATE: do not enable the new global DAG accumulator on
-        // mainnet until its fixed V32 verifier pin is provisioned and the complete
-        // recursive proof path has passed the network's release audit.
-        let o1_chain_requested = std::env::var("SAHYADRI_O1_CHAIN_PROOF").as_deref() == Ok("1");
-        if o1_chain_requested && matches!(NetworkType::from(params.net), NetworkType::Mainnet) {
-            panic!(
-                "SAHYADRI_O1_CHAIN_PROOF=1 remains gated on mainnet until the independent DAG accumulator verifier pin and proof path are audited"
-            );
-        }
-        let o1_chain_enabled = o1_chain_requested;
-        let o1_trusted_verifier_pin = if o1_chain_enabled {
-            let pin_path = std::env::var("SAHYADRI_O1_VERIFIER_PIN_FILE").unwrap_or_else(|_| {
-                panic!(
-                    "SAHYADRI_O1_CHAIN_PROOF=1 requires SAHYADRI_O1_VERIFIER_PIN_FILE; \
-                     proof-embedded verifier artifacts are not trusted"
-                )
-            });
-            Some(Arc::new(
-                crate::pipeline::virtual_processor::chain_proof::load_o1_trusted_verifier_pin(&pin_path)
-                    .unwrap_or_else(|error| panic!("invalid O1 verifier pin: {error}")),
-            ))
-        } else {
-            None
-        };
-
-        if !disable_worker || o1_chain_enabled {
-            std::thread::Builder::new()
-                .name("sahyadri-proof-worker".into())
-                .spawn(move || {
-                    let chain_step_prover = if o1_chain_enabled {
-                        let o1_prover_init_started = std::time::Instant::now();
-                        match sahyadri_plonky3::chain_recursion::ChainStepProver::new() {
-                            Ok(prover) => {
-                                log::info!(
-                                    "SAHYADRI_O1_BENCH_V1 stage=prover_init setup_us={}",
-                                    o1_prover_init_started.elapsed().as_micros(),
-                                );
-                                Some(prover)
-                            }
-                            Err(error) => {
-                                log::error!("SAHYADRI O1 chain prover initialization failed: {error}");
-                                log::error!("SAHYADRI_O1_BENCH_V1 stage=error error_kind=prover_init");
-                                None
-                            }
-                        }
-                    } else {
-                        None
-                    };
-
-                    // Restart recovery: the in-memory queue is intentionally not
-                    // persisted. Revisit every current body tip once at worker start.
-                    // `produce_o1_dag_archive_for_block` verifies an existing tip
-                    // archive against the external pin, or backfills any missing
-                    // transitive ancestors before committing the tip. This closes
-                    // the crash window where the process exits after block commit
-                    // but before its queued proof job is consumed.
-                    if let (Some(prover), Some(trusted_pin)) = (chain_step_prover.as_ref().filter(|_| std::env::var("SAHYADRI_O1_RECOVERY").as_deref() == Ok("1")), o1_trusted_verifier_pin.as_deref()) {
-                        let active_tips = match body_tips_store_worker.read().get() {
-                            Ok(tips) => tips.read().iter().copied().collect::<Vec<_>>(),
-                            Err(error) => {
-                                log::error!("SAHYADRI O1 restart recovery could not read body tips: {error:?}");
-                                Vec::new()
-                            }
-                        };
-                        log::info!("SAHYADRI O1 restart recovery checking {} active body tips", active_tips.len());
-                        for tip in active_tips {
-                            let started = std::time::Instant::now();
-                            match crate::pipeline::virtual_processor::chain_proof::produce_o1_dag_archive_for_block(
-                                tip,
-                                headers_store_worker.as_ref(),
-                                proof_roots_store_worker.as_ref(),
-                                prover,
-                                trusted_pin.as_slice(),
-                            ) {
-                                Ok(archive) => log::info!(
-                                    "SAHYADRI O1 restart recovery verified tip {tip}: {} archive bytes in {:.2}s",
-                                    archive.len(),
-                                    started.elapsed().as_secs_f64()
-                                ),
-                                Err(error) => log::error!("SAHYADRI O1 restart recovery failed for active tip {tip}: {error}"),
-                            }
-                        }
-                    }
-
-                    while let Ok(mut block_hash) = proof_queue_rx.recv() {
-                        // ASHWA_P0_COALESCE: prove only the newest queued tip; ancestors are backfilled by produce_o1_dag_archive_for_block
-                        while let Ok(newer) = proof_queue_rx.try_recv() { block_hash = newer; }
-                        if o1_chain_enabled {
-                            log::info!(
-                                "SAHYADRI_O1_BENCH_V1 stage=queue block={} queued_after_dequeue={}",
-                                block_hash,
-                                proof_queue_rx.len(),
-                            );
-                        }
-                        if let Some(prover) = chain_step_prover.as_ref() {
-                            let Some(trusted_pin) = o1_trusted_verifier_pin.as_deref() else {
-                                log::error!("SAHYADRI O1 worker has no operator-provisioned verifier pin");
-                                continue;
-                            };
-                            let started = std::time::Instant::now();
-                            match crate::pipeline::virtual_processor::chain_proof::produce_o1_dag_archive_for_block(
-                                block_hash,
-                                headers_store_worker.as_ref(),
-                                proof_roots_store_worker.as_ref(),
-                                prover,
-                                trusted_pin.as_slice(),
-                            ) {
-                                Ok(archive) => log::info!(
-                                    "SAHYADRI O1 authenticated DAG V32 archive stored for {block_hash}: {} bytes in {:.2}s",
-                                    archive.len(),
-                                    started.elapsed().as_secs_f64()
-                                ),
-                                Err(error) => {
-                                    log::error!("SAHYADRI O1 authenticated DAG accumulator update failed for {block_hash}: {error}");
-                                    log::error!(
-                                        "SAHYADRI_O1_BENCH_V1 stage=error block={} error_kind=frontier_update_failed",
-                                        block_hash
-                                    );
-                                }
-                            }
-                        }
-
-                        if !disable_worker {
-                            spawn_root_proof_for_block(
-                                block_hash,
-                                proof_roots_store_worker.clone(),
-                                block_transactions_store_worker.clone(),
-                                headers_store_worker.clone(),
-                            );
-                        }
-                    }
-                })
-                .expect("spawn sahyadri-proof-worker");
-        }
         let env_usize =
             |name: &str, default: usize| std::env::var(name).ok().and_then(|value| value.parse::<usize>().ok()).unwrap_or(default);
         let ashwa_shadow_runner = AshwaShadowRunner::new_with_cache_budget(
@@ -422,7 +274,6 @@ impl VirtualStateProcessor {
             account_roots_store: storage.account_roots_store.clone(),
             account_states_store: storage.account_states_store.clone(),
             did_states_store: storage.did_states_store.clone(),
-            proof_queue: proof_queue_tx,
             pruning_meta_stores: storage.pruning_meta_stores.clone(),
             lkg_virtual_state: storage.lkg_virtual_state.clone(),
 
@@ -1571,20 +1422,6 @@ impl VirtualStateProcessor {
         self.db.write(batch).unwrap();
         // Calling the drops explicitly after the batch is written in order to avoid possible errors.
         drop(write_guard);
-        self.schedule_root_proof_generation(current);
-    }
-
-    /// Background: generate root proof for a committed block.
-    ///
-    /// Runs on its own thread — block production is never blocked.
-    /// Enqueue a block for background root-proof generation.
-    ///
-    /// Non-blocking: block commit is never delayed. If the queue is
-    /// full (worker behind), the block is dropped and logged.
-    fn schedule_root_proof_generation(&self, block_hash: Hash) {
-        if let Err(e) = self.proof_queue.try_send(block_hash) {
-            log::warn!("SAHYADRI: proof queue full, dropping block {block_hash}: {e:?}");
-        }
     }
 
     fn calculate_and_commit_virtual_state(
@@ -1959,9 +1796,9 @@ impl VirtualStateProcessor {
 
                     for tx in txs.iter().skip(1) {
                         if let Some(flash) = sahyadri_consensus_core::tx::FlashTransaction::from_transaction(tx) {
-                            touched.insert(crate::pipeline::virtual_processor::flash_tx::flash_pubkey_to_spk(&flash.pubkey));
+                            touched.insert(crate::pipeline::virtual_processor::salher_tx::flash_pubkey_to_spk(&flash.pubkey));
 
-                            touched.insert(crate::pipeline::virtual_processor::flash_tx::hash20_to_p2pkh_spk(&flash.recipient));
+                            touched.insert(crate::pipeline::virtual_processor::salher_tx::hash20_to_p2pkh_spk(&flash.recipient));
                         }
                     }
                 }
@@ -2098,11 +1935,11 @@ impl VirtualStateProcessor {
                             return;
                         }
                     };
-                    let raw_stark_flash = crate::pipeline::virtual_processor::account_changes::extract_stark_flash_txs(&txs);
-                    let stark_flash_txs = match self.validated_stark_flash_for_block(&raw_stark_flash, daa) {
+                    let raw_salher = crate::pipeline::virtual_processor::account_changes::extract_salher_txs(&txs);
+                    let salher_txs = match self.validated_salher_for_block(&raw_salher, daa) {
                         Ok(stx) => stx,
                         Err(e) => {
-                            log::error!("SAHYADRI: commit aborted; StarkFlashTx validation failed for {}: {:?}", hash, e);
+                            log::error!("SAHYADRI: commit aborted; SalherTx validation failed for {}: {:?}", hash, e);
                             return;
                         }
                     };
@@ -2129,12 +1966,12 @@ impl VirtualStateProcessor {
                         result
                     };
 
-                    match crate::pipeline::virtual_processor::account_changes::compute_block_account_changes_with_stark(
+                    match crate::pipeline::virtual_processor::account_changes::compute_block_account_changes_with_salher(
                         parent_root,
                         &mut overlay,
                         &*self.account_states_store,
                         &flash_txs,
-                        &stark_flash_txs,
+                        &salher_txs,
                         &rewards,
                         daa,
                         fee_sinks.as_ref(),
@@ -3134,37 +2971,28 @@ impl VirtualStateProcessor {
         // Both builder and verifier now process the same canonical order.
         actual_flash_txs.sort_by_key(|tx| tx.flash_id());
 
-        let template_stark_flash_txs = crate::pipeline::virtual_processor::account_changes::extract_stark_flash_txs(&txs);
-        let mut actual_stark_flash_txs = Vec::with_capacity(template_stark_flash_txs.len());
-        let mut seen_stark_ids = std::collections::HashSet::with_capacity(template_stark_flash_txs.len());
-        for sflash in &template_stark_flash_txs {
-            let sid = sflash.flash_id();
-            if !seen_stark_ids.insert(sid) {
-                continue;
-            }
-            if let Ok(mut accepted) =
-                self.transaction_validator.filter_stark_flash_deterministic(std::slice::from_ref(sflash), virtual_state.daa_score)
-            {
-                actual_stark_flash_txs.append(&mut accepted);
-            }
-        }
-        actual_stark_flash_txs.sort_by_key(|tx| tx.flash_id());
-        let accepted_stark_ids: std::collections::HashSet<_> = actual_stark_flash_txs.iter().map(|tx| tx.flash_id()).collect();
+        let mut template_salher_txs = crate::pipeline::virtual_processor::account_changes::extract_salher_txs(&txs);
+        template_salher_txs.sort_by_key(|tx| (tx.sender_addr, tx.state_index, tx.salher_id()));
+        let actual_salher_txs = self
+            .transaction_validator
+            .filter_salher_deterministic(&template_salher_txs, virtual_state.daa_score)
+            .unwrap_or_default();
+        let accepted_salher_ids: std::collections::HashSet<_> = actual_salher_txs.iter().map(|tx| tx.salher_id()).collect();
         txs.retain(|tx| {
-            if let Some(sflash) = sahyadri_consensus_core::tx::StarkFlashTransaction::from_transaction(tx) {
-                accepted_stark_ids.contains(&sflash.flash_id())
+            if let Some(stx) = sahyadri_consensus_core::tx::SalherTransaction::from_transaction(tx) {
+                accepted_salher_ids.contains(&stx.salher_id())
             } else {
                 true
             }
         });
 
         let accounts_root_h256 = loop {
-            match crate::pipeline::virtual_processor::account_changes::compute_block_account_changes_with_stark(
+            match crate::pipeline::virtual_processor::account_changes::compute_block_account_changes_with_salher(
                 parent_root,
                 &mut smt_overlay,
                 &*self.account_states_store,
                 &actual_flash_txs,
-                &actual_stark_flash_txs,
+                &actual_salher_txs,
                 &template_rewards,
                 virtual_state.daa_score,
                 fee_sinks.as_ref(),
@@ -3517,631 +3345,5 @@ impl VirtualStateProcessor {
         R: Send,
     {
         self.thread_pool.install(op)
-    }
-}
-
-/// Spawn proof generation for a block in the background.
-/// Returns immediately — block commit does NOT wait for proof.
-/// The proof is attached to the block receipt when ready.
-///
-/// Ye `generate_root_proof_for_block` ka async wrapper hai.
-/// Actual work wahi function karta hai (unchanged).
-fn spawn_root_proof_for_block(
-    block_hash: Hash,
-    proof_roots_store: std::sync::Arc<crate::model::stores::proof_roots::DbProofRootsStore>,
-    block_transactions_store: std::sync::Arc<crate::model::stores::block_transactions::DbBlockTransactionsStore>,
-    headers_store: std::sync::Arc<crate::model::stores::headers::DbHeadersStore>,
-) {
-    // Experimental (Path B, honest-prover). Off by default; enable with SAHYADRI_PROOF_WORKER=1.
-    static PROOF_WORKER_ENABLED: std::sync::LazyLock<bool> =
-        std::sync::LazyLock::new(|| std::env::var("SAHYADRI_PROOF_WORKER").map(|v| v == "1").unwrap_or(false));
-    if !*PROOF_WORKER_ENABLED {
-        return;
-    }
-    // Bounded async prove pool — prevents CPU/memory exhaustion under load.
-    use std::sync::LazyLock;
-    static PROVE_POOL: LazyLock<rayon::ThreadPool> = LazyLock::new(|| {
-        rayon::ThreadPoolBuilder::new()
-            .num_threads((num_cpus::get() - 1).max(1))
-            .thread_name(|i| format!("sahyadri-prove-{i}"))
-            .build()
-            .expect("sahyadri prove pool")
-    });
-
-    PROVE_POOL.spawn(move || {
-        let t = std::time::Instant::now();
-        log_dag_link(&headers_store, block_hash);
-        match generate_root_proof_for_block(block_hash, &proof_roots_store, &block_transactions_store, &headers_store) {
-            Ok(()) => {
-                if std::env::var("SAHYADRI_O1_CHAIN_PROOF").as_deref() == Ok("1") {
-                    // The serial Ashwa worker owns chain_proof in O1 mode. Do not replace it
-                    // with a GHOSTDAG-selected legacy blob or an empty pass-through entry.
-                    return;
-                }
-                log::info!("SAHYADRI: block {block_hash} txs proof ready in {:.2}s (async)", t.elapsed().as_secs_f64());
-                // E v2c: chain proof generation with proper parent linkage.
-                // Step 1: collect ALL parents (DAG, up to 10)
-                let all_parents: Vec<sahyadri_hashes::Hash> = headers_store
-                    .get_header(block_hash)
-                    .ok()
-                    .and_then(|h| h.parents_by_level.get(0).map(|s| s.to_vec()))
-                    .unwrap_or_default();
-
-                // Step 2: pick parent with MAX chain_depth (not first)
-                // In DAG, first() can pick a shallow sibling; max-depth keeps
-                // chain monotonic.
-                let (parent_hash, parent_depth, parent_commitment) = {
-                    let mut best: Option<(sahyadri_hashes::Hash, u32, [u8; 32])> = None;
-                    for ph in all_parents.iter() {
-                        if let Ok(Some(e)) = proof_roots_store.get(*ph) {
-                            let cand = (*ph, e.chain_depth, e.chain_commitment);
-                            match best {
-                                Some((_, d, _)) if d >= cand.1 => {}
-                                _ => best = Some(cand),
-                            }
-                        }
-                    }
-                    match best {
-                        Some((ph, d, c)) => (Some(ph), d, c),
-                        None => (None, 0, [0u8; 32]),
-                    }
-                };
-
-                // Step 3: fetch this block's txs proof (only present for tx-blocks)
-                let txs_bytes_opt = match proof_roots_store.get(block_hash) {
-                    Ok(Some(entry)) if !entry.proof.is_empty() => Some(entry.proof.clone()),
-                    Ok(_) => None,
-                    Err(e) => {
-                        log::warn!("SAHYADRI: store read failed for {block_hash}: {e}");
-                        return;
-                    }
-                };
-
-                // Step 4 (NEW): pass-through chain link for empty blocks.
-                // Chain stays continuous so O(1) doesn't break on 0-attestation blocks.
-                // Pass-through entry has empty proof (tx-only semantic preserved),
-                // but continuous chain_commitment / chain_depth.
-                let txs_bytes = match txs_bytes_opt {
-                    Some(b) => b,
-                    None => {
-                        // Pass-through entry. If no parent proof yet (race with
-                        // parent's async write), seed at depth=1. Next block's
-                        // max-depth parent selection will pick up our entry and
-                        // continue from 2, 3, ...
-                        let new_commitment = crate::pipeline::virtual_processor::chain_proof::compute_pass_through_commitment(
-                            parent_commitment,
-                            &block_hash,
-                        );
-                        let new_depth = parent_depth + 1;
-                        let blue_score = headers_store.get_header(block_hash).ok().map(|h| h.blue_score).unwrap_or(0);
-                        let entry = crate::model::stores::proof_roots::ProofRootEntry {
-                            proof: Vec::new(),
-                            blue_score,
-                            aggregated_count: 0,
-                            chain_commitment: new_commitment,
-                            chain_depth: new_depth,
-                            chain_proof: Vec::new(),
-                            nearest_checkpoint: None,
-                            proof_pending: false,
-                        };
-                        match proof_roots_store.insert_sync(block_hash, &entry) {
-                            Ok(_) => log::info!("SAHYADRI: block {block_hash} chain link (empty tx) depth={new_depth}"),
-                            Err(e) => log::warn!("SAHYADRI: empty chain link insert failed for {block_hash}: {e}"),
-                        }
-                        return;
-                    }
-                };
-
-                // Former steps 4-5 removed: they re-derived the chain commitment against a second parent rule
-                // and ran a second parent+child recursion whose result was dropped.
-                // generate_root_proof_for_block already stores the chain proof in the entry.
-                let _ = (&txs_bytes, &parent_hash);
-            }
-            Err(e) => {
-                log::error!("SAHYADRI: block {block_hash} txs proof failed: {e}");
-            }
-        }
-    });
-}
-
-/// Background worker: generates a root STARK proof for a committed block.
-///
-/// Runs on a single dedicated thread (see `sahyadri-proof-worker`).
-/// Errors are logged, never propagate — proof generation is best-effort
-/// and does not block consensus.
-/// Prevent the legacy Dilithium root-proof worker from silently
-/// accepting blocks whose authorization proofs use SAQAS.
-///
-/// SAQAS SignaturelessAuthProof and the legacy DilithiumBatch proof
-/// have different AIR/configuration types. They must not be mixed.
-fn reject_saqas_transactions_from_legacy_root_worker(txs: &[sahyadri_consensus_core::tx::Transaction]) -> Result<(), String> {
-    use sahyadri_consensus_core::tx::StarkFlashTransaction;
-
-    let saqas_count = txs.iter().filter(|tx| StarkFlashTransaction::from_transaction(tx).is_some()).count();
-
-    if saqas_count > 0 {
-        return Err(format!(
-            "SAQAS root-proof integration missing: block contains {saqas_count}              FLASH_STARK transaction(s), but this worker only supports the              legacy DilithiumBatch proof format. Refusing to report an empty              or incomplete root proof as successful."
-        ));
-    }
-
-    Ok(())
-}
-
-/// Read the already-generated Ashwa O(1) archive fields before the legacy transaction-proof
-/// worker updates the same ProofRootEntry. The archive must be present and internally valid.
-fn load_o1_chain_archive_fields(
-    block_hash: Hash,
-    proof_roots_store: &crate::model::stores::proof_roots::DbProofRootsStore,
-) -> Result<(Vec<u8>, Option<Hash>, [u8; 32], u32), String> {
-    use sahyadri_plonky3::chain_recursion::{ChainProofArchive, is_chain_proof_archive};
-
-    let entry = proof_roots_store
-        .get(block_hash)
-        .map_err(|e| format!("read O1 archive for transaction-proof merge {block_hash}: {e:?}"))?
-        .ok_or_else(|| format!("O1 archive missing for block {block_hash}"))?;
-    if !is_chain_proof_archive(&entry.chain_proof) {
-        return Err(format!("block {block_hash} has no versioned O1 archive; refusing to overwrite chain_proof"));
-    }
-    let pin_path = std::env::var("SAHYADRI_O1_VERIFIER_PIN_FILE")
-        .map_err(|_| "O1 chain mode requires SAHYADRI_O1_VERIFIER_PIN_FILE".to_string())?;
-    let trusted_pin = crate::pipeline::virtual_processor::chain_proof::load_o1_trusted_verifier_pin(&pin_path)?;
-    let archive = ChainProofArchive::from_bytes(&entry.chain_proof).map_err(|e| format!("decode O1 archive for {block_hash}: {e}"))?;
-    archive.verify_with_trusted_pin(&trusted_pin).map_err(|e| format!("verify O1 archive with operator pin for {block_hash}: {e}"))?;
-    use sahyadri_plonky3::chain_recursion::{DAG_ACCUMULATOR_ORDER_TAG, dag_accumulator_empty_root};
-    let statement = &archive.wire.statement;
-    if Hash::from_bytes(statement.block_hash_end) != block_hash {
-        return Err(format!("O1 archive tip does not match ProofRootEntry key {block_hash}"));
-    }
-    if statement.order_tag != DAG_ACCUMULATOR_ORDER_TAG
-        || statement.depth_start != 0
-        || statement.block_hash_start.is_some()
-        || statement.link_start != Some(dag_accumulator_empty_root())
-        || statement.step_count != statement.depth_end
-    {
-        return Err(format!("O1 archive is not a canonical independently-checkable DAG accumulator root at {block_hash}"));
-    }
-    if entry.chain_depth != statement.depth_end || entry.chain_commitment != statement.link_end {
-        return Err(format!("ProofRootEntry DAG accumulator endpoint metadata disagrees with O1 archive at {block_hash}"));
-    }
-    Ok((entry.chain_proof, entry.nearest_checkpoint, statement.link_end, statement.depth_end))
-}
-
-fn generate_root_proof_for_block(
-    block_hash: Hash,
-    proof_roots_store: &crate::model::stores::proof_roots::DbProofRootsStore,
-    block_transactions_store: &crate::model::stores::block_transactions::DbBlockTransactionsStore,
-    headers_store: &crate::model::stores::headers::DbHeadersStore,
-) -> Result<(), String> {
-    use p3_uni_stark::Proof;
-    use sahyadri_consensus_core::tx::FlashTransaction;
-    use sahyadri_dilithium::SIG_SIZE;
-    use sahyadri_plonky3::aggregate::{aggregate_batch, verify_root_proof};
-    use sahyadri_plonky3::batch::DilithiumBatch;
-    use sahyadri_plonky3::config::DilithiumStarkConfig;
-    use sahyadri_plonky3::dilithium_stark::composed_stark::DilithiumSigProof;
-    use sahyadri_plonky3::dilithium_stark::matrix_vec_stark::MatrixVecAir;
-
-    // ── 1. Fetch txs ────────────────────────────────────────
-    let txs = block_transactions_store.get(block_hash).map_err(|e| format!("fetch txs: {e:?}"))?;
-
-    log::info!("SAHYADRI proof worker: fetched {} txs for block {}", txs.len(), block_hash);
-
-    // Fail closed: never silently skip SAQAS transactions in the legacy worker.
-    reject_saqas_transactions_from_legacy_root_worker(&txs)?;
-    if txs.is_empty() {
-        return Ok(());
-    }
-
-    // ── 2. Extract Dilithium auths → batch ─────────────────
-    let mut batch = DilithiumBatch::new();
-
-    for tx in txs.iter() {
-        // FlashTransaction path
-        log::info!(
-            "SAHYADRI worker: tx payload_len={} first8={:?}",
-            tx.payload.len(),
-            &tx.payload.get(..8.min(tx.payload.len())).unwrap_or(&[])
-        );
-
-        if let Some(flash) = FlashTransaction::from_transaction(tx) {
-            log::info!("SAHYADRI worker: decoded FlashTransaction OK");
-            let msg = flash.sighash(b"sahyadri");
-            if let Err(e) = batch.add_and_verify(&msg, &flash.signature, &flash.pubkey) {
-                log::warn!("SAHYADRI: add_and_verify failed (flash): {e:?}");
-            }
-            continue;
-        }
-
-        log::info!("SAHYADRI worker: NOT a FlashTransaction, trying account-tx path");
-
-        // Account-tx path: [pubkey | nonce(8) | sig]
-        let payload = &tx.payload;
-        if payload.len() < PUBKEY_SIZE + 8 + SIG_SIZE {
-            continue;
-        }
-        let sig_start = payload.len() - SIG_SIZE;
-        let nonce_start = sig_start - 8;
-        let pubkey = &payload[..nonce_start];
-        let sig_bytes = &payload[sig_start..];
-        let signable = &payload[..sig_start];
-
-        if pubkey.len() != PUBKEY_SIZE {
-            continue;
-        }
-
-        let sighash = tx.compute_account_tx_sighash(signable, b"sahyadri");
-        if let Err(e) = batch.add_and_verify(&sighash, sig_bytes, pubkey) {
-            log::warn!("SAHYADRI: add_and_verify failed (account): {e:?}");
-        }
-    }
-
-    let n = batch.attestations.len();
-    log::info!("SAHYADRI proof worker: batch has {} attestations for block {}", n, block_hash);
-    if n < 1 {
-        return Ok(());
-    }
-
-    // ── 3. Batch STARK proof ───────────────────────────────
-    let batch_proof_bytes = sahyadri_plonky3::generate_mv_only_proof_bytes(&batch).map_err(|e| format!("batch stark: {e:?}"))?;
-    // ── N=1: store batch proof directly (no aggregation needed) ──
-    if n == 1 {
-        // Force RecursionOutput for consistent chain_proof format.
-        let sig_proofs: Vec<DilithiumSigProof> = bincode::deserialize(&batch_proof_bytes).map_err(|e| format!("deser N=1: {e:?}"))?;
-        let mv_proof: Proof<DilithiumStarkConfig> =
-            bincode::deserialize(&sig_proofs[0].mv_proof).map_err(|e| format!("deser mv: {e:?}"))?;
-
-        let root = sahyadri_plonky3::aggregate::aggregate_pair(&mv_proof, &[], &mv_proof, &[], &MatrixVecAir)
-            .map_err(|e| format!("N=1 aggregate: {e:?}"))?;
-
-        let proof_bytes = bincode::serialize(&root.0).map_err(|e| format!("serialize: {e:?}"))?;
-
-        let blue_score = headers_store.get_header(block_hash).map(|h| h.blue_score).unwrap_or(0);
-
-        let (chain_proof_bytes, nearest_checkpoint, chain_commitment, chain_depth) =
-            if std::env::var("SAHYADRI_O1_CHAIN_PROOF").as_deref() == Ok("1") {
-                load_o1_chain_archive_fields(block_hash, proof_roots_store)?
-            } else {
-                let parent_hash: Option<sahyadri_hashes::Hash> = match headers_store.get_header(block_hash) {
-                    Ok(h) => h.parents_by_level.get(0).and_then(|p| p.first().copied()),
-                    Err(_) => None,
-                };
-
-                let (parent_chain_commitment, parent_chain_depth) = match parent_hash {
-                    Some(ph) => match proof_roots_store.get(ph) {
-                        Ok(Some(pe)) if pe.chain_depth > 0 => (Some(pe.chain_commitment), pe.chain_depth),
-                        _ => (None, 0),
-                    },
-                    None => (None, 0),
-                };
-
-                let (chain_commitment, chain_depth) = crate::pipeline::virtual_processor::chain_proof::compute_chain_commitment(
-                    &proof_bytes,
-                    parent_chain_commitment,
-                    parent_chain_depth,
-                )
-                .map_err(|e| format!("chain commitment: {e}"))?;
-
-                let (chain_proof_bytes, nearest_checkpoint) =
-                    crate::pipeline::virtual_processor::chain_proof::maybe_produce_chain_proof(
-                        block_hash,
-                        parent_hash,
-                        &proof_bytes,
-                        chain_depth,
-                        chain_commitment,
-                        proof_roots_store,
-                    )
-                    .map_err(|e| format!("checkpoint: {e}"))?;
-                (chain_proof_bytes, nearest_checkpoint, chain_commitment, chain_depth)
-            };
-
-        let entry = crate::model::stores::proof_roots::ProofRootEntry {
-            proof: proof_bytes,
-            blue_score,
-            aggregated_count: 1,
-            chain_commitment,
-            chain_depth,
-            chain_proof: chain_proof_bytes,
-            nearest_checkpoint,
-            proof_pending: false,
-        };
-        proof_roots_store.insert_sync(block_hash, &entry).map_err(|e| format!("store N=1: {e:?}"))?;
-        let _ = crate::PROOF_BROADCAST.0.try_send(block_hash);
-        log::info!("SAHYADRI: N=1 proof stored for {block_hash} (depth={chain_depth})");
-        return Ok(());
-    }
-
-    // ── 4. Extract per-sig mv_proofs ───────────────────────
-    let sig_proofs: Vec<DilithiumSigProof> =
-        bincode::deserialize(&batch_proof_bytes).map_err(|e| format!("deser sig proofs: {e:?}"))?;
-
-    let mut mv_proofs: Vec<Proof<DilithiumStarkConfig>> = Vec::with_capacity(sig_proofs.len());
-
-    for sp in sig_proofs.iter() {
-        if let Ok(p) = bincode::deserialize::<Proof<DilithiumStarkConfig>>(&sp.mv_proof) {
-            mv_proofs.push(p);
-        }
-    }
-
-    // Never drop signatures silently: all mv proofs must deserialize.
-    if mv_proofs.len() != sig_proofs.len() {
-        return Err(format!("mv proof deserialize: {} of {} ok", mv_proofs.len(), sig_proofs.len()));
-    }
-    let real_n = mv_proofs.len();
-    if real_n < 2 {
-        return Err(format!("batch too small after N=1 branch: {real_n}"));
-    }
-    // aggregate_batch needs an even count: pad odd batches with a copy of the last proof.
-    if real_n % 2 == 1 {
-        let dup: Proof<DilithiumStarkConfig> =
-            bincode::deserialize(&sig_proofs[real_n - 1].mv_proof).map_err(|e| format!("pad deser: {e:?}"))?;
-        mv_proofs.push(dup);
-    }
-    let n = mv_proofs.len();
-
-    // ── 5. Aggregate N→1 ───────────────────────────────────
-    let publics = vec![Vec::new(); n];
-    let root = aggregate_batch(mv_proofs, publics, &MatrixVecAir, 16).map_err(|e| format!("aggregate: {e:?}"))?;
-
-    if verify_root_proof(&root).is_err() {
-        return Err("root verify failed".into());
-    }
-
-    // ── 6. Store ───────────────────────────────────────────
-    let blue_score = headers_store.get_header(block_hash).map(|h| h.blue_score).unwrap_or(0);
-
-    let proof_bytes = bincode::serialize(&root.0).map_err(|e| format!("serialize root: {e:?}"))?;
-
-    // Phase E: compute chain commitment.
-    let (chain_proof_bytes, nearest_checkpoint, chain_commitment, chain_depth) =
-        if std::env::var("SAHYADRI_O1_CHAIN_PROOF").as_deref() == Ok("1") {
-            load_o1_chain_archive_fields(block_hash, proof_roots_store)?
-        } else {
-            let parent_hash: Option<sahyadri_hashes::Hash> = match headers_store.get_header(block_hash) {
-                Ok(h) => h.parents_by_level.get(0).and_then(|p| p.first().copied()),
-                Err(_) => None,
-            };
-
-            let (parent_chain_commitment, parent_chain_depth) = match parent_hash {
-                Some(ph) => match proof_roots_store.get(ph) {
-                    Ok(Some(pe)) if pe.chain_depth > 0 => (Some(pe.chain_commitment), pe.chain_depth),
-                    _ => (None, 0),
-                },
-                None => (None, 0),
-            };
-
-            let (chain_commitment, chain_depth) = crate::pipeline::virtual_processor::chain_proof::compute_chain_commitment(
-                &proof_bytes,
-                parent_chain_commitment,
-                parent_chain_depth,
-            )
-            .map_err(|e| format!("chain commitment: {e}"))?;
-
-            // Phase E v2: checkpoint chain proof (must be before entry construction).
-            let (chain_proof_bytes, nearest_checkpoint) = if std::env::var("SAHYADRI_O1_CHAIN_PROOF").as_deref() == Ok("1") {
-                return Err("O1 chain proof worker is not wired yet; refusing to persist a dummy one-block proof".into());
-            } else {
-                crate::pipeline::virtual_processor::chain_proof::maybe_produce_chain_proof(
-                    block_hash,
-                    parent_hash,
-                    &proof_bytes,
-                    chain_depth,
-                    chain_commitment,
-                    proof_roots_store,
-                )
-                .map_err(|e| format!("checkpoint: {e}"))?
-            };
-            (chain_proof_bytes, nearest_checkpoint, chain_commitment, chain_depth)
-        };
-
-    let entry = crate::model::stores::proof_roots::ProofRootEntry {
-        proof: proof_bytes,
-        blue_score,
-        aggregated_count: real_n as u32,
-        chain_commitment,
-        chain_depth,
-        chain_proof: chain_proof_bytes,
-        nearest_checkpoint,
-        proof_pending: false,
-    };
-
-    proof_roots_store.insert_sync(block_hash, &entry).map_err(|e| format!("store root: {e:?}"))?;
-
-    // Signal P2P flow to broadcast this proof to peers
-    let _ = crate::PROOF_BROADCAST.0.try_send(block_hash);
-
-    log::info!(
-        "SAHYADRI: root proof stored for block {block_hash} (N={real_n}, leaves={n}, {} bytes, chain_depth={chain_depth})",
-        entry.proof.len()
-    );
-    Ok(())
-}
-
-#[cfg(test)]
-mod root_proof_tests {
-    #[test]
-    fn saqas_only_block_is_rejected_by_legacy_root_worker() {
-        use sahyadri_consensus_core::tx::StarkFlashTransaction;
-
-        let tx = StarkFlashTransaction {
-            version: 1,
-            sender_addr: [0x11; 32],
-            recipient: [0x22; 32],
-            amount: 10_000,
-            fee: 1_000,
-            expiry_daa_score: 100,
-            salt: [0xA5; 16],
-            auth_proof: vec![0xA5],
-        }
-        .to_transaction();
-
-        let result = super::reject_saqas_transactions_from_legacy_root_worker(&[tx]);
-
-        let error = result.expect_err("SAQAS must not pass through the legacy Dilithium root worker");
-
-        assert!(error.contains("SAQAS root-proof integration missing"));
-        assert!(error.contains("FLASH_STARK"));
-    }
-
-    use crate::model::stores::block_transactions::BlockTransactionsStore;
-    use crate::model::stores::{
-        block_transactions::DbBlockTransactionsStore,
-        headers::DbHeadersStore,
-        proof_roots::{DbProofRootsStore, ProofRootsStoreReader},
-    };
-    use sahyadri_database::{
-        create_temp_db,
-        prelude::{CachePolicy, ConnBuilder},
-    };
-    use sahyadri_hashes::Hash;
-
-    /// Empty block → worker returns Ok, nothing stored.
-    #[test]
-    fn test_empty_block_noop() {
-        let (_lifetime, db) = create_temp_db!(ConnBuilder::default().with_files_limit(10));
-        // db is already Arc<DB> — no extra wrapping
-
-        let proof_roots = DbProofRootsStore::new(db.clone(), 100);
-        let txs_store = DbBlockTransactionsStore::new(db.clone(), CachePolicy::Count(100));
-        let headers_store = DbHeadersStore::new(db.clone(), CachePolicy::Count(100), CachePolicy::Count(100));
-
-        let block_hash = Hash::from_bytes([7u8; 32]);
-        // An empty block has a stored, empty body.
-        crate::model::stores::block_transactions::BlockTransactionsStore::insert(
-            &txs_store,
-            block_hash,
-            std::sync::Arc::new(Vec::new()),
-        )
-        .unwrap();
-
-        let result = super::generate_root_proof_for_block(block_hash, &proof_roots, &txs_store, &headers_store);
-
-        assert!(result.is_ok(), "empty block must be Ok: {result:?}");
-        assert!(proof_roots.get(block_hash).unwrap().is_none());
-    }
-
-    /// Full pipeline: real FlashTransactions → STARK proof → aggregation → DB store.
-    #[test]
-    fn test_e2e_two_flash_transactions() {
-        use sahyadri_consensus_core::tx::FlashTransaction;
-        use std::sync::Arc;
-
-        // ── 1. Temp DB + stores ─────────────────────────────
-        let (_lifetime, db) = create_temp_db!(ConnBuilder::default().with_files_limit(10));
-
-        let proof_roots = DbProofRootsStore::new(db.clone(), 100);
-        let txs_store = DbBlockTransactionsStore::new(db.clone(), CachePolicy::Count(100));
-        let headers_store = DbHeadersStore::new(db.clone(), CachePolicy::Count(100), CachePolicy::Count(100));
-
-        // ── 2. Dilithium keypair ────────────────────────────
-        let kp = sahyadri_dilithium::generate_keypair().expect("keypair");
-        let pk_hex = sahyadri_dilithium::pubkey_to_hex(&kp);
-        let (_mode, pk_bytes) = sahyadri_dilithium::pubkey_from_hex(&pk_hex).unwrap();
-
-        // ── 3. Two signed FlashTransactions ─────────────────
-        let mut txs: Vec<sahyadri_consensus_core::tx::Transaction> = Vec::new();
-
-        for i in 0..2u8 {
-            let mut flash = FlashTransaction {
-                version: 1,
-                pubkey: pk_bytes.clone(),
-                recipient: vec![0xAAu8; 20],
-                amount: 1_000,
-                fee: 1_000,
-                expiry_daa_score: 1_000_000,
-                salt: [i; 16],
-                signature: vec![],
-            };
-
-            // sighash → hex string (sign_message takes &str)
-            let sighash = flash.sighash(b"sahyadri");
-            let sig = sahyadri_dilithium::sign_bytes(&sighash, &kp).expect("sign flash tx sighash");
-            flash.signature = sig.as_bytes().to_vec();
-
-            let tx = flash.to_transaction();
-            txs.push(tx);
-        }
-
-        // ── 4. Insert txs ───────────────────────────────────
-        let block_hash = Hash::from_bytes([0xEE; 32]);
-        txs_store.insert(block_hash, Arc::new(txs)).expect("insert txs");
-
-        // ── 5. Run worker ───────────────────────────────────
-        println!("Running generate_root_proof_for_block...");
-        let t0 = std::time::Instant::now();
-        let result = super::generate_root_proof_for_block(block_hash, &proof_roots, &txs_store, &headers_store);
-        let elapsed = t0.elapsed();
-
-        // ── 6. Assertions ───────────────────────────────────
-        match result {
-            Ok(()) => {
-                let entry = proof_roots.get(block_hash).expect("get").expect("proof must exist");
-                println!(
-                    "Root proof stored: {} bytes, N={}, blue_score={}, time={:.2}s",
-                    entry.proof.len(),
-                    entry.aggregated_count,
-                    entry.blue_score,
-                    elapsed.as_secs_f64()
-                );
-                assert!(entry.proof.len() > 100_000, "proof too small");
-                assert_eq!(entry.aggregated_count, 2, "should aggregate 2 txs");
-            }
-            Err(e) => panic!("generate_root_proof_for_block failed: {e}"),
-        }
-    }
-}
-
-#[cfg(test)]
-mod async_proof_worker_tests {
-    /// Verify that spawn_root_proof_for_block returns immediately.
-    /// It should NOT block on the 14-23s proof generation.
-    #[test]
-    fn spawn_returns_immediately() {
-        // Build a fake block hash — function should enqueue and return.
-        let _block_hash = sahyadri_hashes::Hash::from_bytes([0xAA; 32]);
-
-        // We can't easily mock stores here, so just verify the
-        // signature is non-blocking by checking that a call to
-        // spawn (without real store) doesn't panic on missing stores.
-        //
-        // The real test is at integration level — this is a compile-time
-        // guarantee that the function returns ().
-        //
-        // Assertion: spawn_root_proof_for_block's return type is ()
-        // (no Result, no proof bytes returned = doesn't wait).
-        #[allow(dead_code)]
-        fn assert_returns_unit(_: ()) {}
-        // Uncomment after adding proper mocks:
-        // assert_returns_unit(spawn_root_proof_for_block(...));
-    }
-}
-
-// ── Deterministic DAG chain link (diagnostic, headers only) ──────────────────
-// Logs link and depth per block so two nodes can be compared. Not stored, not consensus.
-static DAG_LINK_MEMO: std::sync::LazyLock<std::sync::Mutex<std::collections::HashMap<Hash, ([u8; 32], u32)>>> =
-    std::sync::LazyLock::new(|| std::sync::Mutex::new(std::collections::HashMap::new()));
-
-fn log_dag_link(headers_store: &crate::model::stores::headers::DbHeadersStore, block_hash: Hash) {
-    use crate::pipeline::virtual_processor::chain_proof::{LINK_ORDER_GHOSTDAG, LinkResolver};
-    let mut guard = DAG_LINK_MEMO.lock().unwrap_or_else(|e| e.into_inner());
-    let memo = std::mem::take(&mut *guard);
-    let mut resolver = LinkResolver::with_memo(
-        LINK_ORDER_GHOSTDAG,
-        |h: &Hash| headers_store.get_header(*h).ok().and_then(|hd| hd.parents_by_level.get(0).map(|s| s.to_vec())),
-        2_000_000,
-        memo,
-    );
-    let result = resolver.link(block_hash);
-    let mut memo = resolver.into_memo();
-    if memo.len() > 1_000_000 {
-        memo.clear();
-    }
-    *guard = memo;
-    match result {
-        Ok((link, depth)) => {
-            let hex: String = link.iter().map(|b| format!("{b:02x}")).collect();
-            log::info!("SAHYADRI: dag-link block={block_hash} depth={depth} link={hex}");
-        }
-        Err(e) => log::warn!("SAHYADRI: dag-link failed for {block_hash}: {e:?}"),
     }
 }

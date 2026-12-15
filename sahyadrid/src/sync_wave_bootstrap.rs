@@ -33,9 +33,6 @@ pub struct SyncWaveBootstrapConfig {
     /// Get it from the archival node's log line at checkpoint height, or from
     /// the checkpoint header returned by a trusted `get_block` RPC.
     pub checkpoint_root: Option<Hash>,
-    /// Optional locally pinned verifier artifact for verifying the O(1) `ChainProofWire`
-    /// attached to SyncWave metadata before downloading state chunks.
-    pub pinned_chain_verifier: Option<Vec<u8>>,
     /// Hard timeout for the entire bootstrap.
     pub timeout_secs: u64,
     /// bypass all checkpoint anchoring. A
@@ -50,7 +47,6 @@ impl Default for SyncWaveBootstrapConfig {
             peer_url: String::new(),
             checkpoint_hash: None,
             checkpoint_root: None,
-            pinned_chain_verifier: None,
             timeout_secs: 60,
             insecure: false,
         }
@@ -210,42 +206,6 @@ pub async fn bootstrap_from_peer(config: SyncWaveBootstrapConfig, consensus: &dy
         log::info!("SyncWave: checkpoint header hash and account root authenticated ✓ (block={})", expected_hash);
     }
 
-    // ─── 2c. Verify O(1) recursive chain proof if a verifier pin is configured ───
-    let require_proof =
-        matches!(std::env::var("SAHYADRI_REQUIRE_CHAIN_PROOF").as_deref(), Ok("1") | Ok("true") | Ok("TRUE") | Ok("yes"));
-    if require_proof && (config.pinned_chain_verifier.is_none() || metadata.chain_proof_wire.is_none()) {
-        return Err(SyncWaveBootstrapError::Verify(
-            "SAHYADRI_REQUIRE_CHAIN_PROOF is set but the seed sent no chain proof, or no SAHYADRI_CHAIN_VERIFIER_PIN is configured"
-                .into(),
-        ));
-    }
-    if let Some(ref pin) = config.pinned_chain_verifier {
-        let preview_meta = sahyadri_consensus_core::model::sync_wave::SyncWaveMetadata {
-            block_hash: metadata.block_hash,
-            block_height: metadata.block_height,
-            account_root: metadata.account_root,
-            total_smt_nodes: metadata.total_smt_nodes,
-            total_accounts: metadata.total_accounts,
-            total_did_states: metadata.total_did_states,
-            chunk_size: metadata.chunk_size,
-            total_chunks: metadata.total_chunks,
-            chain_proof_wire: metadata.chain_proof_wire.clone(),
-        };
-        let stmt = SyncWaveExporter::verify_chain_proof(&preview_meta, pin)
-            .map_err(|e| SyncWaveBootstrapError::Verify(format!("O(1) chain proof: {e}")))?;
-        if stmt.state_root_end != metadata.account_root.as_bytes() {
-            if require_proof {
-                return Err(SyncWaveBootstrapError::Verify(
-                    "chain proof state_root_end does not match the snapshot account root".into(),
-                ));
-            }
-            log::warn!(
-                "SyncWave: chain proof state_root_end != snapshot account_root (not enforced; set SAHYADRI_REQUIRE_CHAIN_PROOF=1 to enforce)"
-            );
-        }
-        info!("SyncWave: O(1) chain proof verified ✓ (steps={}, depth_end={})", stmt.step_count, stmt.depth_end);
-    }
-
     // ─── 3. Download chunks ───
     info!("SyncWave: downloading {} chunks", metadata.total_chunks);
     // Do not preallocate from peer-controlled counts. Grow only after
@@ -359,7 +319,8 @@ pub async fn bootstrap_from_peer(config: SyncWaveBootstrapConfig, consensus: &dy
         total_did_states: metadata.total_did_states,
         chunk_size: metadata.chunk_size,
         total_chunks: metadata.total_chunks,
-        chain_proof_wire: metadata.chain_proof_wire.clone(),
+        // Legacy proof metadata is intentionally ignored by current SyncWave.
+        chain_proof_wire: None,
     };
 
     if all_smt_nodes.len() as u64 != metadata.total_smt_nodes

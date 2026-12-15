@@ -147,7 +147,7 @@ pub enum RpcApiOps {
     /// Get Virtual Chain from Block V2
     GetVirtualChainFromBlockV2 = 152,
     SubmitAccountTransaction,
-    SubmitFlashTransaction,
+    SubmitSalherTransaction,
     SubmitDidCreate,
     SubmitDidUpdate,
     SubmitDidDeactivate,

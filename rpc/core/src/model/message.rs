@@ -3849,34 +3849,34 @@ pub struct SubmitAccountTransactionResponse {
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, BorshSerialize, BorshDeserialize)]
-pub struct SubmitFlashTransactionRequest {
+pub struct SubmitSalherTransactionRequest {
     /// Hex-encoded FLASH_STARK transaction payload. Bytes are the Transaction.payload and start with "FLASH_STARK".
-    pub flash_hex: String,
+    pub salher_hex: String,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, BorshSerialize, BorshDeserialize)]
-pub struct SubmitFlashTransactionResponse {
+pub struct SubmitSalherTransactionResponse {
     pub transaction_id: String,
     pub error: Option<String>,
 }
 
-impl Serializer for SubmitFlashTransactionRequest {
+impl Serializer for SubmitSalherTransactionRequest {
     fn serialize<W: std::io::Write>(&self, writer: &mut W) -> std::io::Result<()> {
         store!(u16, &1, writer)?;
-        store!(String, &self.flash_hex, writer)?;
+        store!(String, &self.salher_hex, writer)?;
         Ok(())
     }
 }
 
-impl Deserializer for SubmitFlashTransactionRequest {
+impl Deserializer for SubmitSalherTransactionRequest {
     fn deserialize<R: std::io::Read>(reader: &mut R) -> std::io::Result<Self> {
         let _version = load!(u16, reader)?;
-        let flash_hex = load!(String, reader)?;
-        Ok(Self { flash_hex })
+        let salher_hex = load!(String, reader)?;
+        Ok(Self { salher_hex })
     }
 }
 
-impl Serializer for SubmitFlashTransactionResponse {
+impl Serializer for SubmitSalherTransactionResponse {
     fn serialize<W: std::io::Write>(&self, writer: &mut W) -> std::io::Result<()> {
         store!(u16, &1, writer)?;
         store!(String, &self.transaction_id, writer)?;
@@ -3885,7 +3885,7 @@ impl Serializer for SubmitFlashTransactionResponse {
     }
 }
 
-impl Deserializer for SubmitFlashTransactionResponse {
+impl Deserializer for SubmitSalherTransactionResponse {
     fn deserialize<R: std::io::Read>(reader: &mut R) -> std::io::Result<Self> {
         let _version = load!(u16, reader)?;
         let transaction_id = load!(String, reader)?;

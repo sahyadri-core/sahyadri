@@ -753,7 +753,7 @@ declare! {
         mnemonic? : string;
         /** Secret key if kind is secretKey */
         secretKey? : string;
-        /** 128 hexadecimal characters encoding a 64-byte SAQAS secret */
+        /** 128 hexadecimal characters encoding a 64-byte SALHER secret */
         signaturelessStarkSecretKey? : string;
         /** Kind of the private key data */
         kind : "mnemonic" | "secretKey" | "signaturelessStarkSecretKey";
@@ -1504,14 +1504,14 @@ try_from!(args: AccountsSendResponse, IAccountsSendResponse, {
 // ---
 
 // ------------------------------------------------------------
-// Signatureless STARK FLASH send
+// SALHER FLASH send
 // ------------------------------------------------------------
 
 declare! {
     IAccountsSendFlashStarkRequest,
     r#"
     /**
-     * Submit a signatureless SAQAS FLASH_STARK transfer.
+     * Submit a signatureless SALHER SALHER_TX transfer.
      *
      * Amount, fee and expiryDaaScore use bigint to preserve u64 values.
      *
@@ -1579,14 +1579,14 @@ try_from!(
 );
 
 // ------------------------------------------------------------
-// Signatureless STARK account balance
+// SALHER account balance
 // ------------------------------------------------------------
 
 declare! {
     IAccountsGetSignaturelessStarkBalanceRequest,
     r#"
     /**
-     * Query node account-store balance for a SAQAS account.
+     * Query node account-store balance for a SALHER account.
      *
      * @category Wallet API
      */

@@ -82,10 +82,10 @@ impl Default for RpcCoreMock {
 
 #[async_trait]
 impl RpcApi for RpcCoreMock {
-    async fn submit_flash_transaction(
+    async fn submit_salher_transaction(
         &self,
-        _request: sahyadri_rpc_core::SubmitFlashTransactionRequest,
-    ) -> sahyadri_rpc_core::RpcResult<sahyadri_rpc_core::SubmitFlashTransactionResponse> {
+        _request: sahyadri_rpc_core::SubmitSalherTransactionRequest,
+    ) -> sahyadri_rpc_core::RpcResult<sahyadri_rpc_core::SubmitSalherTransactionResponse> {
         unimplemented!()
     }
     async fn submit_did_create(
@@ -106,11 +106,11 @@ impl RpcApi for RpcCoreMock {
     ) -> sahyadri_rpc_core::RpcResult<sahyadri_rpc_core::SubmitDidDeactivateResponse> {
         unimplemented!()
     }
-    async fn submit_flash_transaction_call(
+    async fn submit_salher_transaction_call(
         &self,
         _connection: Option<&sahyadri_rpc_core::api::connection::DynRpcConnection>,
-        _request: sahyadri_rpc_core::SubmitFlashTransactionRequest,
-    ) -> sahyadri_rpc_core::RpcResult<sahyadri_rpc_core::SubmitFlashTransactionResponse> {
+        _request: sahyadri_rpc_core::SubmitSalherTransactionRequest,
+    ) -> sahyadri_rpc_core::RpcResult<sahyadri_rpc_core::SubmitSalherTransactionResponse> {
         unimplemented!()
     }
     async fn submit_did_create_call(

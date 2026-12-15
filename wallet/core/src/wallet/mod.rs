@@ -959,7 +959,7 @@ impl Wallet {
         Ok(account)
     }
 
-    /// Create a Signatureless STARK account from its encrypted 64-byte SAQAS secret.
+    /// Create a SALHER account from its encrypted 64-byte SALHER secret.
     pub async fn create_account_signatureless_stark(
         self: &Arc<Wallet>,
         wallet_secret: &Secret,
@@ -978,13 +978,14 @@ impl Wallet {
             .ok_or_else(|| Error::PrivateKeyNotFound(prv_key_data_id))?;
 
         let secret_key = prv_key_data
-            .as_signatureless_stark_secret_key(payment_secret)
-            .map_err(|_| Error::custom("Invalid Signatureless STARK private key"))?
-            .ok_or_else(|| Error::custom("Signatureless STARK secret key is required"))?;
+            .as_salher_master_secret(payment_secret)
+            .map_err(|_| Error::custom("Invalid SALHER private key"))?
+            .ok_or_else(|| Error::custom("SALHER secret key is required"))?;
 
-        // Derive the full 32-byte Poseidon2 account commitment.
-        // No Dilithium public key or conventional signature is generated.
-        let address = sahyadri_plonky3::signatureless_auth::derive_signatureless_address(&*secret_key);
+        let hasher = salher::hash_suite::Shake256Suite;
+        let master_secret = salher::MasterSecret(*secret_key);
+        let identity = salher::epoch::keygen_epoch(&hasher, &master_secret);
+        let address = identity.address;
 
         let prv_key_data_id = prv_key_data.id;
 
@@ -1003,8 +1004,8 @@ impl Wallet {
         Ok(account)
     }
 
-    /// Generate a fresh SAQAS secret and create its Signatureless STARK account.
-    /// Generate a fresh SAQAS secret and create its Signatureless STARK account.
+    /// Generate a fresh SALHER secret and create its SALHER account.
+    /// Generate a fresh SALHER secret and create its SALHER account.
     pub async fn create_generated_signatureless_stark_account(
         self: &Arc<Wallet>,
         wallet_secret: &Secret,
@@ -1018,12 +1019,12 @@ impl Wallet {
         let mut secret_key = Zeroizing::new([0u8; 64]);
         rand::rngs::OsRng.fill_bytes(&mut *secret_key);
 
-        // The existing private-key creation API accepts the SAQAS
+        // The existing private-key creation API accepts the SALHER
         // secret as 128 hexadecimal characters and encrypts it.
         let mut encoded = String::with_capacity(128);
         for byte in secret_key.iter() {
             use std::fmt::Write;
-            write!(&mut encoded, "{:02x}", byte).map_err(|e| Error::custom(format!("SAQAS hex encoding failed: {e}")))?;
+            write!(&mut encoded, "{:02x}", byte).map_err(|e| Error::custom(format!("SALHER hex encoding failed: {e}")))?;
         }
         let encoded = Zeroizing::new(encoded);
 
@@ -1042,10 +1043,10 @@ impl Wallet {
         self.create_account_signatureless_stark(wallet_secret, payment_secret, prv_key_data_id, account_name).await
     }
 
-    /// Create and submit a signatureless FLASH_STARK transaction.
+    /// Create and submit a signatureless SALHER_TX transaction.
     ///
-    /// `account` must be the Signatureless STARK account being spent.
-    /// The SAQAS secret is loaded from that account's encrypted key-data
+    /// `account` must be the SALHER account being spent.
+    /// The SALHER secret is loaded from that account's encrypted key-data
     /// entry, and its derived address is checked against receive_address().
     ///
     /// `expiry_daa_score` is explicit; this method does not invent an
@@ -1060,154 +1061,225 @@ impl Wallet {
         fee: u64,
         expiry_daa_score: u64,
     ) -> Result<String> {
-        use rand::RngCore;
         use sahyadri_addresses::Version;
-        use sahyadri_consensus_core::tx::StarkFlashTransaction;
-        use sahyadri_plonky3::signatureless_auth::{
-            derive_signatureless_address, encode_signatureless_auth_proof, prove_signatureless_auth,
-        };
-        use sahyadri_rpc_core::SubmitFlashTransactionRequest;
+        use sahyadri_consensus_core::tx::SalherTransaction;
+        use salher::hash_suite::{HashSuite, Shake256Suite};
 
-        const FLASH_MIN_FEE_KANA: u64 = 1_000;
+        const MIN_FEE_KANA: u64 = 1_000;
 
         if amount == 0 {
-            return Err(Error::custom("FLASH_STARK amount must be greater than zero"));
+            return Err(Error::custom("SALHER transfer amount must be greater than zero"));
         }
 
-        if fee < FLASH_MIN_FEE_KANA {
-            return Err(Error::custom(format!("FLASH_STARK fee is below the minimum of {FLASH_MIN_FEE_KANA} KANA")));
+        if fee < MIN_FEE_KANA {
+            return Err(Error::custom(format!("SALHER fee is below the minimum of {MIN_FEE_KANA} KANA")));
         }
 
-        amount.checked_add(fee).ok_or_else(|| Error::custom("FLASH_STARK amount plus fee overflows u64"))?;
+        amount.checked_add(fee).ok_or_else(|| Error::custom("SALHER amount plus fee overflows u64"))?;
 
         let current_daa_score = self
             .current_daa_score()
-            .ok_or_else(|| Error::custom("FLASH_STARK requires a connected wallet with a current DAA score"))?;
+            .ok_or_else(|| Error::custom("SALHER transfer requires a connected wallet with a current DAA score"))?;
 
         if expiry_daa_score <= current_daa_score {
             return Err(Error::custom(format!(
-                "FLASH_STARK expiry DAA score {expiry_daa_score} must be greater than current DAA score {current_daa_score}"
+                "SALHER expiry DAA score {expiry_daa_score} must be greater than current DAA score {current_daa_score}"
             )));
         }
 
         let expected_prefix = self.address_prefix()?;
-
-        // Validate the selected sender account.
         let sender_address = account.receive_address()?;
 
         if sender_address.version != Version::SignaturelessStark {
-            return Err(Error::custom("FLASH_STARK sender must be a Signatureless STARK account"));
+            return Err(Error::custom("SALHER sender must be a Signatureless account"));
         }
 
         if sender_address.prefix != expected_prefix {
-            return Err(Error::custom("FLASH_STARK sender address belongs to a different network"));
+            return Err(Error::custom("SALHER sender address belongs to a different network"));
         }
 
         let sender_addr: [u8; 32] = sender_address
             .payload
             .as_slice()
             .try_into()
-            .map_err(|_| Error::custom("FLASH_STARK sender address must contain exactly 32 bytes"))?;
+            .map_err(|_| Error::custom("SALHER sender address must contain exactly 32 bytes"))?;
 
-        // Validate the destination address and network.
         if recipient.version != Version::SignaturelessStark {
-            return Err(Error::custom("FLASH_STARK recipient must use a Signatureless STARK address"));
+            return Err(Error::custom("SALHER recipient must use a Signatureless address"));
         }
 
         if recipient.prefix != expected_prefix {
-            return Err(Error::custom("FLASH_STARK recipient address belongs to a different network"));
+            return Err(Error::custom("SALHER recipient address belongs to a different network"));
         }
 
         let recipient_addr: [u8; 32] = recipient
             .payload
             .as_slice()
             .try_into()
-            .map_err(|_| Error::custom("FLASH_STARK recipient address must contain exactly 32 bytes"))?;
+            .map_err(|_| Error::custom("SALHER recipient address must contain exactly 32 bytes"))?;
 
-        // Load the encrypted SAQAS key attached to this account.
         let prv_key_data_id = account.prv_key_data_id()?.clone();
-
         let prv_key_data = self
             .inner
             .store
             .as_prv_key_data_store()?
             .load_key_data(wallet_secret, &prv_key_data_id)
             .await?
-            .ok_or_else(|| Error::custom("FLASH_STARK private key data was not found"))?;
+            .ok_or_else(|| Error::custom("SALHER private key data was not found"))?;
 
         let secret_key = prv_key_data
-            .as_signatureless_stark_secret_key(payment_secret)
-            .map_err(|e| Error::custom(format!("Unable to decrypt SAQAS secret key: {e:?}")))?
-            .ok_or_else(|| Error::custom("The selected account has no SAQAS secret key"))?;
+            .as_salher_master_secret(payment_secret)
+            .map_err(|e| Error::custom(format!("Unable to decrypt key material: {e:?}")))?
+            .ok_or_else(|| Error::custom("The selected account has no secret key"))?;
 
-        // Prevent using a different SAQAS key with the selected account.
-        let derived_sender_addr = derive_signatureless_address(&*secret_key);
-        if derived_sender_addr != sender_addr {
-            return Err(Error::custom("SAQAS secret key does not match the selected account address"));
+        let hasher = Shake256Suite;
+        let master_secret = salher::MasterSecret(*secret_key);
+
+        let identity = salher::epoch::keygen_epoch(&hasher, &master_secret);
+        if identity.address != sender_addr {
+            return Err(Error::custom("Derived SALHER address does not match the selected account address"));
         }
 
-        // Match the exact network domain used by consensus validation:
-        // params.net.to_prefixed() -> "sahyadri-<network-id>".
         let network_domain = self.network_id()?.to_prefixed();
+        let mut net_id_bytes = [0u8; 4];
+        hasher.xof(b"SALHER_NET_ID", &[network_domain.as_bytes()], &mut net_id_bytes);
+        let net_id = u32::from_le_bytes(net_id_bytes);
 
-        // Create a fresh random salt for this transaction intent.
-        let mut salt = [0u8; 16];
-        let mut rng = rand::rngs::OsRng;
-        rng.try_fill_bytes(&mut salt).map_err(|e| Error::custom(format!("Unable to obtain FLASH_STARK salt randomness: {e:?}")))?;
+        // Fetch live on-chain SALHER ratchet state (salher_index + salher_commitment)
+        let account_proof = self
+            .rpc_api()
+            .get_account_proof(sender_address.clone(), None)
+            .await
+            .map_err(|e| Error::custom(format!("Failed to fetch on-chain SALHER account state: {e}")))?;
 
-        // The proof authorizes tx_hash; auth_proof is intentionally excluded
-        // from that hash, avoiding a circular construction.
-        let mut flash_tx = StarkFlashTransaction {
+        #[cfg_attr(target_arch = "wasm32", allow(unused_variables))]
+        let (onchain_epoch, onchain_root, onchain_used_bitmap): (u64, Option<[u8; 32]>, u64) = match account_proof.proof.state {
+            Some(st) => {
+                let comm = match st.salher_commitment {
+                    Some(hex_str) => {
+                        let bytes: Vec<u8> = sahyadri_utils::hex::FromHex::from_hex(hex_str.as_str())
+                            .map_err(|e| Error::custom(format!("Invalid on-chain salher_commitment hex: {e}")))?;
+                        let arr: [u8; 32] = bytes
+                            .try_into()
+                            .map_err(|_| Error::custom("On-chain salher_commitment must be exactly 32 bytes"))?;
+                        Some(arr)
+                    }
+                    None => None,
+                };
+                (st.salher_index, comm, st.salher_used_bitmap)
+            }
+            None => (0, None, 0),
+        };
+
+        #[cfg(not(target_arch = "wasm32"))]
+        let mut wallet_journal = {
+            const HEX_ADDR: &[u8; 16] = b"0123456789abcdef";
+            let mut addr_hex = String::with_capacity(64);
+            for b in sender_addr {
+                addr_hex.push(HEX_ADDR[(b >> 4) as usize] as char);
+                addr_hex.push(HEX_ADDR[(b & 0x0f) as usize] as char);
+            }
+            let base_dir = std::env::var_os("SAHYADRI_SALHER_JOURNAL_DIR")
+                .map(std::path::PathBuf::from)
+                .or_else(|| std::env::var_os("HOME").map(|h| std::path::PathBuf::from(h).join(".sahyadri").join("salher-journals")))
+                .unwrap_or_else(|| std::env::temp_dir().join("sahyadri-salher-journals"));
+            let journal_dir = base_dir.join(&network_domain);
+            std::fs::create_dir_all(&journal_dir)
+                .map_err(|e| Error::custom(format!("Failed to create SALHER journal directory: {e}")))?;
+            let journal_path = journal_dir.join(format!("{addr_hex}.wal"));
+            let mut journal = salher::journal::WalletJournal::open_or_create(&journal_path, sender_addr)
+                .map_err(|e| Error::custom(format!("Failed to open SALHER WAL journal: {e:?}")))?;
+            journal
+                .reconcile_epoch_with_chain(&hasher, &identity, &master_secret, onchain_epoch, onchain_root.as_ref(), onchain_used_bitmap)
+                .map_err(|e| Error::custom(format!("SALHER WAL chain reconciliation failed: {e:?}")))?;
+            journal
+        };
+
+        #[cfg(not(target_arch = "wasm32"))]
+        let state_index: u64 = wallet_journal.current_index();
+        #[cfg(target_arch = "wasm32")]
+        let state_index: u64 = {
+            let slots = salher::params::EPOCH_SLOTS as u64;
+            let free_mask = (!onchain_used_bitmap) & salher::params::EPOCH_FULL_MASK;
+            let free_slot = free_mask.trailing_zeros() as u64;
+            onchain_epoch * slots + free_slot
+        };
+
+        let mut salher_tx = SalherTransaction {
             version: 1,
             sender_addr,
             recipient: recipient_addr,
             amount,
             fee,
+            state_index,
             expiry_daa_score,
-            salt,
-            auth_proof: Vec::new(),
+            auth_payload: Vec::new(),
         };
 
-        let tx_hash = flash_tx.tx_hash(network_domain.as_bytes());
+        let signing_bytes = salher_tx.signing_bytes(network_domain.as_bytes());
 
-        let proof = prove_signatureless_auth(&*secret_key, &sender_addr, &tx_hash)
-            .map_err(|e| Error::custom(format!("SAQAS proof generation failed: {e:?}")))?;
+        #[cfg(not(target_arch = "wasm32"))]
+        let body_hash: [u8; 32] = {
+            let mut bh = [0u8; 32];
+            hasher.xof(b"SALHER_WAL_BODY", &[&signing_bytes], &mut bh);
+            wallet_journal
+                .reserve_for_signing(state_index, bh)
+                .map_err(|e| Error::custom(format!("SALHER WAL state reservation blocked (prevents two-time state reuse): {e:?}")))?;
+            bh
+        };
 
-        flash_tx.auth_proof = encode_signatureless_auth_proof(&proof)
-            .map_err(|e| Error::custom(format!("Unable to encode canonical SAQAS proof envelope: {e:?}")))?;
+        let slots = salher::params::EPOCH_SLOTS as u64;
+        let epoch = state_index / slots;
+        let slot = (state_index % slots) as u8;
+        let (auth_payload, _) = salher::epoch::authorize_epoch(
+            &hasher,
+            &identity,
+            &master_secret,
+            net_id,
+            salher::params::ActionDomain::PaymentTx,
+            epoch,
+            slot,
+            false,
+            &signing_bytes,
+            50_000,
+        )
+        .map_err(|e| Error::custom(format!("SALHER authorization failed: {e:?}")))?;
 
-        // IMPORTANT:
-        // submit_flash_transaction expects hex(Transaction.payload), not
-        // Borsh/bincode serialization of Transaction and not the old FLASH_V1.
-        let transaction = flash_tx.to_transaction();
+        salher_tx.auth_payload = auth_payload.to_bytes();
+        let transaction = salher_tx.to_transaction();
         let payload = transaction.payload;
 
         const HEX: &[u8; 16] = b"0123456789abcdef";
-        let mut flash_hex = String::with_capacity(payload.len() * 2);
+        let mut salher_hex = String::with_capacity(payload.len() * 2);
 
         for byte in payload.iter().copied() {
-            flash_hex.push(HEX[(byte >> 4) as usize] as char);
-            flash_hex.push(HEX[(byte & 0x0f) as usize] as char);
+            salher_hex.push(HEX[(byte >> 4) as usize] as char);
+            salher_hex.push(HEX[(byte & 0x0f) as usize] as char);
         }
 
         let response = self
             .rpc_api()
-            .submit_flash_transaction(SubmitFlashTransactionRequest { flash_hex })
+            .submit_salher_transaction(sahyadri_rpc_core::SubmitSalherTransactionRequest { salher_hex })
             .await
-            .map_err(|e| Error::custom(format!("FLASH_STARK RPC submission failed: {e}")))?;
+            .map_err(|e| Error::custom(format!("SALHER_TX RPC submission failed: {e}")))?;
 
         if let Some(error) = response.error {
-            return Err(Error::custom(format!("Node rejected FLASH_STARK transaction: {error}")));
+            return Err(Error::custom(format!("Node rejected SALHER_TX transaction: {error}")));
         }
 
         if response.transaction_id.is_empty() {
-            return Err(Error::custom("FLASH_STARK node response did not contain a transaction ID"));
+            return Err(Error::custom("SALHER_TX node response did not contain a transaction ID"));
         }
+
+        #[cfg(not(target_arch = "wasm32"))]
+        wallet_journal
+            .mark_broadcast(state_index, body_hash)
+            .map_err(|e| Error::custom(format!("SALHER WAL mark_broadcast failed: {e:?}")))?;
 
         Ok(response.transaction_id)
     }
 
-    /// Query the node's account-store balance for a Signatureless STARK account.
+    /// Query the node's account-store balance for a SALHER account.
     ///
     /// The regular account scanner and periodic account-balance poller also
     /// use this account's receive_address(). This method provides an explicit

@@ -86,7 +86,7 @@ impl Router {
                 SubmitDidDeactivate,
                 ResolveDid,
                 ResolveDidByAddress,
-                SubmitFlashTransaction,
+                SubmitSalherTransaction,
                 RelaySubscribe,
                 RelaySend,
                 RelayPoll,

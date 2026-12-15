@@ -27,7 +27,6 @@ use crate::model::stores::account_store::{AccountState, AccountStore, DbAccountS
 use crate::model::stores::did_states::{DbDidStatesStore, DidStatesStore, DidStatesStoreReader};
 use crate::model::stores::did_store::DidDocument;
 use crate::model::stores::headers::{DbHeadersStore, HeaderStoreReader};
-use crate::model::stores::proof_roots::{DbProofRootsStore, ProofRootsStoreReader};
 use crate::model::stores::smt_nodes::{DbSmtNodeStore, DbSmtNodeStoreBase, SmtNodeStore, h256_to_hash, hash_to_h256};
 use crate::pipeline::virtual_processor::did_changes::{did_content_hash, did_key_hash};
 
@@ -64,7 +63,6 @@ pub struct SyncWaveExporter {
     pub did_states_store: Arc<DbDidStatesStore>,
     pub account_roots_store: Arc<crate::model::stores::account_roots::DbAccountRootsStore>,
     pub headers_store: Arc<DbHeadersStore>,
-    pub proof_roots_store: Option<Arc<DbProofRootsStore>>,
 }
 
 fn consume_leaf_value(remaining: &mut HashMap<H256, u64>, state_hash: Hash) -> SyncWaveResult<()> {
@@ -97,46 +95,7 @@ impl SyncWaveExporter {
             did_states_store,
             account_roots_store,
             headers_store,
-            proof_roots_store: None,
         }
-    }
-
-    pub fn with_proof_roots_store(mut self, proof_roots_store: Arc<DbProofRootsStore>) -> Self {
-        self.proof_roots_store = Some(proof_roots_store);
-        self
-    }
-
-    /// Verify the optional O(1) `ChainProofWire` attached to `metadata` against a locally pinned
-    /// trusted verifier artifact.
-    pub fn verify_chain_proof(
-        metadata: &SyncWaveMetadata,
-        pinned_verifier_artifact: &[u8],
-    ) -> SyncWaveResult<sahyadri_plonky3::chain_recursion::RecursiveChainStatement> {
-        let bytes = metadata
-            .chain_proof_wire
-            .as_deref()
-            .ok_or_else(|| SyncWaveError::ChainProofInvalid("metadata missing O(1) chain_proof_wire".into()))?;
-        let wire = sahyadri_plonky3::chain_recursion::ChainProofWire::from_bytes(bytes).map_err(SyncWaveError::ChainProofInvalid)?;
-        wire.verify_against_pinned(pinned_verifier_artifact).map_err(SyncWaveError::ChainProofInvalid)?;
-        if Hash::from_bytes(wire.statement.block_hash_end) != metadata.block_hash {
-            return Err(SyncWaveError::ChainProofInvalid("chain proof tip block hash does not match SyncWave metadata".into()));
-        }
-        if wire.statement.depth_start.checked_add(wire.statement.step_count) != Some(wire.statement.depth_end) {
-            return Err(SyncWaveError::ChainProofInvalid("chain proof depth_start + step_count does not equal depth_end".into()));
-        }
-        if wire.statement.order_tag != crate::pipeline::virtual_processor::chain_proof::LINK_ORDER_ASHWA {
-            return Err(SyncWaveError::ChainProofInvalid("chain proof uses the wrong selected-chain order tag".into()));
-        }
-        if wire.statement.block_hash_end != metadata.block_hash.as_bytes() {
-            return Err(SyncWaveError::ChainProofInvalid("chain proof tip block hash does not match SyncWave metadata".into()));
-        }
-        if wire.statement.step_count == 0
-            || wire.statement.depth_end == 0
-            || wire.statement.depth_start.checked_add(wire.statement.step_count) != Some(wire.statement.depth_end)
-        {
-            return Err(SyncWaveError::ChainProofInvalid("chain proof has invalid depth/step_count endpoints".into()));
-        }
-        Ok(wire.statement)
     }
 
     // ─────────────────────────────────────────────────────────────
@@ -190,15 +149,6 @@ impl SyncWaveExporter {
         let chunk_size = DEFAULT_CHUNK_SIZE;
         let total_chunks = ((total_smt_nodes + total_accounts + total_did_states) as u32).div_ceil(chunk_size);
 
-        let chain_proof_wire = match self.proof_roots_store.as_ref() {
-            Some(store) => match store.get(block_hash).map_err(store_err)? {
-                Some(entry) => crate::pipeline::virtual_processor::chain_proof::chain_proof_wire_for_sync_wave(&entry.chain_proof)
-                    .map_err(SyncWaveError::ChainProofInvalid)?,
-                None => None,
-            },
-            None => None,
-        };
-
         let metadata = SyncWaveMetadata {
             block_hash,
             block_height: header.blue_score,
@@ -208,7 +158,8 @@ impl SyncWaveExporter {
             total_did_states,
             chunk_size,
             total_chunks,
-            chain_proof_wire,
+            // Legacy proof field remains empty for wire compatibility.
+            chain_proof_wire: None,
         };
 
         let smt_nodes: Vec<(H256, SyncWaveNode)> = nodes.into_iter().collect();
@@ -455,6 +406,9 @@ fn from_sync_state(s: &SyncWaveState) -> AccountState {
             .iter()
             .map(|f| FlashEntry { flash_id: f.flash_id, expiry_daa_score: f.expiry_daa_score, block_hash: Hash::default() })
             .collect(),
+        salher_index: 0,
+        salher_commitment: None,
+        salher_used_bitmap: 0,
     }
 }
 
@@ -506,7 +460,7 @@ mod tests {
 
         for i in 0..num_leaves {
             // Real AccountState → real content-hash → real SMT leaf value.
-            let state = AccountState { balance: (i as u64) + 1, recent_flashes: vec![] };
+            let state = AccountState { balance: (i as u64) + 1, recent_flashes: vec![], salher_index: 0, salher_commitment: None, salher_used_bitmap: 0 };
             let state_hash = state.content_hash();
             let value: H256 = state_hash.as_bytes();
 
@@ -644,110 +598,5 @@ mod tests {
         );
     }
 
-    #[test]
-    fn test_sync_wave_o1_chain_proof_wire_pinned_verification() {
-        use crate::pipeline::virtual_processor::chain_proof::produce_o1_chain_proof_wire_with_preimages;
-        use sahyadri_plonky3::chain_recursion::block_hash_from_header_preimage;
 
-        // Canonical-layout preimage: block hash is derived from it, never invented.
-        fn preimage(seed: u8, parents: &[[u8; 32]]) -> Vec<u8> {
-            let s = [seed; 32];
-            let mut b = Vec::new();
-            b.extend_from_slice(&1u16.to_le_bytes());
-            b.extend_from_slice(&(u64::from(!parents.is_empty())).to_le_bytes());
-            if !parents.is_empty() {
-                b.extend_from_slice(&(parents.len() as u64).to_le_bytes());
-                for p in parents {
-                    b.extend_from_slice(p);
-                }
-            }
-            for _ in 0..3 {
-                b.extend_from_slice(&s);
-            }
-            b.extend_from_slice(&7u64.to_le_bytes());
-            b.extend_from_slice(&0x1d00ffffu32.to_le_bytes());
-            b.extend_from_slice(&9u64.to_le_bytes());
-            b.extend_from_slice(&11u64.to_le_bytes());
-            b.extend_from_slice(&13u64.to_le_bytes());
-            b.extend_from_slice(&0u64.to_le_bytes());
-            b.extend_from_slice(&s);
-            b
-        }
-        let p1 = preimage(0x11, &[]);
-        let h1 = block_hash_from_header_preimage(&p1);
-        let p2 = preimage(0x22, &[h1]);
-        let h2 = block_hash_from_header_preimage(&p2);
-        let b1 = Hash::from_bytes(h1);
-        let b2 = Hash::from_bytes(h2);
-        let t_prove = std::time::Instant::now();
-        let (wire_bytes, pin, end_link, end_depth) =
-            produce_o1_chain_proof_wire_with_preimages(&[(1u8, b1, Vec::new(), p1), (1u8, b2, Vec::new(), p2)])
-                .expect("produce_o1_chain_proof_wire_with_preimages");
-        eprintln!(
-            "[o1-bench] prove_secs={:.2} wire_bytes={} pin_bytes={}",
-            t_prove.elapsed().as_secs_f64(),
-            wire_bytes.len(),
-            pin.len()
-        );
-        assert_eq!(end_depth, 2);
-        let archive_wire =
-            sahyadri_plonky3::chain_recursion::ChainProofWire::from_bytes(&wire_bytes).expect("decode chain wire for local archive");
-        let archive = sahyadri_plonky3::chain_recursion::ChainProofArchive {
-            format_version: 1,
-            wire: archive_wire,
-            verifier_artifact: pin.clone(),
-        };
-        let archive_bytes = archive.to_bytes().expect("serialize local archive");
-        assert_eq!(
-            crate::pipeline::virtual_processor::chain_proof::chain_proof_wire_for_sync_wave(&archive_bytes)
-                .expect("convert local archive to peer wire"),
-            Some(wire_bytes.clone()),
-        );
-        assert_eq!(
-            crate::pipeline::virtual_processor::chain_proof::chain_proof_wire_for_sync_wave(b"legacy blob")
-                .expect("legacy blob is not an O1 archive"),
-            None,
-        );
-
-        let meta = SyncWaveMetadata {
-            block_hash: b2,
-            block_height: 2,
-            account_root: Hash::default(),
-            total_smt_nodes: 0,
-            total_accounts: 0,
-            total_did_states: 0,
-            chunk_size: 2048,
-            total_chunks: 0,
-            chain_proof_wire: Some(wire_bytes.clone()),
-        };
-
-        // 1. Valid pin succeeds and matches statement
-        let t_ver = std::time::Instant::now();
-        let stmt = SyncWaveExporter::verify_chain_proof(&meta, &pin).expect("valid pin should pass");
-        eprintln!("[o1-bench] verify_first_ms={:.2}", t_ver.elapsed().as_secs_f64() * 1000.0);
-        let t_v5 = std::time::Instant::now();
-        for _ in 0..5 {
-            SyncWaveExporter::verify_chain_proof(&meta, &pin).expect("repeat verify");
-        }
-        eprintln!("[o1-bench] verify_avg5_ms={:.2}", t_v5.elapsed().as_secs_f64() * 1000.0 / 5.0);
-        assert_eq!(stmt.step_count, 2);
-        assert_eq!(stmt.depth_end, 2);
-        assert_eq!(stmt.link_end, end_link);
-        assert_eq!(stmt.block_hash_end, b2.as_bytes());
-
-        // 2. Wrong pin must fail
-        let mut wrong_pin = pin.clone();
-        wrong_pin[0] ^= 0xff;
-        assert!(SyncWaveExporter::verify_chain_proof(&meta, &wrong_pin).is_err());
-
-        // 3. Tampered proof bytes must fail
-        let mut tampered_wire = wire_bytes;
-        let last = tampered_wire.len() - 1;
-        tampered_wire[last] ^= 0x55;
-        let bad_meta = SyncWaveMetadata { chain_proof_wire: Some(tampered_wire), ..meta.clone() };
-        assert!(SyncWaveExporter::verify_chain_proof(&bad_meta, &pin).is_err());
-
-        let wrong_tip_meta = SyncWaveMetadata { block_hash: b1, ..meta };
-        assert!(SyncWaveExporter::verify_chain_proof(&wrong_tip_meta, &pin).is_err());
-    }
 }

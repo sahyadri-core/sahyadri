@@ -31,19 +31,13 @@ pub trait RpcApi: Sync + Send + AnySync {
     ) -> RpcResult<SubmitAccountTransactionResponse>;
 
     ///
-    async fn submit_flash_transaction(&self, request: SubmitFlashTransactionRequest) -> RpcResult<SubmitFlashTransactionResponse>;
+    async fn submit_salher_transaction(&self, request: SubmitSalherTransactionRequest) -> RpcResult<SubmitSalherTransactionResponse>;
 
     async fn get_account_proof(&self, address: RpcAddress, block_hash: Option<RpcHash>) -> RpcResult<GetAccountProofResponse> {
         self.get_account_proof_call(None, GetAccountProofRequest { address, block_hash }).await
     }
 
-    /// Get the chain proof for a specific block.
-    ///
-    /// Experimental (Path B, honest-prover; the node generates these only with
-    /// SAHYADRI_PROOF_WORKER=1). Returns the hash-linked chain proof entry for the block,
-    /// if this node produced one. It does NOT yet prove validity of every block from genesis:
-    /// in-circuit recursive verification of ancestors (Path A) is in progress.
-    /// Returns `proof_pending: true` if generation is async and not yet complete.
+    /// Legacy chain-proof RPC retained for wire compatibility. Current nodes return no proof.
     async fn get_chain_proof(&self, block_hash: sahyadri_hashes::Hash) -> RpcResult<GetChainProofResponse> {
         self.get_chain_proof_call(None, GetChainProofRequest::new(block_hash)).await
     }
@@ -54,10 +48,7 @@ pub trait RpcApi: Sync + Send + AnySync {
         Ok(self.get_sync_wave_metadata_call(None, GetSyncWaveMetadataRequest::new(block_hash)).await?.metadata)
     }
 
-    /// Return the aggregated root STARK proof for a block (experimental, honest-prover; opt-in).
-    ///
-    /// Proofs are produced asynchronously after block commit (~30s for N=8).
-    /// A freshly committed block may return `None`; callers should retry.
+    /// Legacy block-proof RPC retained for compatibility. Current nodes return no proof.
     async fn get_block_proof(&self, block_hash: RpcHash) -> RpcResult<GetBlockProofResponse> {
         self.get_block_proof_call(None, GetBlockProofRequest::new(block_hash)).await
     }
@@ -96,11 +87,11 @@ pub trait RpcApi: Sync + Send + AnySync {
         request: GetChainProofRequest,
     ) -> RpcResult<GetChainProofResponse>;
 
-    async fn submit_flash_transaction_call(
+    async fn submit_salher_transaction_call(
         &self,
         connection: Option<&DynRpcConnection>,
-        request: SubmitFlashTransactionRequest,
-    ) -> RpcResult<SubmitFlashTransactionResponse>;
+        request: SubmitSalherTransactionRequest,
+    ) -> RpcResult<SubmitSalherTransactionResponse>;
 
     async fn submit_did_create(&self, request: SubmitDidCreateRequest) -> RpcResult<SubmitDidCreateResponse>;
 
