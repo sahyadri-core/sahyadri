@@ -219,17 +219,39 @@ impl PrvKeyDataPayload {
         }
     }
 
-    /// Return the SAQAS secret represented by this key-data payload.
+    /// Return the SALHER secret represented by this key-data payload.
     ///
-    /// Existing raw 64-byte SAQAS keys are returned unchanged.
-    /// A BIP39 mnemonic derives its account-zero SAQAS key using the
+    /// Existing raw 64-byte SALHER keys are returned unchanged.
+    /// A BIP39 mnemonic derives its account-zero SALHER key using the
     /// optional BIP39 payment passphrase.
+    pub fn derive_salher_master_secret(&self, bip39_passphrase: Option<&str>) -> Result<Option<Zeroizing<[u8; 32]>>> {
+        match &self.prv_key_variant {
+            PrvKeyDataVariant::SignaturelessStarkSecretKey(_) => {
+                let Some(decoded) = self.as_signatureless_stark_secret_key()? else {
+                    return Ok(None);
+                };
+                use sha3::{Digest, Sha3_256};
+                let mut h = Sha3_256::new();
+                h.update(b"SAHYADRI_SALHER_KEY_DERIVE");
+                h.update(decoded.as_slice());
+                let out: [u8; 32] = h.finalize().into();
+                Ok(Some(Zeroizing::new(out)))
+            }
+            PrvKeyDataVariant::Mnemonic(mnemonic) => {
+                let secret_key = crate::shamir_backup::derive_salher_secret_from_mnemonic(mnemonic, bip39_passphrase)
+                    .map_err(|error| Error::custom(format!("SALHER mnemonic derivation failed: {error}")))?;
+                Ok(Some(secret_key))
+            }
+            _ => Ok(None),
+        }
+    }
+
     pub fn derive_signatureless_stark_secret_key(&self, bip39_passphrase: Option<&str>) -> Result<Option<Zeroizing<[u8; 64]>>> {
         match &self.prv_key_variant {
             PrvKeyDataVariant::SignaturelessStarkSecretKey(_) => self.as_signatureless_stark_secret_key(),
             PrvKeyDataVariant::Mnemonic(mnemonic) => {
-                let secret_key = crate::shamir_backup::derive_saqas_secret_from_mnemonic(mnemonic, bip39_passphrase)
-                    .map_err(|error| Error::custom(format!("SAQAS mnemonic derivation failed: {error}")))?;
+                let secret_key = crate::shamir_backup::derive_salher_account_key_from_mnemonic(mnemonic, bip39_passphrase)
+                    .map_err(|error| Error::custom(format!("SALHER mnemonic derivation failed: {error}")))?;
 
                 Ok(Some(secret_key))
             }
@@ -314,6 +336,12 @@ impl PrvKeyData {
     pub fn as_secret_key(&self, payment_secret: Option<&Secret>) -> Result<Option<sahyadri_bip32::DilithiumSeed>> {
         let payload = self.payload.decrypt(payment_secret)?;
         payload.as_secret_key()
+    }
+
+    pub fn as_salher_master_secret(&self, payment_secret: Option<&Secret>) -> Result<Option<Zeroizing<[u8; 32]>>> {
+        let payload = self.payload.decrypt(payment_secret)?;
+        let bip39_passphrase = payment_secret.map(|secret| std::str::from_utf8(secret.as_ref())).transpose()?;
+        payload.derive_salher_master_secret(bip39_passphrase)
     }
 
     pub fn as_signatureless_stark_secret_key(&self, payment_secret: Option<&Secret>) -> Result<Option<Zeroizing<[u8; 64]>>> {
@@ -451,10 +479,10 @@ mod tests {
 
         let payload = PrvKeyDataPayload::try_new_with_mnemonic(mnemonic)?;
 
-        let derived = payload.derive_signatureless_stark_secret_key(Some("TREZOR"))?.expect("mnemonic should derive an SAQAS key");
+        let derived = payload.derive_signatureless_stark_secret_key(Some("TREZOR"))?.expect("mnemonic should derive an SALHER key");
 
         let direct =
-            crate::shamir_backup::derive_saqas_secret_from_mnemonic(phrase, Some("TREZOR")).expect("direct derivation should succeed");
+            crate::shamir_backup::derive_salher_account_key_from_mnemonic(phrase, Some("TREZOR")).expect("direct derivation should succeed");
 
         assert_eq!(&derived[..], &direct[..]);
 
