@@ -11,7 +11,8 @@ use sahyadri_consensus::{
         block_transactions::BlockTransactionsStoreReader,
         headers::HeaderStoreReader,
         relations::RelationsStoreReader,
-        sahyadri_consensus::{KType, SahyadriConsensusStoreReader},
+        ashwa_metrics::AshwaMetricsStoreReader,
+        ashwa_ordered_mergeset::AshwaOrderedMergesetStoreReader,
     },
     params::{DEVNET_PARAMS, ForkActivation, NETWORK_DELAY_BOUND, OverrideParams, Params, SIMNET_PARAMS},
 };
@@ -365,7 +366,7 @@ fn apply_args_to_consensus_params(args: &Args, params: &mut Params) {
     } else {
         let max_delay = args.delay.max(NETWORK_DELAY_BOUND as f64);
         let k = u64::max(calculate_sahyadri_consensus_k(2.0 * max_delay * args.bps, 0.05), params.sahyadri_consensus_k() as u64);
-        let k = u64::min(k, KType::MAX as u64) as KType; // Clamp to KType::MAX
+        let k = u64::min(k, u16::MAX as u64) as u16; // Clamp to KType::MAX
         params.sahyadri_consensus_k = k;
         params.mergeset_size_limit = k as u64 * 10;
         params.max_block_parents = u8::max((0.66 * k as f64) as u8, 10);
@@ -495,20 +496,34 @@ pub(crate) fn topologically_ordered_hashes(src_consensus: &Consensus, genesis_ha
     vec
 }
 
-fn print_stats(src_consensus: &Consensus, hashes: &[Hash], delay: f64, bps: f64, k: KType) -> usize {
-    let blues_mean =
-        hashes.iter().map(|&h| src_consensus.sahyadri_consensus_store.get_data(h).unwrap().mergeset_blues.len()).sum::<usize>() as f64
-            / hashes.len() as f64;
-    let reds_mean =
-        hashes.iter().map(|&h| src_consensus.sahyadri_consensus_store.get_data(h).unwrap().mergeset_reds.len()).sum::<usize>() as f64
-            / hashes.len() as f64;
-    let parents_mean = hashes.iter().map(|&h| src_consensus.headers_store.get_header(h).unwrap().direct_parents().len()).sum::<usize>()
-        as f64
-        / hashes.len() as f64;
-    let num_txs = hashes.iter().map(|&h| src_consensus.block_transactions_store.get(h).unwrap().len()).sum::<usize>();
+fn print_stats(src_consensus: &Consensus, hashes: &[Hash], delay: f64, bps: f64, k: u16) -> usize {
+    let dag_score_mean = hashes
+        .iter()
+        .map(|&h| src_consensus.ashwa_metrics_store.get_metrics(h).unwrap().dag_score)
+        .sum::<u64>() as f64 / hashes.len() as f64;
+
+    let ordered_mergeset_mean = hashes
+        .iter()
+        .map(|&h| src_consensus.ashwa_ordered_mergeset_store.get_ordered_mergeset(h).unwrap().len())
+        .sum::<usize>() as f64 / hashes.len() as f64;
+
+    let parents_mean = hashes
+        .iter()
+        .map(|&h| src_consensus.headers_store.get_header(h).unwrap().direct_parents().len())
+        .sum::<usize>() as f64 / hashes.len() as f64;
+
+    let num_txs = hashes
+        .iter()
+        .map(|&h| src_consensus.block_transactions_store.get(h).unwrap().len())
+        .sum::<usize>();
+
     let txs_mean = num_txs as f64 / hashes.len() as f64;
-    info!("[DELAY={delay}, BPS={bps}, SAHYADRI_CONSENSUS K={k}]");
-    info!("[Average stats of generated DAG] blues: {blues_mean}, reds: {reds_mean}, parents: {parents_mean}, txs: {txs_mean}");
+
+    info!("[DELAY={delay}, BPS={bps}, ASHWA K={k}]");
+    info!(
+        "[Average stats of generated DAG] dag_score: {dag_score_mean}, ordered_mergeset: {ordered_mergeset_mean}, parents: {parents_mean}, txs: {txs_mean}"
+    );
+
     num_txs
 }
 
