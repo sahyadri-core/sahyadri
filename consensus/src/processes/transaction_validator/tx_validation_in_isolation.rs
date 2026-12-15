@@ -89,7 +89,7 @@ impl TransactionValidator {
             //
             // FLASH_V1 continues through verify_account_tx_signature (which
             // bypasses it). DID ops are already handled above this block.
-            if !(tx.payload.len() >= 8 && &tx.payload[..8] == b"FLASH_V1") {
+            if !(tx.payload.len() >= 9 && &tx.payload[..9] == b"SALHER_TX") && !(tx.payload.len() >= 8 && &tx.payload[..8] == b"FLASH_V1") {
                 return Err(TxRuleError::Message(
                     "Account transactions disabled: use FLASH_V1 (flash tx) or \
                      DCRT/DUPD/DDEC (DID ops). The legacy nonce-based \
@@ -243,7 +243,7 @@ fn check_did_output_value_ranges(tx: &Transaction) -> TxResult<()> {
 /// consensus store lookup is needed. This prevents invalid-signature DID
 /// ops from being relayed and mined, saving CPU on double verification.
 fn verify_did_create_signature(tx: &Transaction) -> TxResult<()> {
-    use crate::pipeline::virtual_processor::did_changes::{DidOp, did_stark_challenge_hash, parse_did_op, verify_did_stark_proof};
+    use crate::pipeline::virtual_processor::did_changes::{DidOp, did_stark_challenge_hash, parse_did_op, salher_did_net_id, verify_did_salher_epoch_proof};
     use sahyadri_addresses::{Address, Version};
 
     let op = parse_did_op(&tx.payload, 0).ok_or_else(|| TxRuleError::Message("DCRT_STARK payload parse failed".to_string()))?;
@@ -264,8 +264,9 @@ fn verify_did_create_signature(tx: &Transaction) -> TxResult<()> {
                 .try_into()
                 .map_err(|_| TxRuleError::Message("DCRT_STARK address payload must be 32 bytes".to_string()))?;
             let challenge = did_stark_challenge_hash("did:create", &did, &csm_address, &document, 1, timestamp);
-            if !verify_did_stark_proof(&sender_addr, &challenge, &auth_proof) {
-                return Err(TxRuleError::Message("DCRT_STARK STARK proof verification failed".to_string()));
+            let net_id = salher_did_net_id(addr.prefix);
+            if verify_did_salher_epoch_proof(net_id, &sender_addr, &salher::epoch::AccountEpochState::genesis(), &challenge, &auth_proof).is_none() {
+                return Err(TxRuleError::Message("DCRT SALHER proof verification failed".to_string()));
             }
             Ok(())
         }
@@ -317,12 +318,11 @@ fn verify_account_tx_signature(tx: &Transaction) -> TxResult<()> {
     if tx.payload.len() >= 8 && &tx.payload[..8] == b"FLASH_V1" {
         return Err(TxRuleError::Message("Legacy Dilithium FLASH_V1 is deactivated; use signatureless FLASH_STARK".into()));
     }
-    if tx.payload.len() >= 11 && &tx.payload[..11] == b"FLASH_STARK" {
-        // Flash txs: isolation has no account-store access, so signature,
-        // expiry, replay, and balance checks are deferred to
-        // validate_flash_batch (mempool + block-verify paths). audit
-        // requires those checks to be enforced — they are, at both gates.
+    if tx.payload.len() >= 9 && &tx.payload[..9] == b"SALHER_TX" {
         return Ok(());
+    }
+    if tx.payload.len() >= 11 && &tx.payload[..11] == b"FLASH_STARK" {
+        return Err(TxRuleError::Message("Legacy FLASH_STARK is deactivated; use SALHER_TX".into()));
     }
     // ──────────────────────────────────
 
