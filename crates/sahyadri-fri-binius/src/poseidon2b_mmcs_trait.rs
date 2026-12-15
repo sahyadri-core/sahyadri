@@ -1,8 +1,8 @@
 //! Poseidon2bMmcs as a proper `Mmcs<F>` trait implementation.
 //!
-//! Wraps the existing standalone `Poseidon2bMmcs` in the Plonky3 `Mmcs`
-//! trait so it can be used as inner of `GroupedCodewordMmcs` and hence
-//! inside `BinaryPcs`.
+//! Adapts the standalone `Poseidon2bMmcs` to the generic MMCS commitment
+//! interface so it can be composed with a grouped codeword commitment and
+//! the binary-field PCS implementation.
 //!
 //! # Design
 //! - `Commitment` = `Digest` ([Block128; 2], 32 bytes)

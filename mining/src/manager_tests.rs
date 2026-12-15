@@ -323,6 +323,7 @@ mod tests {
     /// will cause or not the transaction(s) double spending in the mempool to be replaced/removed,
     /// depending on varying factors.
     #[test]
+    #[ignore = "Legacy UTXO RBF fixture; Sahyadri uses account-model MempoolAccountSet"]
     fn test_replace_by_fee_in_mempool() {
         const BASE_FEE: u64 = DEFAULT_MINIMUM_RELAY_TRANSACTION_FEE;
 

@@ -3,6 +3,10 @@ use super::{
     errors::{TxResult, TxRuleError},
 };
 use crate::model::stores::account_store::AccountStoreReader;
+<<<<<<< Updated upstream
+=======
+use sahyadri_consensus_core::tx::{FlashTransaction, SalherTransaction};
+>>>>>>> Stashed changes
 use sahyadri_consensus_core::tx::{ScriptPublicKey, VerifiableTransaction};
 use sahyadri_dilithium::{DilithiumKeyPair, DilithiumSignature, PUBKEY_SIZE, SAHYADRI_MODE, SIG_SIZE};
 use sahyadri_consensus_core::tx::FlashTransaction;
@@ -140,11 +144,173 @@ impl TransactionValidator {
     /// 3. Replay (bounded `recent_flashes` lookup)
     /// 4. Signature (ML-DSA-65 — CPU heavy)
     /// 5. Balance (state read + compare)
+<<<<<<< Updated upstream
     pub fn validate_flash_transaction(
         &self,
         tx: &FlashTransaction,
         current_daa_score: u64,
     ) -> TxResult<()> {
+=======
+    /// Validate a pure signatureless StarkFlashTransaction.
+    /// Check order (cheap -> expensive):
+    /// 1. Expiry DAA score
+    /// 2. Minimum fee
+    /// 3. Non-empty STARK auth proof
+    /// 4. Account lookup & bounded replay window
+    /// 5. Balance sufficiency
+    /// 6. Plonky3 STARK preimage & tx-binding verification (last)
+
+    fn salher_net_id(&self) -> u32 {
+        use salher::hash_suite::{HashSuite, Shake256Suite};
+        let mut out = [0u8; 4];
+        Shake256Suite.xof(b"SALHER_NET_ID", &[self.stark_flash_network_domain.as_bytes()], &mut out);
+        u32::from_le_bytes(out)
+    }
+
+    pub fn validate_salher_transaction(&self, tx: &SalherTransaction, current_daa_score: u64) -> TxResult<()> {
+        if current_daa_score > tx.expiry_daa_score {
+            return Err(TxRuleError::Message(format!(
+                "SalherTx expired: current_daa={} > expiry={}",
+                current_daa_score, tx.expiry_daa_score
+            )));
+        }
+
+        const MIN_FEE_KANA: u64 = 1000;
+        if tx.fee < MIN_FEE_KANA {
+            return Err(TxRuleError::ZeroFee);
+        }
+
+        if tx.auth_payload.is_empty() {
+            return Err(TxRuleError::Message("SalherTx missing SALHER authorization payload".into()));
+        }
+
+        let sender_spk = crate::pipeline::virtual_processor::salher_tx::stark_addr_to_spk(&tx.sender_addr);
+        let account_state = self.account_store.get(&sender_spk).map_err(|_| TxRuleError::Unknown)?;
+
+        let slots = salher::params::EPOCH_SLOTS as u64;
+        let epoch = tx.state_index / slots;
+        let slot = (tx.state_index % slots) as u8;
+        if epoch != account_state.salher_index {
+            return Err(TxRuleError::Message(format!(
+                "SalherTx epoch mismatch: tx_epoch={}, expected_epoch={}",
+                epoch, account_state.salher_index
+            )));
+        }
+        if (account_state.salher_used_bitmap & (1u64 << slot)) != 0 {
+            return Err(TxRuleError::Message(format!(
+                "SalherTx slot already used: epoch={}, slot={}",
+                epoch, slot
+            )));
+        }
+
+        let total_required = tx.amount.checked_add(tx.fee).ok_or(TxRuleError::InputAmountOverflow)?;
+        if account_state.balance < total_required {
+            return Err(TxRuleError::SpendTooHigh(tx.amount, account_state.balance));
+        }
+
+        let payload = salher::epoch::SalherEpochPayload::from_bytes(&tx.auth_payload, epoch == 0)
+            .map_err(|e| TxRuleError::Message(format!("SalherTx invalid epoch payload encoding: {:?}", e)))?;
+        if payload.epoch != epoch || payload.slot != slot {
+            return Err(TxRuleError::Message("SalherTx payload (epoch, slot) does not match state_index".into()));
+        }
+
+        let epoch_state = salher::epoch::AccountEpochState {
+            epoch: account_state.salher_index,
+            epoch_root: account_state.salher_commitment,
+            used_bitmap: account_state.salher_used_bitmap,
+        };
+        let signing_bytes = tx.signing_bytes(self.stark_flash_network_domain.as_bytes());
+        salher::epoch::verify_epoch(
+            &salher::hash_suite::Shake256Suite,
+            self.salher_net_id(),
+            salher::params::ActionDomain::PaymentTx,
+            &tx.sender_addr,
+            &epoch_state,
+            &signing_bytes,
+            &payload,
+        )
+        .map_err(|e| TxRuleError::Message(format!("SalherTx epoch verification FAILED: {:?}", e)))?;
+
+        Ok(())
+    }
+
+    pub fn filter_salher_deterministic(
+        &self,
+        txs: &[SalherTransaction],
+        block_daa_score: u64,
+    ) -> TxResult<Vec<SalherTransaction>> {
+        use std::collections::HashMap;
+
+        if txs.is_empty() {
+            return Ok(Vec::new());
+        }
+
+        const MIN_FEE_KANA: u64 = 1000;
+        let net_id = self.salher_net_id();
+        let hasher = salher::hash_suite::Shake256Suite;
+        let slots = salher::params::EPOCH_SLOTS as u64;
+        let mut ratchet: HashMap<[u8; 32], salher::epoch::AccountEpochState> = HashMap::new();
+        let mut eligible = Vec::with_capacity(txs.len());
+
+        for tx in txs {
+            if block_daa_score > tx.expiry_daa_score {
+                continue;
+            }
+            if tx.fee < MIN_FEE_KANA {
+                return Err(TxRuleError::ZeroFee);
+            }
+            if tx.auth_payload.is_empty() {
+                return Err(TxRuleError::Message("SalherTx missing SALHER authorization payload".into()));
+            }
+
+            let cur_state = match ratchet.get(&tx.sender_addr) {
+                Some(state) => *state,
+                None => {
+                    let spk = crate::pipeline::virtual_processor::salher_tx::stark_addr_to_spk(&tx.sender_addr);
+                    let st = self.account_store.get(&spk).map_err(|_| TxRuleError::Unknown)?;
+                    let entry = salher::epoch::AccountEpochState {
+                        epoch: st.salher_index,
+                        epoch_root: st.salher_commitment,
+                        used_bitmap: st.salher_used_bitmap,
+                    };
+                    ratchet.insert(tx.sender_addr, entry);
+                    entry
+                }
+            };
+
+            let epoch = tx.state_index / slots;
+            let slot = (tx.state_index % slots) as u8;
+            if epoch != cur_state.epoch || (cur_state.used_bitmap & (1u64 << slot)) != 0 {
+                continue;
+            }
+
+            let payload = salher::epoch::SalherEpochPayload::from_bytes(&tx.auth_payload, epoch == 0)
+                .map_err(|e| TxRuleError::Message(format!("SalherTx invalid epoch payload encoding: {:?}", e)))?;
+            if payload.epoch != epoch || payload.slot != slot {
+                return Err(TxRuleError::Message("SalherTx payload (epoch, slot) mismatch".into()));
+            }
+
+            let signing_bytes = tx.signing_bytes(self.stark_flash_network_domain.as_bytes());
+            let next_state = salher::epoch::verify_epoch(
+                &hasher,
+                net_id,
+                salher::params::ActionDomain::PaymentTx,
+                &tx.sender_addr,
+                &cur_state,
+                &signing_bytes,
+                &payload,
+            )
+            .map_err(|e| TxRuleError::Message(format!("SalherTx epoch verification FAILED: {:?}", e)))?;
+
+            ratchet.insert(tx.sender_addr, next_state);
+            eligible.push(tx.clone());
+        }
+
+        Ok(eligible)
+    }
+
+    pub fn validate_flash_transaction(&self, tx: &FlashTransaction, current_daa_score: u64) -> TxResult<()> {
+>>>>>>> Stashed changes
         // ── 1. Expiry (cheapest) ──
         if current_daa_score > tx.expiry_daa_score {
             return Err(TxRuleError::Message(format!(

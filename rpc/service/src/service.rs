@@ -466,16 +466,23 @@ impl RpcCoreService {
         }
     }
 
-    async fn submit_flash_transaction_call(
+    async fn submit_salher_transaction_call(
         &self,
-        request: SubmitFlashTransactionRequest,
-    ) -> RpcResult<SubmitFlashTransactionResponse> {
+        request: SubmitSalherTransactionRequest,
+    ) -> RpcResult<SubmitSalherTransactionResponse> {
         // 1. Decode hex → bytes
+<<<<<<< Updated upstream
         let mut flash_bytes = vec![0u8; request.flash_hex.len() / 2];
         hex_decode(request.flash_hex.as_bytes(), &mut flash_bytes)
             .map_err(|_| RpcError::General("Invalid flash tx hex".into()))?;
 
         // 2. Wrap in Transaction envelope (FLASH_V1 payload lives inside)
+=======
+        let mut flash_bytes = vec![0u8; request.salher_hex.len() / 2];
+        hex_decode(request.salher_hex.as_bytes(), &mut flash_bytes).map_err(|_| RpcError::General("Invalid SALHER tx hex".into()))?;
+
+        // 2. Wrap the exact SALHER_TX payload bytes in a Transaction envelope.
+>>>>>>> Stashed changes
         let tx = sahyadri_consensus_core::tx::Transaction::new(
             0,
             vec![],
@@ -486,9 +493,16 @@ impl RpcCoreService {
             flash_bytes,
         );
 
+<<<<<<< Updated upstream
         // 3. Sanity: must decode as FlashTransaction
         let _flash_tx = sahyadri_consensus_core::tx::FlashTransaction::from_transaction(&tx)
             .ok_or_else(|| RpcError::General("Invalid FLASH_V1 payload".into()))?;
+=======
+        // 3. Enforce SALHER_TX payload format (legacy FLASH_V1 and FLASH_STARK rejected)
+        if sahyadri_consensus_core::tx::SalherTransaction::from_transaction(&tx).is_none() {
+            return Err(RpcError::General("Invalid or legacy payload: node only accepts SALHER_TX".into()));
+        }
+>>>>>>> Stashed changes
 
         let tx_id = tx.id();
 
@@ -500,8 +514,8 @@ impl RpcCoreService {
             .validate_and_insert_transaction(&session, tx, Priority::High, Orphan::Forbidden, RbfPolicy::Forbidden)
             .await
         {
-            Ok(_) => Ok(SubmitFlashTransactionResponse { transaction_id: tx_id.to_string(), error: None }),
-            Err(e) => Ok(SubmitFlashTransactionResponse { transaction_id: tx_id.to_string(), error: Some(e.to_string()) }),
+            Ok(_) => Ok(SubmitSalherTransactionResponse { transaction_id: tx_id.to_string(), error: None }),
+            Err(e) => Ok(SubmitSalherTransactionResponse { transaction_id: tx_id.to_string(), error: Some(e.to_string()) }),
         }
     }
 
@@ -597,6 +611,71 @@ impl RpcCoreService {
         // Parse sender address → real P2PKH script (mempool requires standard form)
         let sender_address = sahyadri_addresses::Address::try_from(request.sender.as_str())
             .map_err(|_| RpcError::General("Invalid sender address".into()))?;
+<<<<<<< Updated upstream
+=======
+        if sender_address.version != sahyadri_addresses::Version::SignaturelessStark {
+            return Ok(SubmitDidCreateResponse {
+                transaction_id: String::new(),
+                error: Some("Sender must be a Version::SignaturelessStark address".into()),
+            });
+        }
+        let sender_addr32: [u8; 32] = sender_address
+            .payload
+            .as_slice()
+            .try_into()
+            .map_err(|_| RpcError::General("Signatureless address payload must be 32 bytes".into()))?;
+
+        let challenge =
+            did_stark_challenge_bytes("did:create", &request.did, &request.sender, &request.document, 1, request.timestamp);
+        let sender_prefix = sahyadri_addresses::Address::try_from(request.sender.as_str())
+            .map(|a| a.prefix.to_string())
+            .unwrap_or_else(|_| "csm".to_string());
+        let mut net_id_bytes = [0u8; 4];
+        <salher::hash_suite::Shake256Suite as salher::hash_suite::HashSuite>::xof(
+            &salher::hash_suite::Shake256Suite,
+            b"SALHER_NET_ID",
+            &[sender_prefix.as_bytes()],
+            &mut net_id_bytes,
+        );
+        let net_id = u32::from_le_bytes(net_id_bytes);
+        let Ok(payload) = salher::epoch::SalherEpochPayload::from_bytes(&proof_bytes, true) else {
+            return Ok(SubmitDidCreateResponse {
+                transaction_id: String::new(),
+                error: Some("Malformed SALHER epoch payload".into()),
+            });
+        };
+        let genesis = salher::epoch::AccountEpochState::genesis();
+        if salher::epoch::verify_epoch(
+            &salher::hash_suite::Shake256Suite,
+            net_id,
+            salher::params::ActionDomain::DidUpdate,
+            &sender_addr32,
+            &genesis,
+            &challenge,
+            &payload,
+        )
+        .is_err()
+        {
+            return Ok(SubmitDidCreateResponse {
+                transaction_id: String::new(),
+                error: Some("SALHER proof verification failed — DID create rejected".into()),
+            });
+        }
+
+        let mut payload = Vec::new();
+        payload.extend_from_slice(b"DCRT_STARK");
+        let put_str = |out: &mut Vec<u8>, s: &str| {
+            out.extend_from_slice(&(s.len() as u32).to_le_bytes());
+            out.extend_from_slice(s.as_bytes());
+        };
+        put_str(&mut payload, &request.did);
+        put_str(&mut payload, &request.sender);
+        put_str(&mut payload, &request.document);
+        payload.extend_from_slice(&request.timestamp.to_le_bytes());
+        payload.extend_from_slice(&(proof_bytes.len() as u32).to_le_bytes());
+        payload.extend_from_slice(&proof_bytes);
+
+>>>>>>> Stashed changes
         let sender_spk = sahyadri_txscript::pay_to_address_script(&sender_address);
 
         // Create transaction
@@ -1216,20 +1295,25 @@ NOTE: This error usually indicates an RPC conversion error between the node and 
         self.submit_account_transaction(request).await
     }
 
+<<<<<<< Updated upstream
 
     async fn submit_flash_transaction(
         &self,
         request: SubmitFlashTransactionRequest,
     ) -> RpcResult<SubmitFlashTransactionResponse> {
         self.submit_flash_transaction_call(request).await
+=======
+    async fn submit_salher_transaction(&self, request: SubmitSalherTransactionRequest) -> RpcResult<SubmitSalherTransactionResponse> {
+        self.submit_salher_transaction_call(request).await
+>>>>>>> Stashed changes
     }
 
-    async fn submit_flash_transaction_call(
+    async fn submit_salher_transaction_call(
         &self,
         _connection: Option<&DynRpcConnection>,
-        request: SubmitFlashTransactionRequest,
-    ) -> RpcResult<SubmitFlashTransactionResponse> {
-        self.submit_flash_transaction(request).await
+        request: SubmitSalherTransactionRequest,
+    ) -> RpcResult<SubmitSalherTransactionResponse> {
+        self.submit_salher_transaction(request).await
     }
 
     async fn submit_did_create_call(
@@ -2446,8 +2530,13 @@ impl AsyncService for RpcCoreService {
 }
 
 impl RpcCoreService {
+<<<<<<< Updated upstream
     /// Verifies that the caller owns the given DID by checking an ML-DSA-65
     /// signature against the DID document's registered public key.
+=======
+    /// Verifies DID ownership with a canonical SALHER authorization payload
+    /// bound to the DID identifier and relay timestamp challenge.
+>>>>>>> Stashed changes
     fn verify_did_proof(&self, did: &str, proof: &[u8], timestamp: u64) -> bool {
         if proof.is_empty() {
             return false;
@@ -2466,14 +2555,23 @@ impl RpcCoreService {
             Some(d) if d.active => d,
             _ => return false,
         };
+<<<<<<< Updated upstream
         // Decode the public key from hex.
         let hex_str = doc.public_key.as_bytes();
         if hex_str.len() % 2 != 0 {
+=======
+        // Verify the SALHER Web5 relay authorization against doc.csm_address.
+        let Ok(addr) = sahyadri_addresses::Address::try_from(doc.csm_address.as_str()) else {
+            return false;
+        };
+        if addr.version != sahyadri_addresses::Version::SignaturelessStark {
+>>>>>>> Stashed changes
             return false;
         }
         let mut pubkey_bytes = vec![0u8; hex_str.len() / 2];
         if faster_hex::hex_decode(hex_str, &mut pubkey_bytes).is_err() {
             return false;
+<<<<<<< Updated upstream
         }
         // Build the signed message: did_bytes || timestamp_le_bytes.
         let mut msg = Vec::with_capacity(did.len() + 8);
@@ -2483,6 +2581,36 @@ impl RpcCoreService {
         use sahyadri_dilithium::{DilithiumKeyPair, DilithiumSignature, SAHYADRI_MODE};
         let sig = DilithiumSignature::from_slice(proof);
         DilithiumKeyPair::verify(&pubkey_bytes, &sig, &msg, b"sahyadri-relay", SAHYADRI_MODE)
+=======
+        };
+        let mut h = <sha3::Sha3_256 as sha3::Digest>::new();
+        sha3::Digest::update(&mut h, b"SAHYADRI_RELAY_AUTH_V1");
+        sha3::Digest::update(&mut h, did.as_bytes());
+        sha3::Digest::update(&mut h, &timestamp.to_le_bytes());
+        let challenge: [u8; 32] = sha3::Digest::finalize(h).into();
+        let mut net_id_bytes = [0u8; 4];
+        <salher::hash_suite::Shake256Suite as salher::hash_suite::HashSuite>::xof(
+            &salher::hash_suite::Shake256Suite,
+            b"SALHER_NET_ID",
+            &[b"csm"],
+            &mut net_id_bytes,
+        );
+        let net_id = u32::from_le_bytes(net_id_bytes);
+        let Ok(payload) = salher::epoch::SalherEpochPayload::from_bytes(proof, true) else {
+            return false;
+        };
+        let genesis = salher::epoch::AccountEpochState::genesis();
+        salher::epoch::verify_epoch(
+            &salher::hash_suite::Shake256Suite,
+            net_id,
+            salher::params::ActionDomain::DidUpdate,
+            &sender_addr32,
+            &genesis,
+            &challenge,
+            &payload,
+        )
+        .is_ok()
+>>>>>>> Stashed changes
     }
 
 }

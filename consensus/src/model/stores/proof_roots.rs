@@ -1,9 +1,7 @@
-//! Per-block recursively-aggregated root STARK proofs, keyed by block hash.
+//! Legacy per-block proof records, keyed by block hash.
 //!
-//! Analogous to `account_roots.rs`: stores an opaque byte blob (the serialized
-//! `RecursionOutput` root proof) alongside lightweight metadata. Root proofs
-//! are auxiliary — they do not affect consensus rules — and are served to
-//! light clients via RPC.
+//! The store remains available to read and prune records written by older nodes.
+//! Current nodes do not generate or verify proof payloads through this store.
 
 use rocksdb::WriteBatch;
 use sahyadri_database::prelude::{BatchDbWriter, CachePolicy, CachedDbAccess, DirectDbWriter, StoreResult};
@@ -12,6 +10,11 @@ use sahyadri_hashes::Hash;
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 
+<<<<<<< Updated upstream
+=======
+/// Persisted legacy proof metadata. Fields are retained to preserve decoding of
+/// existing database records; new nodes do not create proof entries.
+>>>>>>> Stashed changes
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct ProofRootEntry {
     pub proof: Vec<u8>,
@@ -27,7 +30,11 @@ pub struct ProofRootEntry {
     pub nearest_checkpoint: Option<Hash>,
     #[serde(default)]
     pub proof_pending: bool,
+<<<<<<< Updated upstream
 }/// Metadata + serialized proof stored per block.
+=======
+}
+>>>>>>> Stashed changes
 
 pub trait ProofRootsStoreReader {
     fn get(&self, block_hash: Hash) -> StoreResult<Option<ProofRootEntry>>;
@@ -54,15 +61,19 @@ impl DbProofRootsStore {
     pub fn new(db: Arc<sahyadri_database::prelude::DB>, cache_size: u64) -> Self {
         Self {
             db: db.clone(),
+<<<<<<< Updated upstream
             access: CachedDbAccess::new(
                 db,
                 CachePolicy::Count(cache_size as usize),
                 DatabaseStorePrefixes::ProofRoots.into(),
             ),
+=======
+            access: CachedDbAccess::new(db, CachePolicy::Count(cache_size as usize), DatabaseStorePrefixes::ProofRoots.into()),
+>>>>>>> Stashed changes
         }
     }
 
-    /// SAHYADRI GC: iterate all block hashes with a stored proof.
+    /// Iterate block hashes with a legacy proof record.
     pub fn iter_block_hashes(&self) -> impl Iterator<Item = Hash> + '_ {
         self.access.iterator().filter_map(|res| {
             res.ok().and_then(|(k, _v)| {
@@ -75,21 +86,31 @@ impl DbProofRootsStore {
         })
     }
 
-    /// Synchronously persist a single proof root, bypassing a batch.
+    /// Persist a legacy proof record. Kept for database compatibility only.
     pub fn insert_sync(&self, block_hash: Hash, entry: &ProofRootEntry) -> StoreResult<()> {
         let bytes = bincode::serialize(entry)
             .expect("proof_roots: bincode serialize infallible");
         self.access.write(DirectDbWriter::new(&self.db), block_hash, bytes)
     }
 
+<<<<<<< Updated upstream
     /// SAHYADRI GC: batch-delete proofs for pruned blocks.
+=======
+    /// Batch-delete legacy proof records for pruned blocks.
+>>>>>>> Stashed changes
     pub fn delete_many_sync(&self, block_hashes: &[Hash]) -> StoreResult<()> {
         if block_hashes.is_empty() {
             return Ok(());
         }
+<<<<<<< Updated upstream
         let mut batch = rocksdb::WriteBatch::default();
         for h in block_hashes {
             self.access.delete(BatchDbWriter::new(&mut batch), *h)?;
+=======
+        let mut batch = WriteBatch::default();
+        for block_hash in block_hashes {
+            self.access.delete(BatchDbWriter::new(&mut batch), *block_hash)?;
+>>>>>>> Stashed changes
         }
         self.db.write(batch)?;
         Ok(())
@@ -105,7 +126,7 @@ impl ProofRootsStoreReader for DbProofRootsStore {
                 Ok(Some(entry))
             }
             Err(sahyadri_database::prelude::StoreError::KeyNotFound(_)) => Ok(None),
-            Err(e) => Err(e),
+            Err(error) => Err(error),
         }
     }
 
@@ -136,13 +157,16 @@ mod tests {
     use super::*;
     use sahyadri_database::create_temp_db;
     use sahyadri_database::prelude::ConnBuilder;
+<<<<<<< Updated upstream
     use sahyadri_hashes::Hash;
 
     /// Full DB roundtrip: insert, read, has, overwrite, batch, delete.
     /// Uses a real temp RocksDB — auto-deleted on lifetime drop.
+=======
+
+>>>>>>> Stashed changes
     #[test]
     fn test_proof_roots_store_real_db() {
-        // Temp DB — auto-cleanup on `_lifetime` drop
         let (_lifetime, db) = create_temp_db!(ConnBuilder::default().with_files_limit(10));
         let store = DbProofRootsStore::new(db.clone(), 1024);
 
@@ -158,24 +182,17 @@ mod tests {
             nearest_checkpoint: None,
         };
 
-        // ── 1. Insert ───────────────────────────────────────
         store.insert_sync(block_hash, &entry).expect("insert");
-
-        // ── 2. Read back ────────────────────────────────────
         let read = store.get(block_hash).expect("get").expect("some");
         assert_eq!(read.proof, vec![1, 2, 3, 4, 5]);
         assert_eq!(read.blue_score, 12345);
         assert_eq!(read.aggregated_count, 8);
-
-        // ── 3. has() ────────────────────────────────────────
         assert!(store.has(block_hash).expect("has"));
 
-        // ── 4. Non-existent key returns None ────────────────
         let other = Hash::from_bytes([8u8; 32]);
         assert!(store.get(other).expect("get").is_none());
         assert!(!store.has(other).expect("has"));
 
-        // ── 5. Overwrite ────────────────────────────────────
         let updated = ProofRootEntry {
             proof: vec![9, 9, 9],
             blue_score: 99999,
@@ -192,20 +209,17 @@ mod tests {
         assert_eq!(read2.blue_score, 99999);
         assert_eq!(read2.aggregated_count, 16);
 
-        // ── 6. Batch insert path ────────────────────────────
-        let mut batch = rocksdb::WriteBatch::default();
+        let mut batch = WriteBatch::default();
         let batch_hash = Hash::from_bytes([10u8; 32]);
         store.insert_batch(&mut batch, batch_hash, &entry).expect("batch insert");
         db.write(batch).expect("db write");
         assert!(store.has(batch_hash).expect("has batch"));
 
-        // ── 7. Delete batch path ────────────────────────────
-        let mut del_batch = rocksdb::WriteBatch::default();
+        let mut del_batch = WriteBatch::default();
         store.delete_batch(&mut del_batch, batch_hash).expect("delete");
         db.write(del_batch).expect("db write delete");
         assert!(!store.has(batch_hash).expect("has after delete"));
 
-        println!("proof_roots_store real DB roundtrip OK");
-        // `_lifetime` drop = temp DB auto-deleted
+        println!("legacy proof_roots_store DB roundtrip OK");
     }
 }

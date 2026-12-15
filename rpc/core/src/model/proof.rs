@@ -38,6 +38,12 @@ pub enum RpcAccountProofTerminal {
 pub struct RpcAccountProofState {
     pub balance: u64,
     pub recent_flashes: Vec<RpcAccountProofFlashEntry>,
+    #[serde(default)]
+    pub salher_index: u64,
+    #[serde(default)]
+    pub salher_commitment: Option<String>,
+    #[serde(default)]
+    pub salher_used_bitmap: u64,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, BorshSerialize, BorshDeserialize)]
@@ -75,6 +81,9 @@ impl From<AccountProof> for RpcAccountProof {
                         expiry_daa_score: f.expiry_daa_score,
                     })
                     .collect(),
+                salher_index: s.salher_index,
+                salher_commitment: s.salher_commitment.map(|c| hex(&c)),
+                salher_used_bitmap: s.salher_used_bitmap,
             }),
             state_hash: hex(&p.state_hash),
         }

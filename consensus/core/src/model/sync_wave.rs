@@ -36,6 +36,12 @@ pub struct SyncWaveMetadata {
     pub chunk_size: u32,
     /// Total number of chunks.
     pub total_chunks: u32,
+<<<<<<< Updated upstream
+=======
+    /// Reserved legacy proof field retained for wire compatibility. Current nodes ignore it.
+    #[serde(default)]
+    pub chain_proof_wire: Option<Vec<u8>>,
+>>>>>>> Stashed changes
 }
 
 /// A single SMT node in the snapshot. Mirrors `sahyadri_smt::Node`.

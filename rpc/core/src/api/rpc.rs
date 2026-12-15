@@ -33,10 +33,14 @@ pub trait RpcApi: Sync + Send + AnySync {
     ) -> RpcResult<SubmitAccountTransactionResponse>;
 
     ///
+<<<<<<< Updated upstream
     async fn submit_flash_transaction(
         &self,
         request: SubmitFlashTransactionRequest,
     ) -> RpcResult<SubmitFlashTransactionResponse>;
+=======
+    async fn submit_salher_transaction(&self, request: SubmitSalherTransactionRequest) -> RpcResult<SubmitSalherTransactionResponse>;
+>>>>>>> Stashed changes
 
     async fn get_account_proof(
         &self,
@@ -46,6 +50,7 @@ pub trait RpcApi: Sync + Send + AnySync {
         self.get_account_proof_call(None, GetAccountProofRequest { address, block_hash }).await
     }
 
+<<<<<<< Updated upstream
     /// Get the chain proof for a specific block.
     ///
     /// The chain proof attests to the validity of every block
@@ -58,6 +63,11 @@ pub trait RpcApi: Sync + Send + AnySync {
     ) -> RpcResult<GetChainProofResponse> {
         self.get_chain_proof_call(None, GetChainProofRequest::new(block_hash))
             .await
+=======
+    /// Legacy chain-proof RPC retained for wire compatibility. Current nodes return no proof.
+    async fn get_chain_proof(&self, block_hash: sahyadri_hashes::Hash) -> RpcResult<GetChainProofResponse> {
+        self.get_chain_proof_call(None, GetChainProofRequest::new(block_hash)).await
+>>>>>>> Stashed changes
     }
 
     // ─── SyncWave: bulk state transfer for fast bootstrap ───
@@ -72,6 +82,7 @@ pub trait RpcApi: Sync + Send + AnySync {
             .metadata)
     }
 
+<<<<<<< Updated upstream
     /// Return the recursively-aggregated root STARK proof for a block.
     ///
     /// Proofs are produced asynchronously after block commit (~30s for N=8).
@@ -80,6 +91,10 @@ pub trait RpcApi: Sync + Send + AnySync {
         &self,
         block_hash: RpcHash,
     ) -> RpcResult<GetBlockProofResponse> {
+=======
+    /// Legacy block-proof RPC retained for compatibility. Current nodes return no proof.
+    async fn get_block_proof(&self, block_hash: RpcHash) -> RpcResult<GetBlockProofResponse> {
+>>>>>>> Stashed changes
         self.get_block_proof_call(None, GetBlockProofRequest::new(block_hash)).await
     }
 
@@ -125,11 +140,11 @@ pub trait RpcApi: Sync + Send + AnySync {
         request: GetChainProofRequest,
     ) -> RpcResult<GetChainProofResponse>;
 
-    async fn submit_flash_transaction_call(
+    async fn submit_salher_transaction_call(
         &self,
         connection: Option<&DynRpcConnection>,
-        request: SubmitFlashTransactionRequest,
-    ) -> RpcResult<SubmitFlashTransactionResponse>;
+        request: SubmitSalherTransactionRequest,
+    ) -> RpcResult<SubmitSalherTransactionResponse>;
 
     async fn submit_did_create(
         &self,

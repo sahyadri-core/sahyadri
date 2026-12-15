@@ -19,14 +19,24 @@ pub struct FlashEntry {
 pub struct AccountState {
     pub balance: u64,
     pub recent_flashes: Vec<FlashEntry>,
+    #[serde(default)]
+    pub salher_index: u64,
+    #[serde(default)]
+    pub salher_commitment: Option<[u8; 32]>,
+    #[serde(default)]
+    pub salher_used_bitmap: u64,
 }
 
 impl AccountState {
     pub fn new(balance: u64) -> Self {
+<<<<<<< Updated upstream
         Self {
             balance,
             recent_flashes: Vec::new(),
         }
+=======
+        Self { balance, recent_flashes: Vec::new(), salher_index: 0, salher_commitment: None, salher_used_bitmap: 0 }
+>>>>>>> Stashed changes
     }
 
     /// Canonical byte encoding — deterministic, order-independent for flashes.
@@ -41,6 +51,15 @@ impl AccountState {
             out.extend_from_slice(&f.flash_id.as_bytes());
             out.extend_from_slice(&f.expiry_daa_score.to_le_bytes());
         }
+        out.extend_from_slice(&self.salher_index.to_le_bytes());
+        match &self.salher_commitment {
+            Some(comm) => {
+                out.push(1);
+                out.extend_from_slice(comm);
+            }
+            None => out.push(0),
+        }
+        out.extend_from_slice(&self.salher_used_bitmap.to_le_bytes());
         out
     }
 
@@ -55,7 +74,7 @@ impl AccountState {
 
     /// Empty state must be absent from the SMT, not a zero-leaf.
     pub fn is_empty(&self) -> bool {
-        self.balance == 0 && self.recent_flashes.is_empty()
+        self.balance == 0 && self.recent_flashes.is_empty() && self.salher_index == 0 && self.salher_commitment.is_none() && self.salher_used_bitmap == 0
     }
 }
 
@@ -63,7 +82,7 @@ impl AccountState {
 impl MemSizeEstimator for AccountState {
     fn estimate_mem_bytes(&self) -> usize {
         // 16 bytes base + 40 bytes per recent_flash entry
-        16 + self.recent_flashes.len() * 40
+        64 + self.recent_flashes.len() * 40
     }
 }
 

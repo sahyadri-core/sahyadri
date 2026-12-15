@@ -65,7 +65,14 @@ impl RpcCoreMock {
 
 #[async_trait]
 impl RpcApi for RpcCoreMock {
+<<<<<<< Updated upstream
     async fn submit_flash_transaction(&self, _request: sahyadri_rpc_core::SubmitFlashTransactionRequest) -> sahyadri_rpc_core::RpcResult<sahyadri_rpc_core::SubmitFlashTransactionResponse> {
+=======
+    async fn submit_salher_transaction(
+        &self,
+        _request: sahyadri_rpc_core::SubmitSalherTransactionRequest,
+    ) -> sahyadri_rpc_core::RpcResult<sahyadri_rpc_core::SubmitSalherTransactionResponse> {
+>>>>>>> Stashed changes
         unimplemented!()
     }
     async fn submit_did_create(&self, _request: sahyadri_rpc_core::SubmitDidCreateRequest) -> sahyadri_rpc_core::RpcResult<sahyadri_rpc_core::SubmitDidCreateResponse> {
@@ -77,7 +84,15 @@ impl RpcApi for RpcCoreMock {
     async fn submit_did_deactivate(&self, _request: sahyadri_rpc_core::SubmitDidDeactivateRequest) -> sahyadri_rpc_core::RpcResult<sahyadri_rpc_core::SubmitDidDeactivateResponse> {
         unimplemented!()
     }
+<<<<<<< Updated upstream
     async fn submit_flash_transaction_call(&self, _connection: Option<&sahyadri_rpc_core::api::connection::DynRpcConnection>, _request: sahyadri_rpc_core::SubmitFlashTransactionRequest) -> sahyadri_rpc_core::RpcResult<sahyadri_rpc_core::SubmitFlashTransactionResponse> {
+=======
+    async fn submit_salher_transaction_call(
+        &self,
+        _connection: Option<&sahyadri_rpc_core::api::connection::DynRpcConnection>,
+        _request: sahyadri_rpc_core::SubmitSalherTransactionRequest,
+    ) -> sahyadri_rpc_core::RpcResult<sahyadri_rpc_core::SubmitSalherTransactionResponse> {
+>>>>>>> Stashed changes
         unimplemented!()
     }
     async fn submit_did_create_call(&self, _connection: Option<&sahyadri_rpc_core::api::connection::DynRpcConnection>, _request: sahyadri_rpc_core::SubmitDidCreateRequest) -> sahyadri_rpc_core::RpcResult<sahyadri_rpc_core::SubmitDidCreateResponse> {

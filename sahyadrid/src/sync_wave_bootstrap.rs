@@ -214,10 +214,15 @@ pub async fn bootstrap_from_peer(
             }
         }
 
+<<<<<<< Updated upstream
         log::info!(
             "SyncWave: checkpoint header hash and account root authenticated ✓ (block={})",
             expected_hash
         );
+=======
+        authenticated_checkpoint_header = Some(checkpoint_header);
+        log::info!("SyncWave: checkpoint header hash and account root authenticated ✓ (block={})", expected_hash);
+>>>>>>> Stashed changes
     }
 
     // ─── 3. Download chunks ───
@@ -356,6 +361,11 @@ pub async fn bootstrap_from_peer(
         total_did_states: metadata.total_did_states,
         chunk_size: metadata.chunk_size,
         total_chunks: metadata.total_chunks,
+<<<<<<< Updated upstream
+=======
+        // Legacy proof metadata is intentionally ignored by current SyncWave.
+        chain_proof_wire: None,
+>>>>>>> Stashed changes
     };
 
     if all_smt_nodes.len() as u64 != metadata.total_smt_nodes

@@ -4,7 +4,6 @@ use sahyadri_addresses::Prefix;
 use sahyadri_consensus_core::network::NetworkType;
 use sahyadri_dilithium::{PUBKEY_SIZE, SIG_SIZE};
 use crate::model::stores::did_states::{DbDidStatesStore, DidStatesStore};
-use crate::model::stores::proof_roots::ProofRootsStoreReader;
 use crate::{
     consensus::{
         services::{
@@ -57,7 +56,13 @@ use crate::{
         window::WindowManager,
     },
 };
+<<<<<<< Updated upstream
 use once_cell::unsync::Lazy;
+=======
+use sahyadri_addresses::Prefix;
+use sahyadri_consensus_core::{blockhash::ORIGIN, network::NetworkType};
+use sahyadri_dilithium::SIG_SIZE;
+>>>>>>> Stashed changes
 // ═══════════════════════════════════════════════════════
 // PARALLEL VERIFICATION (Rayon + AVX2 for High TPS)
 // ═══════════════════════════════════════════════════════
@@ -169,7 +174,6 @@ pub struct VirtualStateProcessor {
     pub(super) account_roots_store: Arc<DbAccountRootsStore>,
     pub(super) account_states_store: Arc<DbAccountStatesStore>,
     pub(super) did_states_store: Arc<DbDidStatesStore>,
-    pub(super) proof_queue: crossbeam_channel::Sender<Hash>,
     pub(super) pruning_meta_stores: Arc<RwLock<PruningMetaStores>>,
 
     /// The "last known good" virtual state. To be used by any logic which does not want to wait
@@ -222,6 +226,7 @@ impl VirtualStateProcessor {
         mining_rules: Arc<MiningRules>,
         enable_flash_tx: bool,
     ) -> Self {
+<<<<<<< Updated upstream
         // ── Proof worker: bounded queue + single dedicated thread ────
         // Ensures 1 BPS block production does not spawn 1 thread per
         // second (which would pile up ~30 threads in 30s).
@@ -253,6 +258,17 @@ impl VirtualStateProcessor {
                 .expect("spawn sahyadri-proof-worker");
         }
         Self {
+=======
+        let env_usize =
+            |name: &str, default: usize| std::env::var(name).ok().and_then(|value| value.parse::<usize>().ok()).unwrap_or(default);
+        let ashwa_shadow_runner = AshwaShadowRunner::new_with_cache_budget(
+            ORIGIN,
+            env_usize("SAHYADRI_ASHWA_SHADOW_MAX_BLOCKS", 20_000),
+            env_usize("SAHYADRI_ASHWA_SHADOW_MAX_PARENT_EDGES", 100_000),
+            env_usize("SAHYADRI_ASHWA_ORDER_CACHE_BYTES", 64 * 1024 * 1024),
+        );
+        let processor = Self {
+>>>>>>> Stashed changes
             receiver,
             pruning_sender,
             pruning_receiver,
@@ -288,7 +304,6 @@ impl VirtualStateProcessor {
             account_roots_store: storage.account_roots_store.clone(),
             account_states_store: storage.account_states_store.clone(),
             did_states_store: storage.did_states_store.clone(),
-            proof_queue: proof_queue_tx,
             pruning_meta_stores: storage.pruning_meta_stores.clone(),
             lkg_virtual_state: storage.lkg_virtual_state.clone(),
 
@@ -605,6 +620,7 @@ impl VirtualStateProcessor {
         self.db.write(batch).unwrap();
         // Calling the drops explicitly after the batch is written in order to avoid possible errors.
         drop(write_guard);
+<<<<<<< Updated upstream
         self.schedule_root_proof_generation(current);
     }
 
@@ -621,6 +637,8 @@ impl VirtualStateProcessor {
                 "SAHYADRI: proof queue full, dropping block {block_hash}: {e:?}"
             );
         }
+=======
+>>>>>>> Stashed changes
     }
 
     fn calculate_and_commit_virtual_state(
@@ -697,6 +715,32 @@ impl VirtualStateProcessor {
                         log::error!("SAHYADRI: Failed to apply account diff: {:?}", e);
                         continue;
                     }
+<<<<<<< Updated upstream
+=======
+
+                    let txs = self
+                        .block_transactions_store
+                        .get(block)
+                        .map_err(|error| format!("projected ancestry transaction body unavailable for {block}: {error:?}"))?;
+
+                    let coinbase_tx =
+                        txs.first().ok_or_else(|| format!("projected ancestry block {block} has no coinbase transaction"))?;
+
+                    let coinbase = self
+                        .coinbase_manager
+                        .deserialize_coinbase_payload(&coinbase_tx.payload)
+                        .map_err(|error| format!("projected ancestry coinbase decode failed for {block}: {error:?}"))?;
+
+                    touched.insert(coinbase.miner_data.script_public_key.clone());
+
+                    for tx in txs.iter().skip(1) {
+                        if let Some(flash) = sahyadri_consensus_core::tx::FlashTransaction::from_transaction(tx) {
+                            touched.insert(crate::pipeline::virtual_processor::salher_tx::flash_pubkey_to_spk(&flash.pubkey));
+
+                            touched.insert(crate::pipeline::virtual_processor::salher_tx::hash20_to_p2pkh_spk(&flash.recipient));
+                        }
+                    }
+>>>>>>> Stashed changes
                 }
         }
         let mut virtual_write = RwLockUpgradableReadGuard::upgrade(virtual_read);
@@ -836,10 +880,22 @@ impl VirtualStateProcessor {
                     let flash_txs = match self.validated_flash_for_block(&raw_flash, daa) {
                         Ok(flash_txs) => flash_txs,
                         Err(e) => {
+<<<<<<< Updated upstream
                             log::error!(
                                 "SAHYADRI: commit aborted; FlashTx validation failed for {}: {:?}",
                                 hash, e
                             );
+=======
+                            log::error!("SAHYADRI: commit aborted; FlashTx validation failed for {}: {:?}", hash, e);
+                            return;
+                        }
+                    };
+                    let raw_salher = crate::pipeline::virtual_processor::account_changes::extract_salher_txs(&txs);
+                    let salher_txs = match self.validated_salher_for_block(&raw_salher, daa) {
+                        Ok(stx) => stx,
+                        Err(e) => {
+                            log::error!("SAHYADRI: commit aborted; SalherTx validation failed for {}: {:?}", hash, e);
+>>>>>>> Stashed changes
                             return;
                         }
                     };
@@ -866,6 +922,7 @@ let did_verify = |pk: &[u8], sig: &[u8], msg: &[u8]| -> bool {
     result
 };
 
+<<<<<<< Updated upstream
 match crate::pipeline::virtual_processor::account_changes::compute_block_account_changes(
     parent_root,
     &mut overlay,
@@ -906,6 +963,48 @@ match crate::pipeline::virtual_processor::account_changes::compute_block_account
                     );
                     return;
                 }
+=======
+                    match crate::pipeline::virtual_processor::account_changes::compute_block_account_changes_with_salher(
+                        parent_root,
+                        &mut overlay,
+                        &*self.account_states_store,
+                        &flash_txs,
+                        &salher_txs,
+                        &rewards,
+                        daa,
+                        fee_sinks.as_ref(),
+                    ) {
+                        Ok((accounts_root, changes)) => {
+                            match crate::pipeline::virtual_processor::did_changes::compute_block_did_changes(
+                                accounts_root,
+                                &mut overlay,
+                                &*self.did_states_store,
+                                &did_ops,
+                                daa,
+                                self.network_prefix,
+                                &did_verify,
+                            ) {
+                                Ok((final_root, did_docs)) => {
+                                    // Defence in depth: the commit replay must reproduce the exact
+                                    // account commitment accepted by block verification.
+                                    let header = match self.headers_store.get_header(hash) {
+                                        Ok(header) => header,
+                                        Err(e) => {
+                                            log::error!("SAHYADRI: commit aborted; block header unavailable for {}: {:?}", hash, e);
+                                            return;
+                                        }
+                                    };
+                                    let calculated_commitment = sahyadri_hashes::Hash::from_bytes(final_root);
+                                    if calculated_commitment != header.account_commitment {
+                                        log::error!(
+                                            "SAHYADRI: commit aborted; account commitment mismatch for {}: header={:?}, calculated={:?}",
+                                            hash,
+                                            header.account_commitment,
+                                            calculated_commitment
+                                        );
+                                        return;
+                                    }
+>>>>>>> Stashed changes
 
                 let pending_nodes: Vec<_> = overlay.into_pending().collect();
                 if let Err(e) = self.smt_nodes_store.insert_sync_many(pending_nodes) {
@@ -1536,12 +1635,37 @@ match crate::pipeline::virtual_processor::account_changes::compute_block_account
 
         // Both builder and verifier now process the same canonical order.
         actual_flash_txs.sort_by_key(|tx| tx.flash_id());
+<<<<<<< Updated upstream
         let accounts_root_h256 = loop {
             match crate::pipeline::virtual_processor::account_changes::compute_block_account_changes(
+=======
+
+        let mut template_salher_txs = crate::pipeline::virtual_processor::account_changes::extract_salher_txs(&txs);
+        template_salher_txs.sort_by_key(|tx| (tx.sender_addr, tx.state_index, tx.salher_id()));
+        let actual_salher_txs = self
+            .transaction_validator
+            .filter_salher_deterministic(&template_salher_txs, virtual_state.daa_score)
+            .unwrap_or_default();
+        let accepted_salher_ids: std::collections::HashSet<_> = actual_salher_txs.iter().map(|tx| tx.salher_id()).collect();
+        txs.retain(|tx| {
+            if let Some(stx) = sahyadri_consensus_core::tx::SalherTransaction::from_transaction(tx) {
+                accepted_salher_ids.contains(&stx.salher_id())
+            } else {
+                true
+            }
+        });
+
+        let accounts_root_h256 = loop {
+            match crate::pipeline::virtual_processor::account_changes::compute_block_account_changes_with_salher(
+>>>>>>> Stashed changes
                 parent_root,
                 &mut smt_overlay,
                 &*self.account_states_store,
                 &actual_flash_txs,
+<<<<<<< Updated upstream
+=======
+                &actual_salher_txs,
+>>>>>>> Stashed changes
                 &template_rewards,
                 virtual_state.daa_score,
                 fee_sinks.as_ref(),
@@ -1849,6 +1973,7 @@ match crate::pipeline::virtual_processor::account_changes::compute_block_account
         self.thread_pool.install(op)
     }
 }
+<<<<<<< Updated upstream
 
 enum MergesetIncreaseResult {
     Accepted { increase_size: u64 },
@@ -2430,3 +2555,5 @@ mod async_proof_worker_tests {
         // assert_returns_unit(spawn_root_proof_for_block(...));
     }
 }
+=======
+>>>>>>> Stashed changes

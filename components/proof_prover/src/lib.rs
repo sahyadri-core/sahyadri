@@ -1,6 +1,6 @@
-//! Async proof-generation service for Sahyadri blocks.
+//! Reserved asynchronous proof-worker interface for Sahyadri blocks.
 //!
-//! Decouples block acceptance (sub-second) from proof generation (10s–90s).
+//! No proof backend is currently wired into this service.
 //!
 //! # Phase 1 (current)
 //!
@@ -8,13 +8,11 @@
 //! so it compiles without pulling consensus-core or consensusmanager
 //! internals. The daemon wires the channel; the task drains it.
 //!
-//! Phase 2 (next session) replaces the no-op drain with:
-//!   1. fetch block + per-tx Dilithium proofs
-//!   2. aggregate via `sahyadri_plonky3::aggregate_*`
-//!   3. serialize `RecursionOutput`
-//!   4. `session.async_verify_and_insert_block_proof(...)`
+//! Proof construction is intentionally not wired into consensus yet.
+//! The replacement proof system must define and verify its state-transition
+//! statement before a background prover can be connected to the node.
 //!
-//! Until Phase 2 lands, this crate has **no** consensus dependency.
+//! This crate currently has **no** consensus dependency.
 
 use tokio::sync::mpsc::{Receiver, Sender};
 

@@ -2,7 +2,7 @@
 //!
 //! Wraps the plain `MerklePathAir` (structural constraints: booleanity, root
 //! pin) with a **bus Pull** on `MERKLE_COMPRESS`. The consumer side of the
-//! bus matches the producer in `p3_recursion::frost_gkr::poseidon2b_bus_air`.
+//! bus channel is a shared identifier for Merkle-compression checks.
 //!
 //! # Multiset argument
 //!
@@ -33,9 +33,8 @@ use crate::merkle_path_air::{
 
 /// Bus channel for Merkle compression tuples.
 ///
-/// The string is identical to `p3_recursion::frost_gkr::poseidon2b_bus_air::
-/// MERKLE_COMPRESS`. Keeping a matching string is the whole linking
-/// mechanism — Plonky3's `BusName` hashes to the string identity.
+/// The shared string identifies the Merkle-compression bus channel used by
+/// the binary-field proof implementation.
 pub const MERKLE_COMPRESS: BusName<'static> = BusName::new("sahyadri_merkle_compress");
 
 pub struct MerklePathBusAir {
@@ -107,15 +106,14 @@ mod tests {
     #[test]
     fn bus_name_is_constructible() {
         // Bus linkage depends on identical `BusName::new("...")` strings
-        // in this crate and in `p3_recursion::frost_gkr::poseidon2b_bus_air`.
+        // in the binary-field proof implementation.
         // The string literal is verified manually against the producer.
-        // Plonky3's multi-stark multiset equality at runtime is the
-        // authoritative linkage check (3D2d).
+        // Runtime bus multiset equality is the authoritative linkage check.
         let _ = MERKLE_COMPRESS;
     }
 
-    // Full bus-linkage test runs in the recursion crate (3D2d) because that's
-    // where both Push (Poseidon2bBusAir) and Pull (this AIR) coexist.
+    // Full bus-linkage testing belongs in the integration harness that
+    // composes both the Poseidon2b producer and this Merkle-path consumer.
     // Its negative case (fake leaf rejected) is 3D2e.
 
     #[test]

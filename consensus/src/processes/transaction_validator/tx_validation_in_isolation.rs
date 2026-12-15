@@ -89,7 +89,7 @@ impl TransactionValidator {
             //
             // FLASH_V1 continues through verify_account_tx_signature (which
             // bypasses it). DID ops are already handled above this block.
-            if !(tx.payload.len() >= 8 && &tx.payload[..8] == b"FLASH_V1") {
+            if !(tx.payload.len() >= 9 && &tx.payload[..9] == b"SALHER_TX") && !(tx.payload.len() >= 8 && &tx.payload[..8] == b"FLASH_V1") {
                 return Err(TxRuleError::Message(
                     "Account transactions disabled: use FLASH_V1 (flash tx) or \
                      DCRT/DUPD/DDEC (DID ops). The legacy nonce-based \
@@ -243,8 +243,13 @@ fn check_did_output_value_ranges(tx: &Transaction) -> TxResult<()> {
 /// consensus store lookup is needed. This prevents invalid-signature DID
 /// ops from being relayed and mined, saving CPU on double verification.
 fn verify_did_create_signature(tx: &Transaction) -> TxResult<()> {
+<<<<<<< Updated upstream
     use sahyadri_dilithium::{DilithiumKeyPair, DilithiumSignature, SAHYADRI_MODE};
     use crate::pipeline::virtual_processor::did_changes::parse_did_op;
+=======
+    use crate::pipeline::virtual_processor::did_changes::{DidOp, did_stark_challenge_hash, parse_did_op, salher_did_net_id, verify_did_salher_epoch_proof};
+    use sahyadri_addresses::{Address, Version};
+>>>>>>> Stashed changes
 
     // ML-DSA-65 signature size is 3309 bytes.
     const SIG_SIZE: usize = 3309;
@@ -261,12 +266,33 @@ fn verify_did_create_signature(tx: &Transaction) -> TxResult<()> {
     };
 
     match op {
+<<<<<<< Updated upstream
         crate::pipeline::virtual_processor::did_changes::DidOp::Create { pubkey, sig, .. } => {
             // The signed message is the payload body (everything except the signature).
             let body = &payload[..payload.len() - SIG_SIZE];
             let dilithium_sig = DilithiumSignature::from_slice(&sig);
             if !DilithiumKeyPair::verify(&pubkey, &dilithium_sig, body, b"sahyadri-did", SAHYADRI_MODE) {
                 return Err(TxRuleError::Message("DCRT signature verification failed".to_string()));
+=======
+        DidOp::Create { did, csm_address, document, timestamp, auth_proof } => {
+            if did != format!("did:sahyadri:{}", csm_address) {
+                return Err(TxRuleError::Message("DCRT_STARK did/csm_address mismatch".to_string()));
+            }
+            let addr = Address::try_from(csm_address.as_str())
+                .map_err(|_| TxRuleError::Message("DCRT_STARK invalid csm_address".to_string()))?;
+            if addr.version != Version::SignaturelessStark {
+                return Err(TxRuleError::Message("DCRT_STARK requires Version::SignaturelessStark address".to_string()));
+            }
+            let sender_addr: [u8; 32] = addr
+                .payload
+                .as_slice()
+                .try_into()
+                .map_err(|_| TxRuleError::Message("DCRT_STARK address payload must be 32 bytes".to_string()))?;
+            let challenge = did_stark_challenge_hash("did:create", &did, &csm_address, &document, 1, timestamp);
+            let net_id = salher_did_net_id(addr.prefix);
+            if verify_did_salher_epoch_proof(net_id, &sender_addr, &salher::epoch::AccountEpochState::genesis(), &challenge, &auth_proof).is_none() {
+                return Err(TxRuleError::Message("DCRT SALHER proof verification failed".to_string()));
+>>>>>>> Stashed changes
             }
             Ok(())
         }
@@ -316,11 +342,20 @@ fn verify_account_tx_signature(tx: &Transaction) -> TxResult<()> {
     // inside the virtual processor. Skip the classical account-tx signature
     // check here so they can flow through the mempool.
     if tx.payload.len() >= 8 && &tx.payload[..8] == b"FLASH_V1" {
+<<<<<<< Updated upstream
         // Flash txs: isolation has no account-store access, so signature,
         // expiry, replay, and balance checks are deferred to
         // validate_flash_batch (mempool + block-verify paths). audit
         // requires those checks to be enforced — they are, at both gates.
+=======
+        return Err(TxRuleError::Message("Legacy Dilithium FLASH_V1 is deactivated; use signatureless FLASH_STARK".into()));
+    }
+    if tx.payload.len() >= 9 && &tx.payload[..9] == b"SALHER_TX" {
+>>>>>>> Stashed changes
         return Ok(());
+    }
+    if tx.payload.len() >= 11 && &tx.payload[..11] == b"FLASH_STARK" {
+        return Err(TxRuleError::Message("Legacy FLASH_STARK is deactivated; use SALHER_TX".into()));
     }
     // ──────────────────────────────────
 

@@ -15,14 +15,18 @@
 //! The caller is responsible for persisting the overlay's pending nodes
 //! and the new root. This function does not touch any persistent store.
 
+<<<<<<< Updated upstream
 use sahyadri_consensus_core::tx::{FlashTransaction, ScriptPublicKey};
+=======
+use sahyadri_consensus_core::tx::{FlashTransaction, SalherTransaction, ScriptPublicKey, StarkFlashTransaction};
+>>>>>>> Stashed changes
 use sahyadri_database::prelude::StoreError;
 use sahyadri_hashes::Hash;
 use sahyadri_smt::{self, NodeStore, H256};
 
 use crate::model::stores::account_states::AccountStatesStoreReader;
 use crate::model::stores::account_store::{AccountState, FlashEntry};
-use crate::pipeline::virtual_processor::flash_tx::{flash_pubkey_to_spk, hash20_to_p2pkh_spk};
+use crate::pipeline::virtual_processor::salher_tx::{flash_pubkey_to_spk, hash20_to_p2pkh_spk};
 
 
 use sahyadri_consensus_core::model::proof::{
@@ -110,6 +114,22 @@ pub fn compute_block_account_changes(
     daa_score: u64,
     fee_sinks: Option<&FeeSinks>,
 ) -> Result<(H256, Vec<(ScriptPublicKey, AccountState)>), AccountError> {
+<<<<<<< Updated upstream
+=======
+    compute_block_account_changes_with_salher(parent_root, smt_overlay, state_store, flash_txs, &[], rewards, daa_score, fee_sinks)
+}
+
+pub fn compute_block_account_changes_with_salher(
+    parent_root: H256,
+    smt_overlay: &mut impl NodeStore,
+    state_store: &dyn AccountStatesStoreReader,
+    flash_txs: &[FlashTransaction],
+    salher_txs: &[SalherTransaction],
+    rewards: &[(ScriptPublicKey, u64)],
+    daa_score: u64,
+    fee_sinks: Option<&FeeSinks>,
+) -> Result<(H256, Vec<(ScriptPublicKey, AccountState)>), AccountError> {
+>>>>>>> Stashed changes
     use std::collections::HashMap;
 
     let mut touched: HashMap<ScriptPublicKey, AccountState> = HashMap::new();
@@ -169,11 +189,15 @@ pub fn compute_block_account_changes(
         {
             let sender = touched.get_mut(&sender_spk).unwrap();
             sender.balance = sender_after;
+<<<<<<< Updated upstream
             sender.recent_flashes.push(FlashEntry {
                 flash_id,
                 expiry_daa_score: tx.expiry_daa_score,
                 block_hash: Hash::default(),
             });
+=======
+            sender.recent_flashes.push(FlashEntry { flash_id, expiry_daa_score: tx.expiry_daa_score, block_hash: Hash::default() });
+>>>>>>> Stashed changes
         }
         {
             let recipient = touched.get_mut(&recipient_spk).unwrap();
@@ -181,6 +205,11 @@ pub fn compute_block_account_changes(
         }
         applied_fee_total = new_fee_total;
     }
+<<<<<<< Updated upstream
+=======
+
+    apply_salher_txs_on_state(parent_root, smt_overlay, state_store, salher_txs, &mut touched, &mut applied_fee_total)?;
+>>>>>>> Stashed changes
 
     // ── 1b. Credit the fees of the flash txs applied above ────
     // Only txs that were actually applied contribute (replayed txs are skipped
@@ -255,6 +284,7 @@ fn treasury_spk_from_hex(hex: &str) -> Option<ScriptPublicKey> {
     if hex.is_empty() {
         return None;
     }
+<<<<<<< Updated upstream
     // Dilithium pubkey size = 1952 bytes
     let mut bytes = vec![0u8; 1952];
     if faster_hex::hex_decode(hex.as_bytes(), &mut bytes).is_ok() {
@@ -262,6 +292,10 @@ fn treasury_spk_from_hex(hex: &str) -> Option<ScriptPublicKey> {
     } else {
         None
     }
+=======
+    let mut addr32 = [0u8; 32];
+    if faster_hex::hex_decode(hex.as_bytes(), &mut addr32).is_ok() { Some(super::salher_tx::stark_addr_to_spk(&addr32)) } else { None }
+>>>>>>> Stashed changes
 }
 
 /// Block ke txs se account-model effects nikalo.
@@ -378,6 +412,9 @@ pub fn prove_account<S: NodeStore>(
                                     expiry_daa_score: f.expiry_daa_score,
                                 })
                                 .collect(),
+                            salher_index: s.salher_index,
+                            salher_commitment: s.salher_commitment,
+                            salher_used_bitmap: s.salher_used_bitmap,
                         }),
                         *value,
                     ),
@@ -441,7 +478,7 @@ mod proof_generation_tests {
     }
 
     fn test_state(balance: u64) -> AccountState {
-        AccountState { balance, recent_flashes: vec![] }
+        AccountState { balance, recent_flashes: vec![], salher_index: 0, salher_commitment: None, salher_used_bitmap: 0 }
     }
 
     /// Insert an account into a fresh SMT, return (store, root, state_hash, state_store).
@@ -569,3 +606,96 @@ mod fee_policy_tests {
         }
     }
 }
+<<<<<<< Updated upstream
+=======
+
+/// Extract all `FLASH_STARK` transactions from a block's transaction list (skipping coinbase).
+
+pub fn extract_salher_txs(txs: &[Transaction]) -> Vec<SalherTransaction> {
+    if txs.len() <= 1 {
+        return Vec::new();
+    }
+    txs.iter().skip(1).filter_map(SalherTransaction::from_transaction).collect()
+}
+
+pub fn apply_salher_txs_on_state(
+    parent_root: H256,
+    smt_overlay: &mut impl NodeStore,
+    state_store: &dyn AccountStatesStoreReader,
+    salher_txs: &[SalherTransaction],
+    touched: &mut std::collections::HashMap<ScriptPublicKey, AccountState>,
+    applied_fee_total: &mut u64,
+) -> Result<(), AccountError> {
+    for tx in salher_txs {
+        let sender_spk = super::salher_tx::stark_addr_to_spk(&tx.sender_addr);
+        let recipient_spk = super::salher_tx::stark_addr_to_spk(&tx.recipient);
+
+        if !touched.contains_key(&sender_spk) {
+            let s = read_account_state(smt_overlay, state_store, parent_root, &sender_spk)?;
+            touched.insert(sender_spk.clone(), s);
+        }
+        if !touched.contains_key(&recipient_spk) {
+            let s = read_account_state(smt_overlay, state_store, parent_root, &recipient_spk)?;
+            touched.insert(recipient_spk.clone(), s);
+        }
+
+        let slots = salher::params::EPOCH_SLOTS as u64;
+        let epoch = tx.state_index / slots;
+        let slot = (tx.state_index % slots) as u8;
+        let slot_mask = 1u64 << slot;
+        {
+            let cur = touched.get(&sender_spk).unwrap();
+            if cur.salher_index != epoch || (cur.salher_used_bitmap & slot_mask) != 0 {
+                continue;
+            }
+        }
+
+        let Ok(payload) = salher::epoch::SalherEpochPayload::from_bytes(&tx.auth_payload, epoch == 0) else {
+            continue;
+        };
+        if payload.epoch != epoch || payload.slot != slot {
+            continue;
+        }
+
+        let Some(total_debit) = tx.amount.checked_add(tx.fee) else { continue };
+        let Some(sender_after) = touched.get(&sender_spk).unwrap().balance.checked_sub(total_debit) else {
+            continue;
+        };
+        let recipient_before = if sender_spk == recipient_spk {
+            sender_after
+        } else {
+            touched.get(&recipient_spk).unwrap().balance
+        };
+        if recipient_before.checked_add(tx.amount).is_none() {
+            continue;
+        }
+        let Some(new_fee_total) = applied_fee_total.checked_add(tx.fee) else { continue };
+
+        {
+            let sender = touched.get_mut(&sender_spk).unwrap();
+            sender.balance = sender_after;
+            let new_bitmap = sender.salher_used_bitmap | slot_mask;
+            if payload.rotate_epoch || new_bitmap == salher::params::EPOCH_FULL_MASK {
+                sender.salher_index = sender.salher_index.saturating_add(1);
+                sender.salher_commitment = Some(payload.next_epoch_root);
+                sender.salher_used_bitmap = 0;
+            } else {
+                sender.salher_used_bitmap = new_bitmap;
+            }
+        }
+        {
+            let recipient = touched.get_mut(&recipient_spk).unwrap();
+            recipient.balance = recipient_before + tx.amount;
+        }
+        *applied_fee_total = new_fee_total;
+    }
+    Ok(())
+}
+
+pub fn extract_stark_flash_txs(txs: &[Transaction]) -> Vec<StarkFlashTransaction> {
+    if txs.is_empty() {
+        return Vec::new();
+    }
+    txs.iter().skip(1).filter_map(StarkFlashTransaction::from_transaction).collect()
+}
+>>>>>>> Stashed changes

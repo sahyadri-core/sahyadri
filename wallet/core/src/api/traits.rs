@@ -415,6 +415,35 @@ pub trait WalletApi: Send + Sync + AnySync {
     /// well `transaction_ids` containing a list of submitted transaction ids.
     async fn accounts_send_call(self: Arc<Self>, request: AccountsSendRequest) -> Result<AccountsSendResponse>;
 
+<<<<<<< Updated upstream
+=======
+    /// Submit a signatureless SALHER_TX transfer.
+    async fn accounts_send_flash_stark(
+        self: Arc<Self>,
+        request: AccountsSendFlashStarkRequest,
+    ) -> Result<AccountsSendFlashStarkResponse> {
+        self.accounts_send_flash_stark_call(request).await
+    }
+
+    async fn accounts_send_flash_stark_call(
+        self: Arc<Self>,
+        request: AccountsSendFlashStarkRequest,
+    ) -> Result<AccountsSendFlashStarkResponse>;
+
+    /// Fetch the node account-store balance for a Signatureless STARK account.
+    async fn accounts_get_signatureless_stark_balance(
+        self: Arc<Self>,
+        request: AccountsGetSignaturelessStarkBalanceRequest,
+    ) -> Result<AccountsGetSignaturelessStarkBalanceResponse> {
+        self.accounts_get_signatureless_stark_balance_call(request).await
+    }
+
+    async fn accounts_get_signatureless_stark_balance_call(
+        self: Arc<Self>,
+        request: AccountsGetSignaturelessStarkBalanceRequest,
+    ) -> Result<AccountsGetSignaturelessStarkBalanceResponse>;
+
+>>>>>>> Stashed changes
     /// Wrapper around [`accounts_pskb_sign()`](Self::accounts_pskb_sign_call)
     async fn accounts_pskb_sign(self: Arc<Self>, request: AccountsPskbSignRequest) -> Result<AccountsPskbSignResponse> {
         self.accounts_pskb_sign_call(request).await

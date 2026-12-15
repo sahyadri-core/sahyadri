@@ -29,7 +29,12 @@ use crate::pipeline::virtual_processor::did_changes::{
 use crate::model::stores::account_states::{AccountStatesStoreReader, DbAccountStatesStore};
 use crate::model::stores::account_store::{AccountState, FlashEntry};
 use crate::model::stores::headers::{DbHeadersStore, HeaderStoreReader};
+<<<<<<< Updated upstream
 use crate::model::stores::smt_nodes::{h256_to_hash, hash_to_h256, DbSmtNodeStore, DbSmtNodeStoreBase};
+=======
+use crate::model::stores::smt_nodes::{DbSmtNodeStore, DbSmtNodeStoreBase, SmtNodeStore, h256_to_hash, hash_to_h256};
+use crate::pipeline::virtual_processor::did_changes::{did_content_hash, did_key_hash};
+>>>>>>> Stashed changes
 
 // ═══════════════════════════════════════════════════════════════
 // Errors
@@ -140,8 +145,12 @@ impl SyncWaveExporter {
         let total_accounts = states.len() as u64;
         let total_did_states = did_states.len() as u64;
         let chunk_size = DEFAULT_CHUNK_SIZE;
+<<<<<<< Updated upstream
         let total_chunks = ((total_smt_nodes + total_accounts + total_did_states) as u32)
             .div_ceil(chunk_size);
+=======
+        let total_chunks = ((total_smt_nodes + total_accounts + total_did_states) as u32).div_ceil(chunk_size);
+>>>>>>> Stashed changes
 
         let metadata = SyncWaveMetadata {
             block_hash,
@@ -152,6 +161,11 @@ impl SyncWaveExporter {
             total_did_states,
             chunk_size,
             total_chunks,
+<<<<<<< Updated upstream
+=======
+            // Legacy proof field remains empty for wire compatibility.
+            chain_proof_wire: None,
+>>>>>>> Stashed changes
         };
 
         let smt_nodes: Vec<(H256, SyncWaveNode)> = nodes.into_iter().collect();
@@ -397,6 +411,9 @@ fn from_sync_state(s: &SyncWaveState) -> AccountState {
                 block_hash: Hash::default(),
             })
             .collect(),
+        salher_index: 0,
+        salher_commitment: None,
+        salher_used_bitmap: 0,
     }
 }
 
@@ -452,7 +469,7 @@ mod tests {
 
         for i in 0..num_leaves {
             // Real AccountState → real content-hash → real SMT leaf value.
-            let state = AccountState { balance: (i as u64) + 1, recent_flashes: vec![] };
+            let state = AccountState { balance: (i as u64) + 1, recent_flashes: vec![], salher_index: 0, salher_commitment: None, salher_used_bitmap: 0 };
             let state_hash = state.content_hash();
             let value: H256 = state_hash.as_bytes();
 
@@ -592,4 +609,9 @@ mod tests {
             "verifier must reject a DID state stored under another DID's SMT key"
         );
     }
+<<<<<<< Updated upstream
+=======
+
+
+>>>>>>> Stashed changes
 }

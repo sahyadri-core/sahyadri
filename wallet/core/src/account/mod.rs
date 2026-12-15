@@ -214,6 +214,16 @@ pub trait Account: AnySync + Send + Sync + 'static {
     /// NATIVE AUTO-PILOT: Automatically consolidates REGISTRY_UNITs into Master Notes.
     /// Global Fix for all Sahyadri Miners.
     async fn perform_auto_compounding(self: Arc<Self>, wallet_secret: Secret, payment_secret: Option<Secret>) -> Result<()> {
+<<<<<<< Updated upstream
+=======
+        // Legacy auto-compounding constructs REGISTRY_UNIT/PSKT transactions.
+        // SALHER accounts authorize SALHER_TX with SALHER proofs
+        // and must never enter this conventional-signature compounding path.
+        if self.sig_op_count() == 0 {
+            return Ok(());
+        }
+
+>>>>>>> Stashed changes
         let mature_registry_units = self.registry_unit_context().mature_registry_unit_size();
 
         if mature_registry_units < 500 {

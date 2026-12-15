@@ -61,6 +61,7 @@ sahyadri-addresses.workspace = true
 sahyadri-bip32.workspace = true
 sahyadri-consensus-client.workspace = true
 sahyadri-consensus-core.workspace = true
+sahyadri-salher.workspace = true
 sahyadri-consensus-wasm.workspace = true
 sahyadri-core.workspace = true
 sahyadri-hashes.workspace = true

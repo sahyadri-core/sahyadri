@@ -76,35 +76,34 @@ pub struct DidDocumentDto {
     pub updated_at: u64,
 }
 
-/// A recursively-aggregated root STARK proof attached to a block.
+/// Legacy block-proof response retained for RPC/API compatibility.
 ///
-/// Serialized form of `RecursionOutput` produced by the background proof
-/// worker. Light clients and RPC consumers use this to verify a block
-/// without downloading individual transaction proofs.
+/// Current nodes do not generate or serve proofs through the retired
+/// retired recursive-proof pipeline; `get_block_proof` therefore returns `None`.
 #[derive(Clone, Debug)]
 pub struct BlockProof {
     /// The block this proof attests to.
     pub block_hash: Hash,
     /// Sahyadri Score at which the proof was generated.
     pub blue_score: u64,
-    /// Number of child Dilithium proofs aggregated into this root.
+    /// Legacy aggregation count, reserved for compatibility.
     pub aggregated_count: u32,
-    /// Serialized `RecursionOutput` (bincode).
+    /// Legacy serialized proof bytes; current nodes do not produce this payload.
     pub proof_bytes: Vec<u8>,
 }
 
-/// Chain proof DTO — proofs the entire chain from genesis to a block.
+/// Legacy chain-proof DTO retained for RPC wire compatibility.
+/// Current nodes do not generate or serve this proof format.
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub struct ChainProofDto {
     pub block_hash: Hash,
-    /// Serialized `ChainProofBlob` bytes. `None` if proof generation
-    /// has not yet been triggered for this block.
+    /// Reserved legacy proof bytes. Current nodes return `None`.
     pub proof_bytes: Option<Vec<u8>>,
     /// Number of blocks proven by this chain proof.
     pub chain_depth: u32,
     /// 32-byte chain commitment.
     pub chain_commitment: [u8; 32],
-    /// True if proof generation is in progress asynchronously.
+    /// Reserved legacy status field; current nodes return `false`.
     pub proof_pending: bool,
 }
 
@@ -131,6 +130,7 @@ pub trait ConsensusApi: Send + Sync {
         unimplemented!()
     }
 
+<<<<<<< Updated upstream
     /// Return the recursively-aggregated root proof for `block_hash`, if generated.
     ///
     /// Proofs are produced asynchronously after block commit; a freshly
@@ -139,13 +139,13 @@ pub trait ConsensusApi: Send + Sync {
         &self,
         block_hash: Hash,
     ) -> ConsensusResult<Option<BlockProof>>;
+=======
+    /// Legacy API retained for compatibility. Current nodes return `None`.
+    fn get_block_proof(&self, block_hash: Hash) -> ConsensusResult<Option<BlockProof>>;
+>>>>>>> Stashed changes
 
-    /// Verify an incoming P2P `BlockRootProof` and store it locally.
-    ///
-    /// Deserializes the root STARK proof, runs `verify_root_proof` (35 ms),
-    /// and inserts into `proof_roots_store` on success. Returns an error if
-    /// the proof is malformed or fails verification — callers should drop
-    /// the peer's message in that case.
+    /// Legacy P2P proof hook retained for compatibility. Current nodes reject
+    /// these retired recursive-proof messages.
     fn verify_and_insert_block_proof(
         &self,
         block_hash: Hash,

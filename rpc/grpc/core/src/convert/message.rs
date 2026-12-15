@@ -297,12 +297,12 @@ from!(item: RpcResult<&sahyadri_rpc_core::SubmitTransactionReplacementResponse>,
 from!(item: &sahyadri_rpc_core::SubmitAccountTransactionRequest, protowire::SubmitAccountTransactionRequestMessage, {
     Self { payload_hex: item.payload_hex.clone() }
 });
-from!(item: &sahyadri_rpc_core::SubmitFlashTransactionRequest, protowire::SubmitFlashTransactionRequestMessage, {
-    Self { flash_hex: item.flash_hex.clone() }
+from!(item: &sahyadri_rpc_core::SubmitSalherTransactionRequest, protowire::SubmitSalherTransactionRequestMessage, {
+    Self { salher_hex: item.salher_hex.clone() }
 });
 from!(item: RpcResult<&sahyadri_rpc_core::SubmitAccountTransactionResponse>, protowire::SubmitAccountTransactionResponseMessage, {
-from!(item: RpcResult<&sahyadri_rpc_core::SubmitFlashTransactionResponse>, protowire::SubmitFlashTransactionResponseMessage, {
-    debug!("GRPC, Creating SubmitFlashTransaction messages");
+from!(item: RpcResult<&sahyadri_rpc_core::SubmitSalherTransactionResponse>, protowire::SubmitSalherTransactionResponseMessage, {
+    debug!("GRPC, Creating SubmitSalherTransaction messages");
     Self { transaction_id: item.transaction_id.clone(), error: None }
 });
 from!(item: &sahyadri_rpc_core::SubmitDidCreateRequest, protowire::SubmitDidCreateRequestMessage, {
@@ -456,6 +456,9 @@ from!(item: &sahyadri_rpc_core::RpcAccountProofState, protowire::RpcAccountProof
     Self {
         balance: item.balance,
         recent_flashes: item.recent_flashes.iter().map(|f| f.into()).collect(),
+        salher_index: item.salher_index,
+        salher_commitment: item.salher_commitment.clone(),
+        salher_used_bitmap: item.salher_used_bitmap,
     }
 });
 from!(item: &sahyadri_rpc_core::RpcAccountProofFlashEntry, protowire::RpcAccountProofFlashEntry, {
@@ -905,11 +908,11 @@ try_from!(item: &protowire::SubmitTransactionReplacementResponseMessage, RpcResu
 try_from!(item: &protowire::SubmitAccountTransactionRequestMessage, sahyadri_rpc_core::SubmitAccountTransactionRequest, {
     Self { payload_hex: item.payload_hex.clone() }
 });
-try_from!(item: &protowire::SubmitFlashTransactionRequestMessage, sahyadri_rpc_core::SubmitFlashTransactionRequest, {
-    Self { flash_hex: item.flash_hex.clone() }
+try_from!(item: &protowire::SubmitSalherTransactionRequestMessage, sahyadri_rpc_core::SubmitSalherTransactionRequest, {
+    Self { salher_hex: item.salher_hex.clone() }
 });
 try_from!(item: &protowire::SubmitAccountTransactionResponseMessage, RpcResult<sahyadri_rpc_core::SubmitAccountTransactionResponse>, {
-try_from!(item: &protowire::SubmitFlashTransactionResponseMessage, RpcResult<sahyadri_rpc_core::SubmitFlashTransactionResponse>, {
+try_from!(item: &protowire::SubmitSalherTransactionResponseMessage, RpcResult<sahyadri_rpc_core::SubmitSalherTransactionResponse>, {
     Self {
         transaction_id: item.transaction_id.clone(),
         error: None,
@@ -1158,6 +1161,9 @@ try_from!(item: &protowire::RpcAccountProofState, sahyadri_rpc_core::RpcAccountP
     Self {
         balance: item.balance,
         recent_flashes: item.recent_flashes.iter().map(|f| f.try_into()).collect::<Result<Vec<_>, _>>()?,
+        salher_index: item.salher_index,
+        salher_commitment: item.salher_commitment.clone(),
+        salher_used_bitmap: item.salher_used_bitmap,
     }
 });
 try_from!(item: &protowire::RpcAccountProofFlashEntry, sahyadri_rpc_core::RpcAccountProofFlashEntry, {

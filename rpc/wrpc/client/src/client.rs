@@ -668,7 +668,7 @@ impl RpcApi for SahyadriRpcClient {
             SubmitTransaction,
             SubmitTransactionReplacement,
             SubmitAccountTransaction,
-            SubmitFlashTransaction,
+            SubmitSalherTransaction,
             Unban,
         ]
     );
@@ -680,11 +680,11 @@ impl RpcApi for SahyadriRpcClient {
         self.submit_account_transaction_call(None, request).await
     }
 
-    async fn submit_flash_transaction(
+    async fn submit_salher_transaction(
         &self,
-        request: sahyadri_rpc_core::SubmitFlashTransactionRequest,
-    ) -> RpcResult<sahyadri_rpc_core::SubmitFlashTransactionResponse> {
-        self.submit_flash_transaction_call(None, request).await
+        request: sahyadri_rpc_core::SubmitSalherTransactionRequest,
+    ) -> RpcResult<sahyadri_rpc_core::SubmitSalherTransactionResponse> {
+        self.submit_salher_transaction_call(None, request).await
     }
 
 

@@ -225,6 +225,11 @@ impl VirtualStateProcessor {
             super::processor::SAHYADRI_TREASURY_PUBKEY_HEX,
         );
         let flash_txs = self.validated_flash_for_block(&raw_flash, header.daa_score)?;
+<<<<<<< Updated upstream
+=======
+        let raw_salher = crate::pipeline::virtual_processor::account_changes::extract_salher_txs(&txs_for_effects);
+        let salher_txs = self.validated_salher_for_block(&raw_salher, header.daa_score)?;
+>>>>>>> Stashed changes
 
         let db_base = crate::model::stores::smt_nodes::DbSmtNodeStoreBase::new(&*self.smt_nodes_store);
         let mut smt_overlay = sahyadri_smt::OverlayStore::new(&db_base);
@@ -250,11 +255,19 @@ impl VirtualStateProcessor {
             )
         };
 
+<<<<<<< Updated upstream
         let (accounts_root, changes) = crate::pipeline::virtual_processor::account_changes::compute_block_account_changes(
+=======
+        let (accounts_root, changes) = crate::pipeline::virtual_processor::account_changes::compute_block_account_changes_with_salher(
+>>>>>>> Stashed changes
             parent_root,
             &mut smt_overlay,
             &*self.account_states_store,
             &flash_txs,
+<<<<<<< Updated upstream
+=======
+            &salher_txs,
+>>>>>>> Stashed changes
             &rewards,
             header.daa_score,
             fee_sinks.as_ref(),
@@ -401,6 +414,27 @@ impl VirtualStateProcessor {
     /// - flag off + flash in block → reject (account-commitment error)
     /// - flag on, batch validates → Ok(filtered)
     /// - flag on, batch fails → reject (account-commitment error)
+<<<<<<< Updated upstream
+=======
+    pub(super) fn validated_salher_for_block(
+        &self,
+        raw_salher: &[sahyadri_consensus_core::tx::SalherTransaction],
+        daa_score: u64,
+    ) -> BlockProcessResult<Vec<sahyadri_consensus_core::tx::SalherTransaction>> {
+        if raw_salher.is_empty() {
+            return Ok(Vec::new());
+        }
+        if !self.enable_flash_tx {
+            log::debug!("block contains {} salher txs but enable_flash_tx=false", raw_salher.len());
+            return Err(AccountCommitmentComputeFailed);
+        }
+        self.transaction_validator.filter_salher_deterministic(raw_salher, daa_score).map_err(|e| {
+            log::warn!("salher batch rejected: {:?}", e);
+            AccountCommitmentComputeFailed
+        })
+    }
+
+>>>>>>> Stashed changes
     pub(super) fn validated_flash_for_block(
         &self,
         raw_flash: &[sahyadri_consensus_core::tx::FlashTransaction],

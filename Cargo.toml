@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-exclude = ["vendor/plonky3-recursion-sahyadri"]
+exclude = ["vendor/sahyadri-binary-primitives"]
 members = [
     "components/proof_prover",
     "daemon",
@@ -30,7 +30,12 @@ members = [
     "crypto/merkle",
     "crypto/smt",
     "crypto/dilithium",
+<<<<<<< Updated upstream
     "crypto/plonky3",
+=======
+    "crypto/dhara",
+    "crypto/salher",
+>>>>>>> Stashed changes
     "crates/sahyadri-fri-binius",
     "crates/sahyadri-ivc-core",
     "crates/sahyadri-ivc-prover",
@@ -122,7 +127,7 @@ sahyadri-p2p-flows = { version = "1.1.0", path = "protocol/flows" }
 sahyadri-p2p-lib = { version = "1.1.0", path = "protocol/p2p" }
 sahyadri-p2p-mining = { version = "1.1.0", path = "protocol/mining" }
 sahyadri-perf-monitor = { version = "1.1.0", path = "metrics/perf_monitor" }
-sahyadri-plonky3 = { path = "crypto/plonky3" }
+sahyadri-salher = { version = "1.1.0", path = "crypto/salher" }
 sahyadri-pow = { version = "1.1.0", path = "consensus/pow" }
 sahyadri-rpc-core = { version = "1.1.0", path = "rpc/core" }
 sahyadri-rpc-macros = { version = "1.1.0", path = "rpc/macros" }
@@ -192,7 +197,7 @@ fixedstr = { version = "0.5.4", features = ["serde"] }
 flate2 = "1.0.28"
 futures = { version = "0.3.29" }
 futures-util = { version = "0.3.29", default-features = false, features = ["alloc"] }
-getrandom = { version = "0.2.10", features = ["js"] }
+getrandom = { version = "0.4.3", features = ["wasm_js"] }
 h2 = "0.4.6"
 # h2 = "0.3.21"
 heapless = "0.8.0"
@@ -350,25 +355,6 @@ codegen-units = 1           # ← Single unit for better inlining
                             #   Use "native" for max performance on build machine
 panic = "abort"             # ← Faster panics (no unwinding)
 
-# p3-recursion is monomorphization-heavy. Reduce opt-level and
-# increase parallel codegen units for this package only. Other
-# crates stay at opt-level=3 codegen-units=1.
-[profile.release.package.p3-recursion]
-opt-level = 1
-codegen-units = 256
-
-[profile.release.package.p3-circuit]
-opt-level = 1
-codegen-units = 256
-
-[profile.release.package.p3-circuit-prover]
-opt-level = 1
-codegen-units = 256
-
-[profile.release.package.p3-poseidon2-circuit-air]
-opt-level = 1
-codegen-units = 256
-
 [profile.heap]
 inherits = "release"
 debug = true
@@ -416,6 +402,4 @@ empty_docs = "allow"
 uninlined_format_args = "allow"
 
 [patch.crates-io]
-p3-binary-field = { path = "vendor/plonky3-recursion-sahyadri/vendor/p3-binary-field" }
-p3-binary-pcs = { path = "vendor/plonky3-recursion-sahyadri/vendor/p3-binary-pcs" }
-p3-blake3-air = { path = "vendor/p3-blake3-air" }
+p3-binary-field = { path = "vendor/sahyadri-binary-primitives/vendor/p3-binary-field" }

@@ -83,8 +83,12 @@ impl Mempool {
         // self-limiting for spam. Chain-level protection remains: template
         // builder filters flash txs exceeding cumulative balance, block verify
         // rejects if unchanged.
+<<<<<<< Updated upstream
         let is_flash_tx = transaction.tx.payload.len() >= 8
             && &transaction.tx.payload[..8] == b"FLASH_V1";
+=======
+        let is_flash_tx = (transaction.tx.payload.len() >= 9 && &transaction.tx.payload[..9] == b"SALHER_TX") || (transaction.tx.payload.len() >= 8 && &transaction.tx.payload[..8] == b"FLASH_V1");
+>>>>>>> Stashed changes
 
         if !is_flash_tx {
             // =====================================================================

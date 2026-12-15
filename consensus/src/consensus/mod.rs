@@ -4,9 +4,14 @@ pub mod factory;
 pub mod services;
 pub mod storage;
 pub mod test_consensus;
+<<<<<<< Updated upstream
 use crate::model::stores::proof_roots::ProofRootsStoreReader;
 use crate::model::stores::did_states::DidStatesStoreReader;
 use crate::model::stores::account_store::AccountStoreReader;
+=======
+use crate::model::stores::account_store::AccountStoreReader;
+use crate::model::stores::did_states::DidStatesStoreReader;
+>>>>>>> Stashed changes
 use crate::model::stores::smt_nodes::DbSmtNodeStoreBase;
 use crate::pipeline::virtual_processor::did_changes::did_key_hash;
 use sahyadri_smt;
@@ -701,6 +706,7 @@ impl ConsensusApi for Consensus {
         Ok(proof)
     }
 
+<<<<<<< Updated upstream
     fn get_chain_proof(
         &self,
         block_hash: Hash,
@@ -738,15 +744,26 @@ impl ConsensusApi for Consensus {
             aggregated_count: e.aggregated_count,
             proof_bytes: e.proof,
         }))
+=======
+    fn get_chain_proof(&self, _block_hash: Hash) -> ConsensusResult<Option<sahyadri_consensus_core::api::ChainProofDto>> {
+        // Legacy RPC compatibility method. Chain proofs are no longer produced.
+        Ok(None)
+    }
+
+    fn get_block_proof(&self, _block_hash: Hash) -> ConsensusResult<Option<BlockProof>> {
+        // Legacy root proofs are no longer generated or served.
+        Ok(None)
+>>>>>>> Stashed changes
     }
 
     fn verify_and_insert_block_proof(
         &self,
-        block_hash: Hash,
-        blue_score: u64,
-        aggregated_count: u32,
-        proof_bytes: Vec<u8>,
+        _block_hash: Hash,
+        _blue_score: u64,
+        _aggregated_count: u32,
+        _proof_bytes: Vec<u8>,
     ) -> ConsensusResult<()> {
+<<<<<<< Updated upstream
 
         // 1. Deserialize BatchStarkProof (the actual inner proof type)
         use p3_circuit_prover::BatchStarkProof;
@@ -778,6 +795,11 @@ impl ConsensusApi for Consensus {
             .insert_sync(block_hash, &entry)
             .map_err(|_| ConsensusError::General("proof_roots insert failed"))?;
         Ok(())
+=======
+        // Reject old peer-supplied STARK batches. Native transaction authorization
+        // continues through the normal consensus transaction validator.
+        Err(ConsensusError::General("legacy block-proof verification is disabled"))
+>>>>>>> Stashed changes
     }
 
     // ============= SAHYADRI DID IMPLEMENTATIONS =============

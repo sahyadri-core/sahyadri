@@ -9,7 +9,11 @@ use crate::model::stores::did_store::DidDocument;
 use sahyadri_addresses::Prefix;
 use sahyadri_database::prelude::StoreError;
 use sahyadri_hashes::Hash;
+<<<<<<< Updated upstream
 use sahyadri_smt::{NodeStore, SmtError, H256};
+=======
+use sahyadri_smt::{self, H256, NodeStore, SmtError};
+>>>>>>> Stashed changes
 use sha3::{Digest, Sha3_256};
 use std::collections::HashMap;
 
@@ -177,6 +181,116 @@ pub fn parse_did_op(payload: &[u8], sig_size: usize) -> Option<DidOp> {
     }
 }
 
+<<<<<<< Updated upstream
+=======
+pub fn serialize_did_op(op: &DidOp) -> Vec<u8> {
+    let mut out = Vec::new();
+    match op {
+        DidOp::Create { did, csm_address, document, timestamp, auth_proof } => {
+            out.extend_from_slice(b"DCRT_STARK");
+            put_str(&mut out, did);
+            put_str(&mut out, csm_address);
+            put_str(&mut out, document);
+            out.extend_from_slice(&timestamp.to_le_bytes());
+            out.extend_from_slice(&(auth_proof.len() as u32).to_le_bytes());
+            out.extend_from_slice(auth_proof);
+        }
+        DidOp::Update { did, document, timestamp, auth_proof } => {
+            out.extend_from_slice(b"DUPD_STARK");
+            put_str(&mut out, did);
+            put_str(&mut out, document);
+            out.extend_from_slice(&timestamp.to_le_bytes());
+            out.extend_from_slice(&(auth_proof.len() as u32).to_le_bytes());
+            out.extend_from_slice(auth_proof);
+        }
+        DidOp::Deactivate { did, timestamp, auth_proof } => {
+            out.extend_from_slice(b"DDEC_STARK");
+            put_str(&mut out, did);
+            out.extend_from_slice(&timestamp.to_le_bytes());
+            out.extend_from_slice(&(auth_proof.len() as u32).to_le_bytes());
+            out.extend_from_slice(auth_proof);
+        }
+    }
+    out
+}
+
+pub fn salher_did_net_id(prefix: Prefix) -> u32 {
+    use salher::hash_suite::{HashSuite, Shake256Suite};
+    let mut out = [0u8; 4];
+    Shake256Suite.xof(b"SALHER_NET_ID", &[prefix.to_string().as_bytes()], &mut out);
+    u32::from_le_bytes(out)
+}
+
+fn encode_comm_hex(comm: &[u8; 32]) -> String {
+    const HEX: &[u8; 16] = b"0123456789abcdef";
+    let mut s = String::with_capacity(64);
+    for &b in comm {
+        s.push(HEX[(b >> 4) as usize] as char);
+        s.push(HEX[(b & 0x0f) as usize] as char);
+    }
+    s
+}
+
+fn decode_comm_hex(s: &str) -> Option<[u8; 32]> {
+    let b = s.as_bytes();
+    if b.len() != 64 {
+        return None;
+    }
+    let val = |c: u8| -> Option<u8> {
+        match c {
+            b'0'..=b'9' => Some(c - b'0'),
+            b'a'..=b'f' => Some(c - b'a' + 10),
+            b'A'..=b'F' => Some(c - b'A' + 10),
+            _ => None,
+        }
+    };
+    let mut out = [0u8; 32];
+    for i in 0..32 {
+        out[i] = (val(b[2 * i])? << 4) | val(b[2 * i + 1])?;
+    }
+    Some(out)
+}
+
+fn encode_did_epoch_state(state: &salher::epoch::AccountEpochState) -> String {
+    match &state.epoch_root {
+        Some(root) => format!("e{}:{:016x}:{}", state.epoch, state.used_bitmap, encode_comm_hex(root)),
+        None => format!("e{}:{:016x}", state.epoch, state.used_bitmap),
+    }
+}
+
+fn decode_did_epoch_state(s: &str) -> Option<salher::epoch::AccountEpochState> {
+    let rest = s.strip_prefix('e')?;
+    let mut parts = rest.split(':');
+    let epoch = parts.next()?.parse::<u64>().ok()?;
+    let used_bitmap = u64::from_str_radix(parts.next()?, 16).ok()?;
+    let epoch_root = match parts.next() {
+        Some(hex_root) => Some(decode_comm_hex(hex_root)?),
+        None => None,
+    };
+    Some(salher::epoch::AccountEpochState { epoch, epoch_root, used_bitmap })
+}
+
+pub fn verify_did_salher_epoch_proof(
+    net_id: u32,
+    sender_addr: &[u8; 32],
+    state: &salher::epoch::AccountEpochState,
+    challenge_hash: &[u8; 32],
+    proof_bytes: &[u8],
+) -> Option<salher::epoch::AccountEpochState> {
+    let payload = salher::epoch::SalherEpochPayload::from_bytes(proof_bytes, state.epoch == 0).ok()?;
+    salher::epoch::verify_epoch(
+        &salher::hash_suite::Shake256Suite,
+        net_id,
+        salher::params::ActionDomain::DidUpdate,
+        sender_addr,
+        state,
+        challenge_hash,
+        &payload,
+    )
+    .ok()
+}
+
+>>>>>>> Stashed changes
 // ── State transition ──
 
 fn hex_to_bytes(s: &str) -> Option<Vec<u8>> {
@@ -228,6 +342,7 @@ pub fn compute_block_did_changes(
         ops
     };
 
+    let net_id = salher_did_net_id(prefix);
     let mut touched: HashMap<String, DidDocument> = HashMap::new();
 
     for op in ops {
@@ -250,21 +365,34 @@ pub fn compute_block_did_changes(
                 if lookup(&*smt, states, root, &touched, did)?.is_some() {
                     continue;
                 }
+<<<<<<< Updated upstream
                 let pubkey_hex = faster_hex::hex_string(pubkey);
                 let binding = did_binding_hash(did, csm_address, &pubkey_hex, document, 1);
                 let binding_hex = faster_hex::hex_string(&binding.as_bytes());
                 let msg = format!("did:create:{}:1:{}", csm_address, binding_hex);
                 if !verify(pubkey, sig, msg.as_bytes()) {
+=======
+                let challenge = did_stark_challenge_hash("did:create", did, csm_address, document, 1, *timestamp);
+                let genesis_state = salher::epoch::AccountEpochState::genesis();
+                let Some(next_state) = verify_did_salher_epoch_proof(net_id, &sender_addr, &genesis_state, &challenge, auth_proof) else {
+                    log::debug!("SAHYADRI DID: SALHER epoch auth failed on create for {}", did);
+>>>>>>> Stashed changes
                     continue;
-                }
+                };
                 touched.insert(
                     did.clone(),
                     DidDocument {
                         did: did.clone(),
                         csm_address: csm_address.clone(),
+<<<<<<< Updated upstream
                         public_key: faster_hex::hex_string(pubkey),
                         document: document.clone(),
                         purposes: vec!["authentication".to_string()],
+=======
+                        public_key: encode_did_epoch_state(&next_state),
+                        document: document.clone(),
+                        purposes: vec!["authentication".to_string(), "salherRatchetAuth".to_string()],
+>>>>>>> Stashed changes
                         services: vec![],
                         active: true,
                         created_at: daa_score,
@@ -286,6 +414,7 @@ pub fn compute_block_did_changes(
                     log::debug!("SAHYADRI DID: version overflow on update, skipping");
                     continue;
                 };
+<<<<<<< Updated upstream
                 let binding = did_binding_hash(
                     &cur.did,
                     &cur.csm_address,
@@ -296,8 +425,17 @@ pub fn compute_block_did_changes(
                 let binding_hex = faster_hex::hex_string(&binding.as_bytes());
                 let msg = format!("did:update:{}:{}:{}", cur.csm_address, new_version, binding_hex);
                 if !verify(&pk, sig, msg.as_bytes()) {
+=======
+                let Some(cur_state) = decode_did_epoch_state(&cur.public_key) else {
+>>>>>>> Stashed changes
                     continue;
-                }
+                };
+                let challenge = did_stark_challenge_hash("did:update", &cur.did, &cur.csm_address, document, new_version, *timestamp);
+                let Some(next_state) = verify_did_salher_epoch_proof(net_id, &sender_addr, &cur_state, &challenge, auth_proof) else {
+                    log::debug!("SAHYADRI DID: SALHER epoch auth failed on update for {}", did);
+                    continue;
+                };
+                cur.public_key = encode_did_epoch_state(&next_state);
                 cur.document = document.clone();
                 cur.updated_at = daa_score;
                 cur.version = new_version;
@@ -313,10 +451,20 @@ pub fn compute_block_did_changes(
                     log::debug!("SAHYADRI DID: version overflow on deactivate, skipping");
                     continue;
                 };
+<<<<<<< Updated upstream
                 let msg = format!("did:deactivate:{}:{}", cur.csm_address, new_version);
                 if !verify(&pk, sig, msg.as_bytes()) {
+=======
+                let Some(cur_state) = decode_did_epoch_state(&cur.public_key) else {
+>>>>>>> Stashed changes
                     continue;
-                }
+                };
+                let challenge = did_stark_challenge_hash("did:deactivate", &cur.did, &cur.csm_address, "", new_version, *timestamp);
+                let Some(next_state) = verify_did_salher_epoch_proof(net_id, &sender_addr, &cur_state, &challenge, auth_proof) else {
+                    log::debug!("SAHYADRI DID: SALHER epoch auth failed on deactivate for {}", did);
+                    continue;
+                };
+                cur.public_key = encode_did_epoch_state(&next_state);
                 cur.active = false;
                 cur.updated_at = daa_score;
                 cur.version = new_version;
@@ -338,13 +486,16 @@ pub fn compute_block_did_changes(
 #[cfg(test)]
 mod tests {
     use super::*;
+<<<<<<< Updated upstream
     use sahyadri_smt::{MemStore, EMPTY};
+=======
+    use sahyadri_smt::MemStore as SmtMem;
+>>>>>>> Stashed changes
 
-    #[derive(Default)]
-    struct MockStates(HashMap<Hash, DidDocument>);
-    impl DidStatesReader for MockStates {
-        fn get_did_state(&self, h: Hash) -> Result<Option<DidDocument>, StoreError> {
-            Ok(self.0.get(&h).cloned())
+    struct MemDidStates(HashMap<Hash, DidDocument>);
+    impl DidStatesReader for MemDidStates {
+        fn get_did_state(&self, hash: Hash) -> Result<Option<DidDocument>, StoreError> {
+            Ok(self.0.get(&hash).cloned())
         }
     }
 
@@ -360,6 +511,7 @@ mod tests {
     }
 
     #[test]
+<<<<<<< Updated upstream
     fn duplicate_create_is_skipped() {
         let mut smt = MemStore::default();
         let ok = |_: &[u8], _: &[u8], _: &[u8]| true;
@@ -504,5 +656,73 @@ mod golden_wire_tests {
         p.extend_from_slice(&sig);
         assert!(parse_did_op(&p, 8).is_none());
         assert!(parse_did_op(b"DUP", 8).is_none());
+=======
+    fn test_salher_did_create_update_reject_and_deactivate() {
+        let hasher = salher::hash_suite::Shake256Suite;
+        let sk = salher::MasterSecret([0x41u8; 32]);
+        let id = salher::epoch::keygen_epoch(&hasher, &sk);
+        let prefix = Prefix::Mainnet;
+        let net_id = salher_did_net_id(prefix);
+
+        let csm_address = Address::new(prefix, Version::SignaturelessStark, &id.address).to_string();
+        let did = format!("{}{}", DID_PREFIX, csm_address);
+
+        let mut smt = SmtMem::default();
+        let mut states = MemDidStates(HashMap::new());
+        let noop_legacy = |_: &[u8], _: &[u8], _: &[u8]| false;
+
+        let doc1 = r#"{"service":"https://sahyadri.io"}"#;
+        let ch1 = did_stark_challenge_hash("did:create", &did, &csm_address, doc1, 1, 100);
+        let (p1, _) = salher::epoch::authorize_epoch(&hasher, &id, &sk, net_id, salher::params::ActionDomain::DidUpdate, 0, 0, false, &ch1, 50_000).unwrap();
+        let op1 = DidOp::Create {
+            did: did.clone(),
+            csm_address: csm_address.clone(),
+            document: doc1.to_string(),
+            timestamp: 100,
+            auth_proof: p1.to_bytes(),
+        };
+
+        let (root1, changed1) = compute_block_did_changes(sahyadri_smt::EMPTY, &mut smt, &states, &[op1], 10, prefix, &noop_legacy).unwrap();
+        assert_eq!(changed1.len(), 1);
+        assert_eq!(changed1[0].version, 1);
+        assert!(changed1[0].active);
+        for d in changed1 {
+            states.0.insert(did_content_hash(&d), d);
+        }
+
+        let doc2 = r#"{"service":"https://wallet.sahyadri.io"}"#;
+        let ch2 = did_stark_challenge_hash("did:update", &did, &csm_address, doc2, 2, 200);
+        let (p2, _) = salher::epoch::authorize_epoch(&hasher, &id, &sk, net_id, salher::params::ActionDomain::DidUpdate, 0, 5, false, &ch2, 50_000).unwrap();
+        let op2 = DidOp::Update {
+            did: did.clone(),
+            document: doc2.to_string(),
+            timestamp: 200,
+            auth_proof: p2.to_bytes(),
+        };
+
+        let (root2, changed2) = compute_block_did_changes(root1, &mut smt, &states, &[op2], 20, prefix, &noop_legacy).unwrap();
+        assert_eq!(changed2.len(), 1);
+        assert_eq!(changed2[0].version, 2);
+        assert_eq!(changed2[0].document, doc2);
+        for d in changed2 {
+            states.0.insert(did_content_hash(&d), d);
+        }
+
+        let bad_sk = salher::MasterSecret([0x99u8; 32]);
+        let bad_id = salher::epoch::keygen_epoch(&hasher, &bad_sk);
+        let ch3 = did_stark_challenge_hash("did:deactivate", &did, &csm_address, "", 3, 300);
+        let (bad_p, _) = salher::epoch::authorize_epoch(&hasher, &bad_id, &bad_sk, net_id, salher::params::ActionDomain::DidUpdate, 0, 2, false, &ch3, 50_000).unwrap();
+        let bad_op = DidOp::Deactivate { did: did.clone(), timestamp: 300, auth_proof: bad_p.to_bytes() };
+        let (root_bad, changed_bad) = compute_block_did_changes(root2, &mut smt, &states, &[bad_op], 30, prefix, &noop_legacy).unwrap();
+        assert_eq!(root_bad, root2);
+        assert!(changed_bad.is_empty());
+
+        let (p3, _) = salher::epoch::authorize_epoch(&hasher, &id, &sk, net_id, salher::params::ActionDomain::DidUpdate, 0, 2, true, &ch3, 50_000).unwrap();
+        let op3 = DidOp::Deactivate { did: did.clone(), timestamp: 300, auth_proof: p3.to_bytes() };
+        let (_root3, changed3) = compute_block_did_changes(root2, &mut smt, &states, &[op3], 31, prefix, &noop_legacy).unwrap();
+        assert_eq!(changed3.len(), 1);
+        assert!(!changed3[0].active);
+        assert_eq!(changed3[0].version, 3);
+>>>>>>> Stashed changes
     }
 }
