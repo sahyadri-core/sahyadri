@@ -8,7 +8,6 @@ pub mod storage;
 pub mod test_consensus;
 use crate::model::stores::account_store::AccountStoreReader;
 use crate::model::stores::did_states::DidStatesStoreReader;
-use crate::model::stores::proof_roots::ProofRootsStoreReader;
 use crate::model::stores::smt_nodes::DbSmtNodeStoreBase;
 use crate::pipeline::virtual_processor::did_changes::did_key_hash;
 use sahyadri_consensus_core::api::BlockProof;
@@ -608,8 +607,7 @@ impl Consensus {
             self.storage.did_states_store.clone(),
             self.storage.account_roots_store.clone(),
             self.storage.headers_store.clone(),
-        )
-        .with_proof_roots_store(self.storage.proof_roots_store.clone());
+        );
         exporter.export(block_hash)
     }
 
@@ -859,62 +857,26 @@ impl ConsensusApi for Consensus {
         Ok(proof)
     }
 
-    fn get_chain_proof(&self, block_hash: Hash) -> ConsensusResult<Option<sahyadri_consensus_core::api::ChainProofDto>> {
-        let entry = self.proof_roots_store.get(block_hash).map_err(|_| ConsensusError::General("proof_roots_store read failed"))?;
-
-        Ok(entry.map(|e| sahyadri_consensus_core::api::ChainProofDto {
-            block_hash,
-            proof_bytes: if e.chain_proof.is_empty() { None } else { Some(e.chain_proof.clone()) },
-            chain_depth: e.chain_depth,
-            chain_commitment: e.chain_commitment,
-            proof_pending: e.proof_pending,
-        }))
+    fn get_chain_proof(&self, _block_hash: Hash) -> ConsensusResult<Option<sahyadri_consensus_core::api::ChainProofDto>> {
+        // Legacy RPC compatibility method. Chain proofs are no longer produced.
+        Ok(None)
     }
 
-    fn get_block_proof(&self, block_hash: Hash) -> ConsensusResult<Option<BlockProof>> {
-        let entry = self.proof_roots_store.get(block_hash).map_err(|_| ConsensusError::General("proof_roots_store read failed"))?;
-
-        Ok(entry.map(|e| BlockProof {
-            block_hash,
-            blue_score: e.blue_score,
-            aggregated_count: e.aggregated_count,
-            proof_bytes: e.proof,
-        }))
+    fn get_block_proof(&self, _block_hash: Hash) -> ConsensusResult<Option<BlockProof>> {
+        // Legacy root proofs are no longer generated or served.
+        Ok(None)
     }
 
     fn verify_and_insert_block_proof(
         &self,
-        block_hash: Hash,
-        blue_score: u64,
-        aggregated_count: u32,
-        proof_bytes: Vec<u8>,
+        _block_hash: Hash,
+        _blue_score: u64,
+        _aggregated_count: u32,
+        _proof_bytes: Vec<u8>,
     ) -> ConsensusResult<()> {
-        // 1. Deserialize BatchStarkProof (the actual inner proof type)
-        use p3_circuit_prover::BatchStarkProof;
-        use sahyadri_plonky3::aggregate::{RecursionConfig, verify_batch_stark_proof};
-
-        let proof: BatchStarkProof<RecursionConfig> =
-            bincode::deserialize(&proof_bytes).map_err(|_| ConsensusError::General("block_root_proof: deserialize failed"))?;
-
-        // 2. Real cryptographic verification
-        verify_batch_stark_proof(&proof).map_err(|e| {
-            log::warn!("block_root_proof: verify failed for {block_hash}: {e:?}");
-            ConsensusError::General("block_root_proof: verify failed")
-        })?;
-
-        // 3. Store
-        let entry = crate::model::stores::proof_roots::ProofRootEntry {
-            proof: proof_bytes,
-            blue_score,
-            aggregated_count,
-            chain_commitment: [0u8; 32],
-            chain_depth: 0,
-            chain_proof: Vec::new(),
-            nearest_checkpoint: None,
-            proof_pending: false,
-        };
-        self.proof_roots_store.insert_sync(block_hash, &entry).map_err(|_| ConsensusError::General("proof_roots insert failed"))?;
-        Ok(())
+        // Reject old peer-supplied STARK batches. Native transaction authorization
+        // continues through the normal consensus transaction validator.
+        Err(ConsensusError::General("legacy block-proof verification is disabled"))
     }
 
     // ============= SAHYADRI DID IMPLEMENTATIONS =============
