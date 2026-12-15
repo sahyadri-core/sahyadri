@@ -36,7 +36,7 @@ pub struct SyncWaveMetadata {
     pub chunk_size: u32,
     /// Total number of chunks.
     pub total_chunks: u32,
-    /// Optional O(1) recursive `ChainProofWire` bytes attesting genesis -> checkpoint continuity.
+    /// Reserved legacy proof field retained for wire compatibility. Current nodes ignore it.
     #[serde(default)]
     pub chain_proof_wire: Option<Vec<u8>>,
 }
@@ -163,7 +163,6 @@ pub enum SyncWaveError {
     NodeHashMismatch(H256),
     StateHashMismatch(Hash),
     DanglingReference(H256),
-    ChainProofInvalid(String),
 }
 
 impl std::fmt::Display for SyncWaveError {
@@ -187,7 +186,6 @@ impl std::fmt::Display for SyncWaveError {
             Self::NodeHashMismatch(h) => write!(f, "node content-address mismatch: {h:?}"),
             Self::StateHashMismatch(h) => write!(f, "state content-hash mismatch: {h}"),
             Self::DanglingReference(h) => write!(f, "dangling SMT reference: {h:?}"),
-            Self::ChainProofInvalid(msg) => write!(f, "O(1) chain proof verification failed: {msg}"),
         }
     }
 }
