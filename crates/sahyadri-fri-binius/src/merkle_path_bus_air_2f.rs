@@ -27,8 +27,7 @@ use p3_binary_field::BinaryField128;
 use p3_bus::{BusActivation, BusDirection, BusInteractionBuilder, BusName};
 use p3_field::PrimeCharacteristicRing;
 
-/// Bus channel — must match `Poseidon2bBusAir` push name
-/// (`p3_recursion::frost_gkr::poseidon2b_bus_air::MERKLE_COMPRESS`).
+/// Shared bus channel for Poseidon2b Merkle-compression tuples.
 pub const MERKLE_COMPRESS: BusName<'static> = BusName::new("sahyadri_merkle_compress");
 
 // ── Column layout (WIDTH = 7) ──
