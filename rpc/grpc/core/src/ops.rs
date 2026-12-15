@@ -63,7 +63,7 @@ pub enum SahyadridPayloadOps {
     SubmitTransaction,
     SubmitTransactionReplacement,
     SubmitAccountTransaction,
-    SubmitFlashTransaction,
+    SubmitSalherTransaction,
     SubmitDidCreate,
     SubmitDidUpdate,
     SubmitDidDeactivate,
