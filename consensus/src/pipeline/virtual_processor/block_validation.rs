@@ -205,8 +205,8 @@ impl VirtualStateProcessor {
             super::processor::SAHYADRI_TREASURY_PUBKEY_HEX,
         );
         let flash_txs = self.validated_flash_for_block(&raw_flash, header.daa_score)?;
-        let raw_stark_flash = crate::pipeline::virtual_processor::account_changes::extract_stark_flash_txs(&txs_for_effects);
-        let stark_flash_txs = self.validated_stark_flash_for_block(&raw_stark_flash, header.daa_score)?;
+        let raw_salher = crate::pipeline::virtual_processor::account_changes::extract_salher_txs(&txs_for_effects);
+        let salher_txs = self.validated_salher_for_block(&raw_salher, header.daa_score)?;
 
         let db_base = crate::model::stores::smt_nodes::DbSmtNodeStoreBase::new(&*self.smt_nodes_store);
         let mut smt_overlay = sahyadri_smt::OverlayStore::new(&db_base);
@@ -227,12 +227,12 @@ impl VirtualStateProcessor {
             sahyadri_dilithium::DilithiumKeyPair::verify(pk, &s, msg, b"", sahyadri_dilithium::SAHYADRI_MODE)
         };
 
-        let (accounts_root, changes) = crate::pipeline::virtual_processor::account_changes::compute_block_account_changes_with_stark(
+        let (accounts_root, changes) = crate::pipeline::virtual_processor::account_changes::compute_block_account_changes_with_salher(
             parent_root,
             &mut smt_overlay,
             &*self.account_states_store,
             &flash_txs,
-            &stark_flash_txs,
+            &salher_txs,
             &rewards,
             header.daa_score,
             fee_sinks.as_ref(),
@@ -404,20 +404,20 @@ impl VirtualStateProcessor {
     /// - flag off + flash in block → reject (account-commitment error)
     /// - flag on, batch validates → Ok(filtered)
     /// - flag on, batch fails → reject (account-commitment error)
-    pub(super) fn validated_stark_flash_for_block(
+    pub(super) fn validated_salher_for_block(
         &self,
-        raw_stark: &[sahyadri_consensus_core::tx::StarkFlashTransaction],
+        raw_salher: &[sahyadri_consensus_core::tx::SalherTransaction],
         daa_score: u64,
-    ) -> BlockProcessResult<Vec<sahyadri_consensus_core::tx::StarkFlashTransaction>> {
-        if raw_stark.is_empty() {
+    ) -> BlockProcessResult<Vec<sahyadri_consensus_core::tx::SalherTransaction>> {
+        if raw_salher.is_empty() {
             return Ok(Vec::new());
         }
         if !self.enable_flash_tx {
-            log::debug!("block contains {} stark flash txs but enable_flash_tx=false", raw_stark.len());
+            log::debug!("block contains {} salher txs but enable_flash_tx=false", raw_salher.len());
             return Err(AccountCommitmentComputeFailed);
         }
-        self.transaction_validator.filter_stark_flash_deterministic(raw_stark, daa_score).map_err(|e| {
-            log::warn!("stark flash batch rejected: {:?}", e);
+        self.transaction_validator.filter_salher_deterministic(raw_salher, daa_score).map_err(|e| {
+            log::warn!("salher batch rejected: {:?}", e);
             AccountCommitmentComputeFailed
         })
     }
