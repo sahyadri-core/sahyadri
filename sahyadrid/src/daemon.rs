@@ -804,30 +804,10 @@ Do you confirm? (y/n)";
             );
         }
 
-        let pinned_chain_verifier = match std::env::var("SAHYADRI_CHAIN_VERIFIER_PIN").ok() {
-            Some(hex_pin) if !hex_pin.is_empty() => match {
-                let s = hex_pin.trim();
-                if s.len() % 2 != 0 {
-                    Err("odd hex length".to_string())
-                } else {
-                    (0..s.len()).step_by(2).map(|i| u8::from_str_radix(&s[i..i + 2], 16).map_err(|e| e.to_string())).collect::<Result<
-                        Vec<u8>,
-                        String,
-                    >>(
-                    )
-                }
-            } {
-                Ok(bytes) => Some(bytes),
-                Err(e) => panic!("SyncWave: invalid SAHYADRI_CHAIN_VERIFIER_PIN hex: {e}"),
-            },
-            _ => None,
-        };
-
         let config = crate::sync_wave_bootstrap::SyncWaveBootstrapConfig {
             peer_url,
             checkpoint_hash: checkpoint,
             checkpoint_root,
-            pinned_chain_verifier,
             timeout_secs: 120,
             insecure,
         };
