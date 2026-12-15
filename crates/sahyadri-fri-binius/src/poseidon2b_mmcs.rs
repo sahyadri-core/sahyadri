@@ -6,10 +6,9 @@
 //!
 //! # Why
 //!
-//! Plonky3's BinaryPcs uses `GroupedCodewordMmcs` with a level tree (blake3
-//! by default in test configs). For on-chain PoW, we want Poseidon2b
-//! compression so the same hash underlies both the PoC chain and PoW
-//! verification. This Mmcs is what 3F should use in T1.0b.
+//! The binary-field PCS composes grouped codeword commitments with a level
+//! tree. For on-chain PoW, we use Poseidon2b compression so the same hash
+//! underlies both the proof commitment path and PoW verification.
 //!
 //! # Digest format
 //!
