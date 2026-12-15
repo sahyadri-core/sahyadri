@@ -10,6 +10,7 @@ license.workspace = true
 repository.workspace = true
 
 [dependencies]
+sahyadri-salher.workspace = true
 bincode = "1.3"
 sahyadri-addresses.workspace = true
 sahyadri-consensus-core.workspace = true
@@ -26,7 +27,6 @@ sahyadri-p2p-flows.workspace = true
 sahyadri-p2p-lib.workspace = true
 sahyadri-p2p-mining.workspace = true
 sahyadri-perf-monitor.workspace = true
-sahyadri-plonky3.workspace = true
 sahyadri-rpc-core.workspace = true
 sahyadri-txscript.workspace = true
 sahyadri-utils.workspace = true

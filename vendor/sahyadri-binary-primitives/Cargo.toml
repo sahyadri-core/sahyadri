@@ -1,25 +1,17 @@
 
 [workspace]
 resolver = "2"
-members = [
-    "circuit",
-    "circuit-prover",
-    "poseidon-circuit-cols",
-    "poseidon1-circuit-air",
-    "poseidon2-circuit-air",
-    "recursion",
-    "test-utils",
-]
+members = ["p3-poseidon2b"]
 
 [workspace.package]
-description = "Plonky3 native support for recursive proof composition"
+description = "Sahyadri binary-field hashing primitives"
 version = "0.1.0"
 edition = "2024"
 license = "MIT OR Apache-2.0"
-repository = "https://github.com/Plonky3/Plonky3-recursion"
-homepage = "https://github.com/Plonky3/Plonky3-recursion"
-keywords = ["cryptography", "SNARK", "PLONK", "FRI", "plonky3"]
-categories = ["cryptography::cryptocurrencies"]
+repository = "https://github.com/sahyadri-core/sahyadri"
+homepage = "https://github.com/sahyadri-core/sahyadri"
+keywords = ["cryptography", "hashing", "binary-field"]
+categories = ["cryptography"]
 
 [workspace.lints]
 rust.rust_2018_idioms = { level = "deny", priority = -1 }
@@ -53,7 +45,7 @@ itertools = { version = "0.15.0", default-features = false, features = ["use_all
 libmimalloc-sys = { version = "0.1", default-features = false, features = ["extended"] }
 mimalloc = { version = "0.1", default-features = false }
 
-# Plonky3 dependencies - shared across all crates
+# Upstream field and AIR interfaces used by retained hashing primitives
 p3-air = "0.8.0"
 p3-baby-bear = "0.8.0"
 p3-batch-stark = "0.8.0"
@@ -67,8 +59,6 @@ p3-challenger = "0.8.0"
 p3-circle = "0.8.0"
 
 # Local dependencies
-p3-circuit = { path = "circuit", version = "0.1.0" }
-p3-circuit-prover = { path = "circuit-prover", version = "0.1.0" }
 p3-commit = "0.8.0"
 p3-dft = "0.8.0"
 p3-field = "0.8.0"
@@ -84,17 +74,12 @@ p3-merkle-tree = "0.8.0"
 p3-monty-31 = "0.8.0"
 p3-multi-stark = "0.8.0"
 p3-multilinear-util = "0.8.0"
-p3-poseidon-circuit-cols = { path = "poseidon-circuit-cols", version = "0.1.0" }
 p3-poseidon1 = "0.8.0"
 p3-poseidon1-air = "0.8.0"
-p3-poseidon1-circuit-air = { path = "poseidon1-circuit-air", version = "0.1.0" }
 p3-poseidon2 = "0.8.0"
 p3-poseidon2-air = "0.8.0"
-p3-poseidon2-circuit-air = { path = "poseidon2-circuit-air", version = "0.1.0" }
-p3-recursion = { path = "recursion", version = "0.1.0" }
 p3-sumcheck = "0.8.0"
 p3-symmetric = "0.8.0"
-p3-test-utils = { path = "test-utils", version = "0.1.0" }
 p3-uni-stark = "0.8.0"
 p3-util = "0.8.0"
 p3-whir = "0.8.0"
@@ -113,11 +98,8 @@ tracing-subscriber = { version = "0.3.23", default-features = false, features = 
 unroll = { version = "0.1.5", default-features = false }
 
 [patch.crates-io]
-p3-binary-field = { path = "/home/surajdatir/plonky3-recursion-sahyadri/vendor/p3-binary-field" }
+p3-binary-field = { path = "vendor/p3-binary-field" }
 p3-binary-pcs = { path = "vendor/p3-binary-pcs" }
-p3-blake3-air = { path = "vendor/p3-blake3-air" }
-p3-fri = { path = "vendor/p3-fri" }
-p3-sumcheck = { path = "vendor/p3-sumcheck" }
 
 [profile.profiling]
 inherits = "release"
