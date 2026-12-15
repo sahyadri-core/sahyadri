@@ -59,11 +59,9 @@ pub mod pipeline;
 pub mod processes;
 pub mod test_helpers;
 
-// ─── Global signal: worker → P2P broadcast ────────────────────────
+// ─── Legacy proof-broadcast signal ─────────────────────────────────
 //
-// Worker thread signals when a root proof is stored in `proof_roots_store`.
-// The P2P flow (protocol/flows) reads from this channel to broadcast
-// `BlockRootProof` messages to peers — event-driven, no polling.
+// Retained temporarily for P2P source compatibility. The retired proof worker no longer produces events on this channel.
 
 pub static PROOF_BROADCAST: once_cell::sync::Lazy<(
     crossbeam_channel::Sender<sahyadri_hashes::Hash>,
