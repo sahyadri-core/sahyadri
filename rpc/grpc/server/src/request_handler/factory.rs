@@ -99,7 +99,7 @@ impl Factory {
                 StopNotifyingRegistryChanged,
                 StopNotifyingPruningPointRegistryUnitSetOverride,
                 SubmitAccountTransaction,
-                SubmitFlashTransaction,
+                SubmitSalherTransaction,
                 SubmitDidCreate,
                 SubmitDidUpdate,
                 SubmitDidDeactivate,
