@@ -1005,6 +1005,13 @@ impl SalherTransaction {
     }
 }
 
+
+// ============================================================================
+// SAHYADRI SALHER TRANSACTION — Stateful Hash-Chain Authorization
+// ============================================================================
+
+
+
 #[cfg(test)]
 mod tests {
     use super::*;
