@@ -6,7 +6,7 @@
 //!   32-byte Goldilocks Poseidon2 commitment
 //!
 //! Authorization:
-//!   FLASH_STARK proof path
+//!   SALHER_TX proof path
 //!   No conventional account signature
 //!
 
@@ -197,6 +197,6 @@ impl Account for SignaturelessStark {
         _payment_secret: &Option<Secret>,
         _addresses: &[&'l Address],
     ) -> Result<Vec<(&'l Address, sahyadri_bip32::DilithiumSeed)>> {
-        Err(Error::Custom("Signatureless STARK account must use FLASH_STARK authorization, not legacy PSKT signing".to_string()))
+        Err(Error::Custom("Signatureless STARK account must use SALHER_TX authorization, not legacy PSKT signing".to_string()))
     }
 }
