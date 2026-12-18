@@ -56,10 +56,10 @@ pub struct AccountProofState {
     pub balance: u64,
     pub recent_flashes: Vec<AccountProofFlashEntry>,
     #[serde(default)]
-    pub salher_index: u64,
+    pub saras_index: u64,
     #[serde(default)]
-    pub salher_commitment: Option<[u8; 32]>,
-    pub salher_used_bitmap: u64,
+    pub saras_commitment: Option<[u8; 32]>,
+    pub saras_used_bitmap: u64,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]

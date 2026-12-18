@@ -439,6 +439,22 @@ pub trait ConsensusApi: Send + Sync {
         unimplemented!()
     }
 
+    fn get_pose_receipt(&self, _hash: Hash) -> Option<Vec<u8>> {
+        None
+    }
+
+    fn verify_peer_pose_receipt(&self, _hash: Hash, _receipt_bytes: &[u8]) -> Result<(), String> {
+        Ok(())
+    }
+
+    fn get_latest_dhara_epoch_terminal(&self) -> Option<Vec<u8>> {
+        None
+    }
+
+    fn verify_peer_dhara_epoch_terminal(&self, _dhet_bytes: &[u8]) -> Result<u64, String> {
+        Ok(0)
+    }
+
     fn get_block_transactions(&self, _hash: Hash, _indices: Option<Vec<TransactionIndexType>>) -> ConsensusResult<Vec<Transaction>> {
         unimplemented!()
     }

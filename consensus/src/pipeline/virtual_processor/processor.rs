@@ -137,7 +137,7 @@ pub struct VirtualStateProcessor {
     pub(super) max_block_parents: u8,
     pub(super) mergeset_size_limit: u64,
     /// Enables the Sahyadri Flash Transaction (SFT) nonce-less path.
-    pub(super) enable_flash_tx: bool,
+    pub(super) enable_saras_tx: bool,
     /// Network prefix for address derivation (csm / csmtest / ...).
     pub(super) network_prefix: Prefix,
 
@@ -169,6 +169,8 @@ pub struct VirtualStateProcessor {
     pub(super) smt_nodes_store: Arc<DbSmtNodeStore>,
     pub(super) account_roots_store: Arc<DbAccountRootsStore>,
     pub(super) account_states_store: Arc<DbAccountStatesStore>,
+    pub(super) dhara_pof: Arc<parking_lot::Mutex<Option<crate::pipeline::virtual_processor::pof_bridge::DharaPoseRuntime>>>,
+    pub(super) dhara_epoch: Arc<parking_lot::Mutex<Option<crate::pipeline::virtual_processor::epoch_bridge::DharaEpochRuntime>>>,
     pub(super) did_states_store: Arc<DbDidStatesStore>,
     pub(super) pruning_meta_stores: Arc<RwLock<PruningMetaStores>>,
 
@@ -209,6 +211,111 @@ pub struct VirtualStateProcessor {
 }
 
 impl VirtualStateProcessor {
+    pub fn enable_dhara_pose(&self, step_max_changes: usize) {
+        let mut guard = self.dhara_pof.lock();
+        if guard.is_none() {
+            *guard = Some(crate::pipeline::virtual_processor::pof_bridge::DharaPoseRuntime::open_or_new(
+                self.db.clone(),
+                step_max_changes,
+            ));
+        }
+    }
+
+    pub fn dhara_pose_sync_wave_checkpoint(
+        &self,
+    ) -> Option<crate::pipeline::virtual_processor::pof_bridge::SyncWavePoseCheckpoint> {
+        self.dhara_pof.lock().as_ref().and_then(|rt| rt.export_sync_wave_checkpoint())
+    }
+
+    pub fn get_dhara_pose_receipt(&self, hash: Hash) -> Option<Vec<u8>> {
+        if let Some(ref rt) = *self.dhara_pof.lock() {
+            if let Some((last_hash, receipt)) = rt.last_receipt() {
+                if last_hash == hash {
+                    if let Ok(bytes) = receipt.to_bytes() {
+                        return Some(bytes);
+                    }
+                }
+            }
+        }
+        let store = crate::pipeline::virtual_processor::pof_bridge::DbPoseStore::new(
+            self.db.clone(),
+            sahyadri_database::prelude::CachePolicy::Empty,
+        );
+        store.get_receipt(hash).ok().flatten()
+    }
+
+    pub fn verify_peer_pose_receipt(&self, hash: Hash, receipt_bytes: &[u8]) -> Result<(), String> {
+        let receipt = crate::pipeline::virtual_processor::pof_bridge::PofBlockReceipt::from_bytes(receipt_bytes)
+            .map_err(|e| e.to_string())?;
+        crate::pipeline::virtual_processor::pof_bridge::validate_receipt_structure(&receipt)
+            .map_err(|e| e.to_string())?;
+        if let Some(ref mut rt) = *self.dhara_pof.lock() {
+            rt.verify_peer_receipt(&receipt).map_err(|e| e.to_string())?;
+        }
+        let store = crate::pipeline::virtual_processor::pof_bridge::DbPoseStore::new(
+            self.db.clone(),
+            sahyadri_database::prelude::CachePolicy::Empty,
+        );
+        let _ = store.save_receipt(hash, receipt_bytes.to_vec());
+        Ok(())
+    }
+
+    pub fn dhara_pose_root(&self) -> Option<[u8; 32]> {
+        self.dhara_pof.lock().as_ref().map(|rt| rt.root_bytes())
+    }
+
+pub fn dhara_pose_last_receipt(
+        &self,
+    ) -> Option<(Hash, crate::pipeline::virtual_processor::pof_bridge::PofBlockReceipt)> {
+        self.dhara_pof.lock().as_ref().and_then(|rt| rt.last_receipt())
+    }
+
+    pub fn enable_dhara_epoch(&self, epoch_len_blocks: u64) {
+        let mut guard = self.dhara_epoch.lock();
+        if guard.is_none() {
+            *guard = Some(
+                crate::pipeline::virtual_processor::epoch_bridge::DharaEpochRuntime::open_or_new(
+                    Some(self.db.clone()),
+                    sahyadri_dhara::params::DEFAULT_KAPPA,
+                    self.genesis.hash.as_bytes(),
+                    epoch_len_blocks,
+                ),
+            );
+        }
+    }
+
+    pub fn get_latest_dhara_epoch_terminal(&self) -> Option<Vec<u8>> {
+        if let Some(ref mut rt) = *self.dhara_epoch.lock() {
+            if let Some(bytes) = rt.latest_dhet_bytes() {
+                return Some(bytes);
+            }
+        }
+        let store = crate::pipeline::virtual_processor::epoch_bridge::DbDhetStore::new(
+            self.db.clone(),
+            sahyadri_database::prelude::CachePolicy::Empty,
+        );
+        store.get_latest_epoch_terminal().ok().flatten()
+    }
+
+    pub fn verify_peer_dhara_epoch_terminal(&self, dhet_bytes: &[u8]) -> Result<u64, String> {
+        let gen_hash = sahyadri_dhara::poseidon2::bytes32_to_fp4(&self.genesis.hash.as_bytes());
+        let gen_root = sahyadri_dhara::merkle::IndexedMerkleTree::new().root();
+        let epoch_idx =
+            crate::pipeline::virtual_processor::epoch_bridge::DharaEpochRuntime::verify_dhet_cold_sync(
+                sahyadri_dhara::params::DEFAULT_KAPPA,
+                gen_hash,
+                gen_root,
+                dhet_bytes,
+            )
+            .map_err(|e| e.to_string())?;
+        let store = crate::pipeline::virtual_processor::epoch_bridge::DbDhetStore::new(
+            self.db.clone(),
+            sahyadri_database::prelude::CachePolicy::Empty,
+        );
+        let _ = store.save_epoch_terminal(epoch_idx, dhet_bytes.to_vec());
+        Ok(epoch_idx)
+    }
+
     #[allow(clippy::too_many_arguments)]
     pub fn new(
         receiver: CrossbeamReceiver<VirtualStateProcessingMessage>,
@@ -223,7 +330,7 @@ impl VirtualStateProcessor {
         notification_root: Arc<ConsensusNotificationRoot>,
         counters: Arc<ProcessingCounters>,
         mining_rules: Arc<MiningRules>,
-        enable_flash_tx: bool,
+        enable_saras_tx: bool,
     ) -> Self {
         let env_usize =
             |name: &str, default: usize| std::env::var(name).ok().and_then(|value| value.parse::<usize>().ok()).unwrap_or(default);
@@ -233,6 +340,7 @@ impl VirtualStateProcessor {
             env_usize("SAHYADRI_ASHWA_SHADOW_MAX_PARENT_EDGES", 100_000),
             env_usize("SAHYADRI_ASHWA_ORDER_CACHE_BYTES", 64 * 1024 * 1024),
         );
+        let pof_db = db.clone();
         let processor = Self {
             receiver,
             pruning_sender,
@@ -242,7 +350,7 @@ impl VirtualStateProcessor {
             genesis: params.genesis.clone(),
             max_block_parents: params.max_block_parents(),
             mergeset_size_limit: params.mergeset_size_limit(),
-            enable_flash_tx,
+            enable_saras_tx,
             network_prefix: match NetworkType::from(params.net) {
                 NetworkType::Mainnet => Prefix::Mainnet,
                 NetworkType::Testnet => Prefix::Testnet,
@@ -269,6 +377,32 @@ impl VirtualStateProcessor {
             pruning_samples_store: storage.pruning_samples_store.clone(),
             acceptance_data_store: storage.acceptance_data_store.clone(),
             account_store: storage.account_store.clone(),
+            dhara_pof: Arc::new(parking_lot::Mutex::new(
+                if std::env::var("SAHYADRI_DHARA_POF")
+                    .map(|v| v == "1" || v.eq_ignore_ascii_case("true"))
+                    .unwrap_or(false)
+                {
+                    Some(crate::pipeline::virtual_processor::pof_bridge::DharaPoseRuntime::open_or_new(
+                        pof_db.clone(),
+                        crate::pipeline::virtual_processor::pof_bridge::DEFAULT_STEP_MAX_CHANGES,
+                    ))
+                } else {
+                    None
+                },
+            )),
+            dhara_epoch: Arc::new(parking_lot::Mutex::new(
+                if std::env::var("SAHYADRI_DHARA_EPOCH")
+                    .map(|v| v == "1" || v.eq_ignore_ascii_case("true"))
+                    .unwrap_or(false)
+                {
+                    Some(crate::pipeline::virtual_processor::epoch_bridge::DharaEpochRuntime::open_default(
+                        pof_db,
+                        params.genesis.hash.as_bytes(),
+                    ))
+                } else {
+                    None
+                },
+            )),
             virtual_stores: storage.virtual_stores.clone(),
             smt_nodes_store: storage.smt_nodes_store.clone(),
             account_roots_store: storage.account_roots_store.clone(),
@@ -1796,9 +1930,8 @@ impl VirtualStateProcessor {
 
                     for tx in txs.iter().skip(1) {
                         if let Some(flash) = sahyadri_consensus_core::tx::FlashTransaction::from_transaction(tx) {
-                            touched.insert(crate::pipeline::virtual_processor::salher_tx::flash_pubkey_to_spk(&flash.pubkey));
-
-                            touched.insert(crate::pipeline::virtual_processor::salher_tx::hash20_to_p2pkh_spk(&flash.recipient));
+                            touched.insert(crate::pipeline::virtual_processor::flash_tx::flash_addr_to_spk(&flash.sender_addr));
+                            touched.insert(crate::pipeline::virtual_processor::flash_tx::flash_addr_to_spk(&flash.recipient));
                         }
                     }
                 }
@@ -1935,14 +2068,6 @@ impl VirtualStateProcessor {
                             return;
                         }
                     };
-                    let raw_salher = crate::pipeline::virtual_processor::account_changes::extract_salher_txs(&txs);
-                    let salher_txs = match self.validated_salher_for_block(&raw_salher, daa) {
-                        Ok(stx) => stx,
-                        Err(e) => {
-                            log::error!("SAHYADRI: commit aborted; SalherTx validation failed for {}: {:?}", hash, e);
-                            return;
-                        }
-                    };
 
                     let db_base = crate::model::stores::smt_nodes::DbSmtNodeStoreBase::new(&*self.smt_nodes_store);
                     let mut overlay = sahyadri_smt::OverlayStore::new(&db_base);
@@ -1966,21 +2091,24 @@ impl VirtualStateProcessor {
                         result
                     };
 
-                    match crate::pipeline::virtual_processor::account_changes::compute_block_account_changes_with_salher(
+                    match crate::pipeline::virtual_processor::account_changes::compute_block_account_changes_with_saras_flash_context(
                         parent_root,
                         &mut overlay,
                         &*self.account_states_store,
                         &flash_txs,
-                        &salher_txs,
                         &rewards,
                         daa,
                         fee_sinks.as_ref(),
+                        self.transaction_validator.saras_net_id(),
+                        self.transaction_validator.saras_network_domain(),
                     ) {
-                        Ok((accounts_root, changes)) => {
+                        Ok((accounts_root, mut changes)) => {
                             match crate::pipeline::virtual_processor::did_changes::compute_block_did_changes(
                                 accounts_root,
                                 &mut overlay,
                                 &*self.did_states_store,
+                                &*self.account_states_store,
+                                &mut changes,
                                 &did_ops,
                                 daa,
                                 self.network_prefix,
@@ -2020,6 +2148,31 @@ impl VirtualStateProcessor {
                                     for (spk, state) in changes.iter() {
                                         if let Err(e) = self.account_store.set_batch(&mut batch, spk, state.clone()) {
                                             log::error!("SAHYADRI: live account write failed for {}: {:?}", hash, e);
+                                        }
+                                    }
+                                    if let Some(ref mut pof_rt) = *self.dhara_pof.lock() {
+                                        let t_pose = std::time::Instant::now();
+                                        match pof_rt.on_block_committed_with_batch(&mut batch, hash, daa, &changes) {
+                                            Ok(receipt) => {
+                                                let wire_bytes: usize = receipt.steps.iter().map(|s| s.proof_bytes.len()).sum();
+                                                log::info!(
+                                                    "DHARA PoF: block {} daa={} steps={} wire={:.1}KB elapsed={:.1}ms root={}",
+                                                    hash,
+                                                    daa,
+                                                    receipt.steps.len(),
+                                                    wire_bytes as f64 / 1024.0,
+                                                    t_pose.elapsed().as_secs_f64() * 1000.0,
+                                                    faster_hex::hex_string(&receipt.new_root),
+                                                );
+                                            }
+                                            Err(e) => {
+                                                log::error!("DHARA PoF: proof/verify failed for {}: {}", hash, e);
+                                            }
+                                        }
+                                    }
+                                    if let Some(ref mut epoch_rt) = *self.dhara_epoch.lock() {
+                                        if let Err(e) = epoch_rt.on_block_committed_with_header(&header, &changes) {
+                                            log::warn!("DHARA Epoch: async enqueue skipped for {}: {}", hash, e);
                                         }
                                     }
                                     // Account states
@@ -2933,129 +3086,38 @@ impl VirtualStateProcessor {
             SAHYADRI_TREASURY_PUBKEY_HEX,
         );
 
-        let db_base = crate::model::stores::smt_nodes::DbSmtNodeStoreBase::new(&*self.smt_nodes_store);
-        let mut smt_overlay = sahyadri_smt::OverlayStore::new(&db_base);
-        // First compute accounts root
-        // defensive fix: previously fell back to
-        // EMPTY on compute failure, which produced a header with an EMPTY
-        // account_commitment — always rejected at verify — triggering cascade
-        // disqualification of descendants. Now: drop ALL flash txs from the
-        // template on failure (coinbase-only template is always valid since
-        // rewards are bounded u64). This lets the chain progress with empty
-        // blocks instead of halting on a bad flash tx in mempool.
-        // Apply the same deterministic fee/signature/expiry rules used
-        // by block verification. Never build a commitment from an invalid
-        // FlashTx that the verifier would reject.
-        //
-        // Deduplicate across the complete batch while preserving the first
-        // occurrence, then canonicalize the accepted transactions by flash_id.
-        let mut actual_flash_txs = Vec::with_capacity(template_flash_txs.len());
-        let mut seen_flash_ids = std::collections::HashSet::with_capacity(template_flash_txs.len());
+        let mut actual_flash_txs = self.validated_flash_for_block(&template_flash_txs, virtual_state.daa_score)?;
+        actual_flash_txs.sort_by_key(|tx| (tx.sender_addr, tx.state_index, tx.flash_id()));
 
-        for flash in &template_flash_txs {
-            let flash_id = flash.flash_id();
-
-            if !seen_flash_ids.insert(flash_id) {
-                log::debug!("SAHYADRI: duplicate FlashTx excluded from template: {:?}", flash_id);
-                continue;
-            }
-
-            match self.transaction_validator.filter_flash_deterministic(std::slice::from_ref(flash), virtual_state.daa_score) {
-                Ok(mut accepted) => actual_flash_txs.append(&mut accepted),
-                Err(e) => {
-                    log::debug!("SAHYADRI: invalid FlashTx excluded from template: {:?}: {:?}", flash_id, e);
-                }
-            }
-        }
-
-        // Both builder and verifier now process the same canonical order.
-        actual_flash_txs.sort_by_key(|tx| tx.flash_id());
-
-        let mut template_salher_txs = crate::pipeline::virtual_processor::account_changes::extract_salher_txs(&txs);
-        template_salher_txs.sort_by_key(|tx| (tx.sender_addr, tx.state_index, tx.salher_id()));
-        let actual_salher_txs = self
-            .transaction_validator
-            .filter_salher_deterministic(&template_salher_txs, virtual_state.daa_score)
-            .unwrap_or_default();
-        let accepted_salher_ids: std::collections::HashSet<_> = actual_salher_txs.iter().map(|tx| tx.salher_id()).collect();
+        let accepted_flash_ids: std::collections::HashSet<_> =
+            actual_flash_txs.iter().map(|tx| tx.flash_id()).collect();
         txs.retain(|tx| {
-            if let Some(stx) = sahyadri_consensus_core::tx::SalherTransaction::from_transaction(tx) {
-                accepted_salher_ids.contains(&stx.salher_id())
+            if let Some(flash) = sahyadri_consensus_core::tx::FlashTransaction::from_transaction(tx) {
+                accepted_flash_ids.contains(&flash.flash_id())
             } else {
                 true
             }
         });
 
-        let accounts_root_h256 = loop {
-            match crate::pipeline::virtual_processor::account_changes::compute_block_account_changes_with_salher(
-                parent_root,
-                &mut smt_overlay,
-                &*self.account_states_store,
-                &actual_flash_txs,
-                &actual_salher_txs,
-                &template_rewards,
-                virtual_state.daa_score,
-                fee_sinks.as_ref(),
-            ) {
-                Ok((root, _changes)) => break root,
-                Err(e) => {
-                    if !actual_flash_txs.is_empty() {
-                        let prev_len = actual_flash_txs.len();
-                        let new_len = prev_len * 3 / 4;
-                        if new_len == 0 {
-                            actual_flash_txs.clear();
-                        } else {
-                            actual_flash_txs.truncate(new_len);
-                        }
-                        log::debug!("{}→{} flash txs after {:?}", prev_len, actual_flash_txs.len(), e);
-                        smt_overlay = sahyadri_smt::OverlayStore::new(&db_base);
-                        continue;
-                    }
-                    log::error!("SAHYADRI: coinbase-only account commitment computation failed: {:?}", e);
-                    return Err(RuleError::AccountCommitmentComputeFailed);
-                }
-            }
-        };
+        let db_base = crate::model::stores::smt_nodes::DbSmtNodeStoreBase::new(&*self.smt_nodes_store);
+        let mut smt_overlay = sahyadri_smt::OverlayStore::new(&db_base);
+        let (accounts_root_h256, mut account_changes) = crate::pipeline::virtual_processor::account_changes::compute_block_account_changes_with_saras_flash_context(
+            parent_root,
+            &mut smt_overlay,
+            &*self.account_states_store,
+            &actual_flash_txs,
+            &template_rewards,
+            virtual_state.daa_score,
+            fee_sinks.as_ref(),
+            self.transaction_validator.saras_net_id(),
+            self.transaction_validator.saras_network_domain(),
+        )
+        .map_err(|e| {
+            log::error!("SAHYADRI: account commitment compute failed while building template: {:?}", e);
+            RuleError::AccountCommitmentComputeFailed
+        })?;
 
-        // COMPLETE: truncate txs to surviving flash subset.
-        //
-        // Previous commit (f4f0af2) added 25%-drop narrowing to actual_flash_txs (used
-        // for commitment calculation) but left block.transactions with the full original
-        // list. Header's hash_merkle_root and account_commitment were committed over the
-        // subset; block carried all txs; verify read all txs, hit InsufficientFunds,
-        // disqualified, cascade halted the chain.
-        //
-        // Fix: rebuild txs as [coinbase] + [surviving flash txs] + [non-flash non-coinbase]
-        // and recompute hash_merkle_root over the truncated list.
-        //
-        // accepted_id_merkle_root derives from the mergeset acceptance, not from this block's own
-        // transactions, so truncating the list does not change it.
-        let is_flash_payload_m01 =
-            |tx: &sahyadri_consensus_core::tx::Transaction| -> bool { tx.payload.len() >= 8 && &tx.payload[..8] == b"FLASH_V1" };
-        let truncated_txs_m01: Vec<sahyadri_consensus_core::tx::Transaction> = {
-            let mut v = Vec::with_capacity(1 + actual_flash_txs.len() + txs.len());
-            v.push(txs[0].clone());
-            for flash in &actual_flash_txs {
-                v.push(flash.to_transaction());
-            }
-            for tx in txs.iter().skip(1) {
-                if !is_flash_payload_m01(tx) {
-                    v.push(tx.clone());
-                }
-            }
-            v
-        };
-        let dropped_m01 = txs.len().saturating_sub(truncated_txs_m01.len());
-        if dropped_m01 > 0 {
-            log::debug!(
-                "truncated block txs {} -> {} (dropped {} flash txs to match surviving subset)",
-                txs.len(),
-                truncated_txs_m01.len(),
-                dropped_m01
-            );
-        }
-        let txs = truncated_txs_m01;
-        let hash_merkle_root = calc_hash_merkle_root(txs.iter()); // recomputed below over truncated txs
+        let hash_merkle_root = calc_hash_merkle_root(txs.iter());
 
         // Extract DID ops from template txs
         let template_did_ops: Vec<_> = txs
@@ -3078,6 +3140,8 @@ impl VirtualStateProcessor {
             accounts_root_h256,
             &mut smt_overlay,
             &*self.did_states_store,
+            &*self.account_states_store,
+            &mut account_changes,
             &template_did_ops,
             virtual_state.daa_score,
             self.network_prefix,

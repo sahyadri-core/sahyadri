@@ -1,0 +1,880 @@
+use std::collections::HashMap;
+use std::sync::Arc;
+
+use rocksdb::WriteBatch;
+use sahyadri_consensus_core::tx::ScriptPublicKey;
+use sahyadri_consensus_core::BlockHasher;
+use sahyadri_database::prelude::{BatchDbWriter, CachePolicy, CachedDbAccess, DB, DirectDbWriter, StoreError};
+use sahyadri_dhara::engine::{PofProver, PofVerifier};
+use sahyadri_dhara::field::Fp;
+use sahyadri_dhara::merkle::{hash_account_state, Digest, IndexedMerkleTree};
+use sahyadri_dhara::pof::circuit::{PofAccountTransition, PofBlockWitness};
+use sahyadri_dhara::poseidon2::{bytes32_to_fp4, fp4_to_bytes32};
+use sahyadri_hashes::Hash;
+use sahyadri_utils::mem_size::MemSizeEstimator;
+use serde::{Deserialize, Serialize};
+
+use crate::model::stores::account_store::AccountState;
+
+pub const DEFAULT_STEP_MAX_CHANGES: usize = 4;
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+struct AccountSnapshot {
+    exists: bool,
+    balance: u64,
+    saras_index: u64,
+    saras_bitmap: u64,
+    saras_commitment: [u8; 32],
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PofStepPacket {
+    pub parent_root: [u8; 32],
+    pub new_root: [u8; 32],
+    pub supply_delta: i64,
+    pub proof_bytes: Vec<u8>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PofBlockReceipt {
+    pub parent_root: [u8; 32],
+    pub new_root: [u8; 32],
+    pub daa_score: u64,
+    pub supply_delta: i64,
+    pub steps: Vec<PofStepPacket>,
+}
+
+impl PofBlockReceipt {
+    pub fn to_bytes(&self) -> Result<Vec<u8>, &'static str> {
+        bincode::serialize(self).map_err(|_| "failed to serialize PofBlockReceipt")
+    }
+
+    pub fn from_bytes(bytes: &[u8]) -> Result<Self, &'static str> {
+        bincode::deserialize(bytes).map_err(|_| "failed to deserialize PofBlockReceipt")
+    }
+}
+
+/// Authenticated DHARA PoF checkpoint paired with SyncWave / Pruning checkpoints.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SyncWavePoseCheckpoint {
+    pub block_hash: Hash,
+    pub pof_root: [u8; 32],
+    pub daa_score: u64,
+    pub step_max_changes: usize,
+    pub verifier_acc_bytes: Vec<u8>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+struct PersistedPoseRuntime {
+    step_max_changes: usize,
+    last_block_hash: Hash,
+    last_daa_score: u64,
+    blocks_proved: u64,
+    next_index: u32,
+    spk_entries: Vec<(ScriptPublicKey, u32)>,
+    snapshots: Vec<(u32, AccountSnapshot)>,
+    prover_acc_bytes: Option<Vec<u8>>,
+    verifier_acc_bytes: Option<Vec<u8>>,
+    pof_root: [u8; 32],
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+struct PofBlob(Vec<u8>);
+
+impl MemSizeEstimator for PofBlob {
+    fn estimate_mem_bytes(&self) -> usize {
+        self.0.len() + std::mem::size_of::<Self>()
+    }
+}
+
+/// RocksDB-backed persistence for DHARA PoF runtime state and SyncWave/Pruning checkpoints.
+#[derive(Clone)]
+pub struct DbPoseStore {
+    db: Arc<DB>,
+    access: CachedDbAccess<Hash, PofBlob, BlockHasher>,
+    receipts: CachedDbAccess<Hash, PofBlob, BlockHasher>,
+}
+
+impl DbPoseStore {
+    const PREFIX: &'static [u8] = b"dhara-pof-v1";
+    const RECEIPT_PREFIX: &'static [u8] = b"dhara-pof-rcpt-v1";
+
+    pub fn new(db: Arc<DB>, cache_policy: CachePolicy) -> Self {
+        Self {
+            db: Arc::clone(&db),
+            access: CachedDbAccess::new(Arc::clone(&db), cache_policy, Self::PREFIX.to_vec()),
+            receipts: CachedDbAccess::new(db, cache_policy, Self::RECEIPT_PREFIX.to_vec()),
+        }
+    }
+
+    pub fn save_receipt_batch(
+        &self,
+        batch: &mut WriteBatch,
+        block_hash: Hash,
+        receipt_bytes: Vec<u8>,
+    ) -> Result<(), StoreError> {
+        self.receipts.write(BatchDbWriter::new(batch), block_hash, PofBlob(receipt_bytes))
+    }
+
+    pub fn save_receipt(&self, block_hash: Hash, receipt_bytes: Vec<u8>) -> Result<(), StoreError> {
+        self.receipts.write(DirectDbWriter::new(&self.db), block_hash, PofBlob(receipt_bytes))
+    }
+
+    pub fn get_receipt(&self, block_hash: Hash) -> Result<Option<Vec<u8>>, StoreError> {
+        if !self.receipts.has(block_hash)? {
+            return Ok(None);
+        }
+        Ok(Some(self.receipts.read(block_hash)?.0))
+    }
+
+    fn runtime_key() -> Hash {
+        Hash::from_bytes([0xD0; 32])
+    }
+
+    fn active_sync_wave_key() -> Hash {
+        Hash::from_bytes([0xD1; 32])
+    }
+
+    fn save_runtime_batch(
+        &self,
+        batch: &mut WriteBatch,
+        snap: &PersistedPoseRuntime,
+    ) -> Result<(), StoreError> {
+        let bytes = bincode::serialize(snap)
+            .map_err(|e| StoreError::DataInconsistency(format!("pof runtime encode: {e}")))?;
+        self.access
+            .write(BatchDbWriter::new(batch), Self::runtime_key(), PofBlob(bytes))
+    }
+
+    fn load_runtime(&self) -> Result<Option<PersistedPoseRuntime>, StoreError> {
+        let key = Self::runtime_key();
+        if !self.access.has(key)? {
+            return Ok(None);
+        }
+        let blob = self.access.read(key)?;
+        let snap = bincode::deserialize(&blob.0)
+            .map_err(|e| StoreError::DataInconsistency(format!("pof runtime decode: {e}")))?;
+        Ok(Some(snap))
+    }
+
+    pub fn save_sync_wave_checkpoint_batch(
+        &self,
+        batch: &mut WriteBatch,
+        checkpoint: &SyncWavePoseCheckpoint,
+    ) -> Result<(), StoreError> {
+        let bytes = bincode::serialize(checkpoint)
+            .map_err(|e| StoreError::DataInconsistency(format!("pof checkpoint encode: {e}")))?;
+        self.access.write(
+            BatchDbWriter::new(batch),
+            checkpoint.block_hash,
+            PofBlob(bytes.clone()),
+        )?;
+        self.access.write(
+            BatchDbWriter::new(batch),
+            Self::active_sync_wave_key(),
+            PofBlob(bytes),
+        )
+    }
+
+    pub fn save_sync_wave_checkpoint(
+        &self,
+        checkpoint: &SyncWavePoseCheckpoint,
+    ) -> Result<(), StoreError> {
+        let bytes = bincode::serialize(checkpoint)
+            .map_err(|e| StoreError::DataInconsistency(format!("pof checkpoint encode: {e}")))?;
+        self.access
+            .write(DirectDbWriter::new(&self.db), checkpoint.block_hash, PofBlob(bytes.clone()))?;
+        self.access.write(
+            DirectDbWriter::new(&self.db),
+            Self::active_sync_wave_key(),
+            PofBlob(bytes),
+        )
+    }
+
+    pub fn get_sync_wave_checkpoint(
+        &self,
+        block_hash: Hash,
+    ) -> Result<Option<SyncWavePoseCheckpoint>, StoreError> {
+        if !self.access.has(block_hash)? {
+            return Ok(None);
+        }
+        let blob = self.access.read(block_hash)?;
+        let cp = bincode::deserialize(&blob.0)
+            .map_err(|e| StoreError::DataInconsistency(format!("pof checkpoint decode: {e}")))?;
+        Ok(Some(cp))
+    }
+
+    pub fn get_active_sync_wave_checkpoint(&self) -> Result<Option<SyncWavePoseCheckpoint>, StoreError> {
+        let key = Self::active_sync_wave_key();
+        if !self.access.has(key)? {
+            return Ok(None);
+        }
+        let blob = self.access.read(key)?;
+        let cp = bincode::deserialize(&blob.0)
+            .map_err(|e| StoreError::DataInconsistency(format!("pof checkpoint decode: {e}")))?;
+        Ok(Some(cp))
+    }
+
+    /// Pin an existing block's PoF checkpoint as the active pruning / SyncWave checkpoint.
+    pub fn pin_pruning_checkpoint(&self, pruning_point: Hash) -> Result<bool, StoreError> {
+        if let Some(cp) = self.get_sync_wave_checkpoint(pruning_point)? {
+            self.save_sync_wave_checkpoint(&cp)?;
+            Ok(true)
+        } else {
+            Ok(false)
+        }
+    }
+}
+
+pub struct PofStateEngine {
+    step_max_changes: usize,
+    tree: IndexedMerkleTree,
+    spk_to_index: HashMap<ScriptPublicKey, u32>,
+    snapshots: HashMap<u32, AccountSnapshot>,
+    next_index: u32,
+    prover: PofProver,
+}
+
+impl PofStateEngine {
+    pub fn new(step_max_changes: usize) -> Self {
+        Self {
+            step_max_changes,
+            tree: IndexedMerkleTree::new(),
+            spk_to_index: HashMap::new(),
+            snapshots: HashMap::new(),
+            next_index: 0,
+            prover: PofProver::new(step_max_changes),
+        }
+    }
+
+    fn from_persisted(snap: &PersistedPoseRuntime) -> Result<Self, &'static str> {
+        let mut tree = IndexedMerkleTree::new();
+        let mut spk_to_index = HashMap::with_capacity(snap.spk_entries.len());
+        for (spk, idx) in &snap.spk_entries {
+            spk_to_index.insert(spk.clone(), *idx);
+        }
+        let mut snapshots = HashMap::with_capacity(snap.snapshots.len());
+        for &(idx, acct) in &snap.snapshots {
+            snapshots.insert(idx, acct);
+            if acct.exists {
+                let leaf = hash_account_state(
+                    acct.balance,
+                    acct.saras_index,
+                    acct.saras_bitmap,
+                    &acct.saras_commitment,
+                );
+                tree.update(idx, leaf);
+            }
+        }
+        if tree.root_bytes() != snap.pof_root {
+            return Err("persisted DHARA PoF root mismatch during recovery");
+        }
+        let mut prover = PofProver::new(snap.step_max_changes);
+        if let Some(ref acc_bytes) = snap.prover_acc_bytes {
+            prover.import_accumulator(acc_bytes)?;
+        }
+        Ok(Self {
+            step_max_changes: snap.step_max_changes,
+            tree,
+            spk_to_index,
+            snapshots,
+            next_index: snap.next_index,
+            prover,
+        })
+    }
+
+    pub fn root_bytes(&self) -> [u8; 32] {
+        self.tree.root_bytes()
+    }
+
+    fn get_or_assign_index(&mut self, spk: &ScriptPublicKey) -> u32 {
+        if let Some(&idx) = self.spk_to_index.get(spk) {
+            return idx;
+        }
+        let idx = self.next_index;
+        self.next_index = self.next_index.checked_add(1).expect("account index overflow");
+        self.spk_to_index.insert(spk.clone(), idx);
+        idx
+    }
+
+    pub fn apply_and_prove_block(
+        &mut self,
+        daa_score: u64,
+        changes: &[(ScriptPublicKey, AccountState)],
+    ) -> Result<PofBlockReceipt, &'static str> {
+        let block_parent_root = self.tree.root_bytes();
+
+        let mut sorted: Vec<(&ScriptPublicKey, &AccountState)> =
+            changes.iter().map(|(s, a)| (s, a)).collect();
+        sorted.sort_by(|(a, _), (b, _)| {
+            a.version().cmp(&b.version()).then_with(|| a.script().cmp(b.script()))
+        });
+
+        let mut all_transitions = Vec::with_capacity(sorted.len());
+        let mut total_delta: i64 = 0;
+
+        for (spk, new_state) in sorted {
+            let idx = self.get_or_assign_index(spk);
+            let old_snap = self.snapshots.get(&idx).copied().unwrap_or_default();
+            let siblings = self.tree.prove(idx);
+
+            let new_exists = !new_state.is_empty();
+            let new_sc = new_state.saras_commitment.unwrap_or([0u8; 32]);
+            let new_leaf: Digest = if new_exists {
+                hash_account_state(
+                    new_state.balance,
+                    new_state.saras_index,
+                    new_state.saras_used_bitmap,
+                    &new_sc,
+                )
+            } else {
+                [Fp::ZERO; 4]
+            };
+
+            self.tree.update(idx, new_leaf);
+            self.snapshots.insert(
+                idx,
+                AccountSnapshot {
+                    exists: new_exists,
+                    balance: new_state.balance,
+                    saras_index: new_state.saras_index,
+                    saras_bitmap: new_state.saras_used_bitmap,
+                    saras_commitment: new_sc,
+                },
+            );
+
+            let delta = (new_state.balance as i128) - (old_snap.balance as i128);
+            total_delta = total_delta
+                .checked_add(delta as i64)
+                .ok_or("supply delta overflow")?;
+
+            all_transitions.push((
+                PofAccountTransition {
+                    index: idx,
+                    is_active: true,
+                    old_exists: old_snap.exists,
+                    new_exists,
+                    old_balance: old_snap.balance,
+                    new_balance: new_state.balance,
+                    old_saras_index: old_snap.saras_index,
+                    new_saras_index: new_state.saras_index,
+                    old_saras_bitmap: old_snap.saras_bitmap,
+                    new_saras_bitmap: new_state.saras_used_bitmap,
+                    old_saras_commitment: old_snap.saras_commitment,
+                    new_saras_commitment: new_sc,
+                    siblings,
+                },
+                delta as i64,
+            ));
+        }
+
+        let mut steps = Vec::new();
+        if all_transitions.is_empty() {
+            let root = self.tree.root();
+            let witness = PofBlockWitness {
+                parent_root: root,
+                new_root: root,
+                daa_score,
+                supply_delta: 0,
+                transitions: vec![],
+            };
+            let proof_bytes = self.prover.prove_block(&witness)?;
+            steps.push(PofStepPacket {
+                parent_root: block_parent_root,
+                new_root: block_parent_root,
+                supply_delta: 0,
+                proof_bytes,
+            });
+        } else {
+            let mut cur_parent = bytes32_to_fp4(&block_parent_root);
+            for chunk in all_transitions.chunks(self.step_max_changes) {
+                let mut step_transitions = Vec::with_capacity(chunk.len());
+                let mut step_delta: i64 = 0;
+                let mut step_new_root = cur_parent;
+
+                for (tr, d) in chunk {
+                    step_delta += *d;
+                    let leaf = if tr.new_exists {
+                        hash_account_state(
+                            tr.new_balance,
+                            tr.new_saras_index,
+                            tr.new_saras_bitmap,
+                            &tr.new_saras_commitment,
+                        )
+                    } else {
+                        [Fp::ZERO; 4]
+                    };
+                    step_new_root = compute_root_from_path(tr.index, &leaf, &tr.siblings);
+                    step_transitions.push(tr.clone());
+                }
+
+                let witness = PofBlockWitness {
+                    parent_root: cur_parent,
+                    new_root: step_new_root,
+                    daa_score,
+                    supply_delta: step_delta,
+                    transitions: step_transitions,
+                };
+                let proof_bytes = self.prover.prove_block(&witness)?;
+                steps.push(PofStepPacket {
+                    parent_root: fp4_to_bytes32(&cur_parent),
+                    new_root: fp4_to_bytes32(&step_new_root),
+                    supply_delta: step_delta,
+                    proof_bytes,
+                });
+                cur_parent = step_new_root;
+            }
+            debug_assert_eq!(fp4_to_bytes32(&cur_parent), self.tree.root_bytes());
+        }
+
+        Ok(PofBlockReceipt {
+            parent_root: block_parent_root,
+            new_root: self.tree.root_bytes(),
+            daa_score,
+            supply_delta: total_delta,
+            steps,
+        })
+    }
+}
+
+fn compute_root_from_path(
+    index: u32,
+    leaf: &Digest,
+    siblings: &[Digest; sahyadri_dhara::merkle::TREE_DEPTH],
+) -> Digest {
+    let mut cur_idx = index;
+    let mut cur = *leaf;
+    for sib in siblings.iter() {
+        cur = if cur_idx & 1 == 0 {
+            sahyadri_dhara::poseidon2::compress(&cur, sib)
+        } else {
+            sahyadri_dhara::poseidon2::compress(sib, &cur)
+        };
+        cur_idx >>= 1;
+    }
+    cur
+}
+
+pub fn validate_receipt_structure(receipt: &PofBlockReceipt) -> Result<(), &'static str> {
+    if receipt.steps.is_empty() {
+        return Err("empty PoF receipt");
+    }
+    let mut cur_root = receipt.parent_root;
+    let mut sum_delta: i64 = 0;
+    for step in &receipt.steps {
+        if step.parent_root != cur_root {
+            return Err("PoF step root chain broken");
+        }
+        if step.proof_bytes.is_empty() {
+            return Err("empty PoF step proof");
+        }
+        cur_root = step.new_root;
+        sum_delta = sum_delta
+            .checked_add(step.supply_delta)
+            .ok_or("PoF supply delta overflow")?;
+    }
+    if cur_root != receipt.new_root {
+        return Err("PoF final root mismatch");
+    }
+    if sum_delta != receipt.supply_delta {
+        return Err("PoF supply delta mismatch");
+    }
+    Ok(())
+}
+
+pub struct PofChainVerifier {
+    verifier: PofVerifier,
+    expected_root: [u8; 32],
+}
+
+impl PofChainVerifier {
+    pub fn new(step_max_changes: usize) -> Self {
+        Self {
+            verifier: PofVerifier::new(step_max_changes),
+            expected_root: IndexedMerkleTree::new().root_bytes(),
+        }
+    }
+
+    pub fn from_sync_wave_checkpoint(cp: &SyncWavePoseCheckpoint) -> Result<Self, &'static str> {
+        let mut verifier = PofVerifier::new(cp.step_max_changes);
+        verifier.import_accumulator(&cp.verifier_acc_bytes)?;
+        Ok(Self {
+            verifier,
+            expected_root: cp.pof_root,
+        })
+    }
+
+    pub fn current_root(&self) -> [u8; 32] {
+        self.expected_root
+    }
+
+    pub fn export_accumulator(&self) -> Option<Vec<u8>> {
+        self.verifier.export_accumulator()
+    }
+
+    pub fn verify_block_receipt(&mut self, receipt: &PofBlockReceipt) -> Result<(), &'static str> {
+        if receipt.steps.is_empty() {
+            return Err("empty PoF receipt");
+        }
+        if receipt.parent_root != self.expected_root {
+            return Err("PoF parent root mismatch");
+        }
+
+        let mut cur_root = receipt.parent_root;
+        let mut sum_delta: i64 = 0;
+        for step in &receipt.steps {
+            if step.parent_root != cur_root {
+                return Err("PoF step root chain broken");
+            }
+            cur_root = step.new_root;
+            sum_delta = sum_delta
+                .checked_add(step.supply_delta)
+                .ok_or("PoF supply delta overflow")?;
+        }
+        if cur_root != receipt.new_root {
+            return Err("PoF final root mismatch");
+        }
+        if sum_delta != receipt.supply_delta {
+            return Err("PoF supply delta mismatch");
+        }
+
+        let saved_acc = self.verifier.accumulator().cloned();
+        for step in &receipt.steps {
+            if let Err(e) = self.verifier.verify_block(
+                bytes32_to_fp4(&step.parent_root),
+                bytes32_to_fp4(&step.new_root),
+                receipt.daa_score,
+                step.supply_delta,
+                &step.proof_bytes,
+            ) {
+                self.verifier.set_accumulator(saved_acc);
+                return Err(e);
+            }
+        }
+
+        self.expected_root = receipt.new_root;
+        Ok(())
+    }
+}
+
+pub struct DharaPoseRuntime {
+    engine: PofStateEngine,
+    verifier: PofChainVerifier,
+    store: Option<DbPoseStore>,
+    last_receipt: Option<(Hash, PofBlockReceipt)>,
+    last_block_hash: Hash,
+    last_daa_score: u64,
+    blocks_proved: u64,
+}
+
+impl DharaPoseRuntime {
+    pub fn new(step_max_changes: usize) -> Self {
+        Self {
+            engine: PofStateEngine::new(step_max_changes),
+            verifier: PofChainVerifier::new(step_max_changes),
+            store: None,
+            last_receipt: None,
+            last_block_hash: Hash::default(),
+            last_daa_score: 0,
+            blocks_proved: 0,
+        }
+    }
+
+    /// Open a RocksDB-backed runtime, automatically recovering prior PoF state on node restart.
+    pub fn open_or_new(db: Arc<DB>, step_max_changes: usize) -> Self {
+        let store = DbPoseStore::new(db, CachePolicy::Empty);
+        match store.load_runtime() {
+            Ok(Some(snap)) if snap.step_max_changes == step_max_changes => {
+                match PofStateEngine::from_persisted(&snap) {
+                    Ok(engine) => {
+                        let mut verifier = PofChainVerifier::new(step_max_changes);
+                        let mut ok = true;
+                        if let Some(ref v_bytes) = snap.verifier_acc_bytes {
+                            if verifier.verifier.import_accumulator(v_bytes).is_err() {
+                                ok = false;
+                            }
+                        }
+                        if ok {
+                            verifier.expected_root = snap.pof_root;
+                            log::info!(
+                                "DHARA PoF: recovered from RocksDB at block={} daa={} blocks_proved={}",
+                                snap.last_block_hash,
+                                snap.last_daa_score,
+                                snap.blocks_proved,
+                            );
+                            return Self {
+                                engine,
+                                verifier,
+                                store: Some(store),
+                                last_receipt: None,
+                                last_block_hash: snap.last_block_hash,
+                                last_daa_score: snap.last_daa_score,
+                                blocks_proved: snap.blocks_proved,
+                            };
+                        }
+                    }
+                    Err(e) => {
+                        log::warn!("DHARA PoF: RocksDB recovery failed ({}), starting fresh", e);
+                    }
+                }
+            }
+            Ok(_) => {}
+            Err(e) => {
+                log::warn!("DHARA PoF: RocksDB load error ({:?}), starting fresh", e);
+            }
+        }
+        Self {
+            engine: PofStateEngine::new(step_max_changes),
+            verifier: PofChainVerifier::new(step_max_changes),
+            store: Some(store),
+            last_receipt: None,
+            last_block_hash: Hash::default(),
+            last_daa_score: 0,
+            blocks_proved: 0,
+        }
+    }
+
+    pub fn on_block_committed(
+        &mut self,
+        block_hash: Hash,
+        daa_score: u64,
+        changes: &[(ScriptPublicKey, AccountState)],
+    ) -> Result<&PofBlockReceipt, &'static str> {
+        let receipt = self.engine.apply_and_prove_block(daa_score, changes)?;
+        self.verifier.verify_block_receipt(&receipt)?;
+        self.blocks_proved += 1;
+        self.last_block_hash = block_hash;
+        self.last_daa_score = daa_score;
+        self.last_receipt = Some((block_hash, receipt));
+        Ok(&self.last_receipt.as_ref().unwrap().1)
+    }
+
+    pub fn on_block_committed_with_batch(
+        &mut self,
+        batch: &mut WriteBatch,
+        block_hash: Hash,
+        daa_score: u64,
+        changes: &[(ScriptPublicKey, AccountState)],
+    ) -> Result<&PofBlockReceipt, &'static str> {
+        self.on_block_committed(block_hash, daa_score, changes)?;
+        if let Some(ref store) = self.store {
+            if let Some((_, ref rcpt)) = self.last_receipt {
+                let rcpt_bytes = rcpt.to_bytes()?;
+                store
+                    .save_receipt_batch(batch, block_hash, rcpt_bytes)
+                    .map_err(|_| "failed to stage DHARA PoF receipt in RocksDB batch")?;
+            }
+            let persisted = self.build_persisted_runtime();
+            store
+                .save_runtime_batch(batch, &persisted)
+                .map_err(|_| "failed to stage DHARA PoF runtime in RocksDB batch")?;
+            if let Some(cp) = self.export_sync_wave_checkpoint() {
+                store
+                    .save_sync_wave_checkpoint_batch(batch, &cp)
+                    .map_err(|_| "failed to stage SyncWave PoF checkpoint in RocksDB batch")?;
+            }
+        }
+        Ok(&self.last_receipt.as_ref().unwrap().1)
+    }
+
+    fn build_persisted_runtime(&self) -> PersistedPoseRuntime {
+        PersistedPoseRuntime {
+            step_max_changes: self.engine.step_max_changes,
+            last_block_hash: self.last_block_hash,
+            last_daa_score: self.last_daa_score,
+            blocks_proved: self.blocks_proved,
+            next_index: self.engine.next_index,
+            spk_entries: self
+                .engine
+                .spk_to_index
+                .iter()
+                .map(|(k, &v)| (k.clone(), v))
+                .collect(),
+            snapshots: self
+                .engine
+                .snapshots
+                .iter()
+                .map(|(&k, &v)| (k, v))
+                .collect(),
+            prover_acc_bytes: self.engine.prover.export_accumulator(),
+            verifier_acc_bytes: self.verifier.export_accumulator(),
+            pof_root: self.engine.root_bytes(),
+        }
+    }
+
+    pub fn export_sync_wave_checkpoint(&self) -> Option<SyncWavePoseCheckpoint> {
+        let verifier_acc_bytes = self.verifier.export_accumulator()?;
+        Some(SyncWavePoseCheckpoint {
+            block_hash: self.last_block_hash,
+            pof_root: self.engine.root_bytes(),
+            daa_score: self.last_daa_score,
+            step_max_changes: self.engine.step_max_changes,
+            verifier_acc_bytes,
+        })
+    }
+
+    pub fn root_bytes(&self) -> [u8; 32] {
+        self.engine.root_bytes()
+    }
+
+    pub fn last_receipt(&self) -> Option<(Hash, PofBlockReceipt)> {
+        self.last_receipt.clone()
+    }
+
+    pub fn blocks_proved(&self) -> u64 {
+        self.blocks_proved
+    }
+
+    pub fn verify_peer_receipt(&mut self, receipt: &PofBlockReceipt) -> Result<(), &'static str> {
+        if self.verifier.current_root() == receipt.parent_root {
+            self.verifier.verify_block_receipt(receipt)
+        } else {
+            validate_receipt_structure(receipt)
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use sahyadri_database::{create_temp_db, prelude::ConnBuilder};
+
+    fn spk(seed: u8) -> ScriptPublicKey {
+        ScriptPublicKey::from_vec(0, vec![seed; 20])
+    }
+
+    fn acct(balance: u64, saras_index: u64, bitmap: u64, sc: Option<[u8; 32]>) -> AccountState {
+        AccountState {
+            balance,
+            recent_flashes: vec![],
+            saras_index,
+            saras_commitment: sc,
+            saras_used_bitmap: bitmap,
+        }
+    }
+
+    #[test]
+    fn test_consensus_pose_bridge_multi_block_and_chunking() {
+        let mut engine = PofStateEngine::new(2);
+        let mut verifier = PofChainVerifier::new(2);
+
+        let b1_changes = vec![
+            (spk(1), acct(1_000, 0, 0, Some([1u8; 32]))),
+            (spk(2), acct(2_000, 0, 0, Some([2u8; 32]))),
+            (spk(3), acct(500, 0, 0, None)),
+        ];
+        let r1 = engine.apply_and_prove_block(1, &b1_changes).expect("block 1 prove failed");
+        assert_eq!(r1.steps.len(), 2);
+        assert_eq!(r1.supply_delta, 3_500);
+        verifier.verify_block_receipt(&r1).expect("block 1 verify failed");
+        assert_eq!(verifier.current_root(), engine.root_bytes());
+
+        let b2_changes = vec![
+            (spk(1), acct(700, 1, 1, Some([1u8; 32]))),
+            (spk(2), acct(2_300, 0, 0, Some([2u8; 32]))),
+        ];
+        let r2 = engine.apply_and_prove_block(2, &b2_changes).expect("block 2 prove failed");
+        assert_eq!(r2.steps.len(), 1);
+        assert_eq!(r2.supply_delta, 0);
+
+        let mut forged_header = r2.clone();
+        forged_header.new_root[0] ^= 1;
+        assert!(verifier.verify_block_receipt(&forged_header).is_err());
+
+        let mut forged_step = r2.clone();
+        forged_step.steps[0].new_root[0] ^= 1;
+        forged_step.new_root[0] ^= 1;
+        assert!(verifier.verify_block_receipt(&forged_step).is_err());
+
+        verifier.verify_block_receipt(&r2).expect("block 2 verify failed");
+        assert_eq!(verifier.current_root(), engine.root_bytes());
+    }
+
+    #[test]
+    fn test_rocksdb_restart_recovery_and_sync_wave_pruning_checkpoint() {
+        let (_lifetime, db) = create_temp_db!(ConnBuilder::default().with_files_limit(10));
+
+        let b1_hash = Hash::from(101u64);
+        let b2_hash = Hash::from(102u64);
+        let b3_hash = Hash::from(103u64);
+        let b4_hash = Hash::from(104u64);
+
+        let root_after_b2;
+        {
+            let mut rt = DharaPoseRuntime::open_or_new(db.clone(), 2);
+            let mut batch1 = WriteBatch::default();
+            rt.on_block_committed_with_batch(
+                &mut batch1,
+                b1_hash,
+                1,
+                &[(spk(1), acct(1_000, 0, 0, Some([1u8; 32])))],
+            )
+            .expect("b1 failed");
+            db.write(batch1).expect("db write b1 failed");
+
+            let mut batch2 = WriteBatch::default();
+            rt.on_block_committed_with_batch(
+                &mut batch2,
+                b2_hash,
+                2,
+                &[
+                    (spk(1), acct(800, 1, 1, Some([1u8; 32]))),
+                    (spk(2), acct(200, 0, 0, Some([2u8; 32]))),
+                ],
+            )
+            .expect("b2 failed");
+            db.write(batch2).expect("db write b2 failed");
+            root_after_b2 = rt.root_bytes();
+            assert_eq!(rt.blocks_proved(), 2);
+        }
+
+        // Simulate full node restart from RocksDB (zero genesis replay)
+        let mut restarted = DharaPoseRuntime::open_or_new(db.clone(), 2);
+        assert_eq!(restarted.root_bytes(), root_after_b2);
+        assert_eq!(restarted.blocks_proved(), 2);
+
+        let mut batch3 = WriteBatch::default();
+        restarted
+            .on_block_committed_with_batch(
+                &mut batch3,
+                b3_hash,
+                3,
+                &[(spk(2), acct(350, 0, 0, Some([2u8; 32])))],
+            )
+            .expect("b3 after restart failed");
+        db.write(batch3).expect("db write b3 failed");
+
+        // Pin Block 3 as SyncWave / Pruning checkpoint
+        let pof_store = DbPoseStore::new(db.clone(), CachePolicy::Empty);
+        assert!(pof_store.pin_pruning_checkpoint(b3_hash).expect("pin failed"));
+        let cp = pof_store
+            .get_active_sync_wave_checkpoint()
+            .expect("read active cp")
+            .expect("active cp must exist");
+        assert_eq!(cp.block_hash, b3_hash);
+        assert_eq!(cp.pof_root, restarted.root_bytes());
+
+        // Cold pruned peer loads SyncWave checkpoint and verifies Block 4 via P2P bincode wire
+        let mut pruned_peer =
+            PofChainVerifier::from_sync_wave_checkpoint(&cp).expect("pruned peer init failed");
+
+        let mut batch4 = WriteBatch::default();
+        let r4 = restarted
+            .on_block_committed_with_batch(
+                &mut batch4,
+                b4_hash,
+                4,
+                &[(spk(3), acct(500, 0, 0, None))],
+            )
+            .expect("b4 failed")
+            .clone();
+        db.write(batch4).expect("db write b4 failed");
+
+        let wire = r4.to_bytes().expect("p2p receipt encode failed");
+        let decoded = PofBlockReceipt::from_bytes(&wire).expect("p2p receipt decode failed");
+        pruned_peer
+            .verify_block_receipt(&decoded)
+            .expect("pruned peer failed to verify Block 4");
+        assert_eq!(pruned_peer.current_root(), restarted.root_bytes());
+    }
+}

@@ -406,9 +406,9 @@ fn from_sync_state(s: &SyncWaveState) -> AccountState {
             .iter()
             .map(|f| FlashEntry { flash_id: f.flash_id, expiry_daa_score: f.expiry_daa_score, block_hash: Hash::default() })
             .collect(),
-        salher_index: 0,
-        salher_commitment: None,
-        salher_used_bitmap: 0,
+        saras_index: 0,
+        saras_commitment: None,
+        saras_used_bitmap: 0,
     }
 }
 
@@ -460,7 +460,7 @@ mod tests {
 
         for i in 0..num_leaves {
             // Real AccountState → real content-hash → real SMT leaf value.
-            let state = AccountState { balance: (i as u64) + 1, recent_flashes: vec![], salher_index: 0, salher_commitment: None, salher_used_bitmap: 0 };
+            let state = AccountState { balance: (i as u64) + 1, recent_flashes: vec![], saras_index: 0, saras_commitment: None, saras_used_bitmap: 0 };
             let state_hash = state.content_hash();
             let value: H256 = state_hash.as_bytes();
 

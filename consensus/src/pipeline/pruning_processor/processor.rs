@@ -322,6 +322,15 @@ impl PruningProcessor {
             warn!("Pruning point commitment mismatch at {}: header={} stored={}", pruning_point, header_commitment, stored_root);
         } else {
             info!("Pruning point account commitment verified correctly (sanity test)");
+            let pof_store = crate::pipeline::virtual_processor::pof_bridge::DbPoseStore::new(
+                self.db.clone(),
+                sahyadri_database::prelude::CachePolicy::Empty,
+            );
+            match pof_store.pin_pruning_checkpoint(pruning_point) {
+                Ok(true) => info!("DHARA PoF: pinned pruning/SyncWave checkpoint at {}", pruning_point),
+                Ok(false) => {}
+                Err(e) => warn!("DHARA PoF: failed to pin pruning checkpoint at {}: {:?}", pruning_point, e),
+            }
         }
     }
 

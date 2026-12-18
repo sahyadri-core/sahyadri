@@ -15,14 +15,13 @@
 //! The caller is responsible for persisting the overlay's pending nodes
 //! and the new root. This function does not touch any persistent store.
 
-use sahyadri_consensus_core::tx::{FlashTransaction, SalherTransaction, ScriptPublicKey, StarkFlashTransaction};
+use sahyadri_consensus_core::tx::{FlashTransaction, ScriptPublicKey};
 use sahyadri_database::prelude::StoreError;
 use sahyadri_hashes::Hash;
 use sahyadri_smt::{self, H256, NodeStore};
 
 use crate::model::stores::account_states::AccountStatesStoreReader;
-use crate::model::stores::account_store::{AccountState, FlashEntry};
-use crate::pipeline::virtual_processor::salher_tx::{flash_pubkey_to_spk, hash20_to_p2pkh_spk};
+use crate::model::stores::account_store::AccountState;
 
 use sahyadri_consensus_core::model::proof::{
     AccountProof, AccountProofFlashEntry, AccountProofPayload, AccountProofState, AccountProofTerminal,
@@ -36,6 +35,7 @@ pub enum AccountError {
     InsufficientFunds,
     /// arithmetic overflow in balance math.
     ArithmeticOverflow,
+    InvalidFlashAuthorization,
 }
 
 impl From<sahyadri_smt::SmtError> for AccountError {
@@ -99,7 +99,7 @@ pub(crate) fn read_account_state(
 /// The changes carry `block_hash = Hash::default()`. Callers that persist
 /// to the live `account_store` should overwrite this field with the actual
 /// block hash for reorg tracking.
-pub fn compute_block_account_changes(
+pub fn compute_block_account_changes_with_saras_flash(
     parent_root: H256,
     smt_overlay: &mut impl NodeStore,
     state_store: &dyn AccountStatesStoreReader,
@@ -108,18 +108,21 @@ pub fn compute_block_account_changes(
     daa_score: u64,
     fee_sinks: Option<&FeeSinks>,
 ) -> Result<(H256, Vec<(ScriptPublicKey, AccountState)>), AccountError> {
-    compute_block_account_changes_with_salher(parent_root, smt_overlay, state_store, flash_txs, &[], rewards, daa_score, fee_sinks)
+    compute_block_account_changes_with_saras_flash_context(
+        parent_root, smt_overlay, state_store, flash_txs, rewards, daa_score, fee_sinks, 0, b"",
+    )
 }
 
-pub fn compute_block_account_changes_with_salher(
+pub fn compute_block_account_changes_with_saras_flash_context(
     parent_root: H256,
     smt_overlay: &mut impl NodeStore,
     state_store: &dyn AccountStatesStoreReader,
     flash_txs: &[FlashTransaction],
-    salher_txs: &[SalherTransaction],
     rewards: &[(ScriptPublicKey, u64)],
     daa_score: u64,
     fee_sinks: Option<&FeeSinks>,
+    saras_net_id: u32,
+    saras_network_domain: &[u8],
 ) -> Result<(H256, Vec<(ScriptPublicKey, AccountState)>), AccountError> {
     use std::collections::HashMap;
 
@@ -127,59 +130,11 @@ pub fn compute_block_account_changes_with_salher(
 
     let mut applied_fee_total: u64 = 0;
 
-    // ── 1. Apply flash txs ─────────────────────────────────────
-    for tx in flash_txs {
-        let sender_spk = flash_pubkey_to_spk(&tx.pubkey);
-        let recipient_spk = hash20_to_p2pkh_spk(&tx.recipient);
-
-        if !touched.contains_key(&sender_spk) {
-            let s = read_account_state(smt_overlay, state_store, parent_root, &sender_spk)?;
-            touched.insert(sender_spk.clone(), s);
-        }
-        if !touched.contains_key(&recipient_spk) {
-            let s = read_account_state(smt_overlay, state_store, parent_root, &recipient_spk)?;
-            touched.insert(recipient_spk.clone(), s);
-        }
-
-        // deterministic replay check against parent_root-derived state.
-        // If flash_id was already applied in an ancestor block, skip here.
-        // This runs identically during verify and commit (same parent_root),
-        // so both produce the same filtered set and the same SMT root.
-        let flash_id = tx.flash_id();
-        if touched.get(&sender_spk).unwrap().recent_flashes.iter().any(|f| f.flash_id == flash_id) {
-            log::debug!("flash_id already in parent chain state, skipping: {:?}", flash_id);
-            continue;
-        }
-
-        // Checked arithmetic. A tx whose sender cannot fund amount + fee is skipped
-        // deterministically (like a replayed tx) instead of invalidating the block.
-        // Verify, commit and template all run this same function, so they agree.
-        let Some(total_debit) = tx.amount.checked_add(tx.fee) else { continue };
-        let sender_after = match touched.get(&sender_spk).unwrap().balance.checked_sub(total_debit) {
-            Some(v) => v,
-            None => {
-                log::debug!("flash tx skipped, insufficient balance: {:?}", flash_id);
-                continue;
-            }
-        };
-        let recipient_before = if sender_spk == recipient_spk { sender_after } else { touched.get(&recipient_spk).unwrap().balance };
-        if recipient_before.checked_add(tx.amount).is_none() {
-            continue;
-        }
-        let Some(new_fee_total) = applied_fee_total.checked_add(tx.fee) else { continue };
-        {
-            let sender = touched.get_mut(&sender_spk).unwrap();
-            sender.balance = sender_after;
-            sender.recent_flashes.push(FlashEntry { flash_id, expiry_daa_score: tx.expiry_daa_score, block_hash: Hash::default() });
-        }
-        {
-            let recipient = touched.get_mut(&recipient_spk).unwrap();
-            recipient.balance = recipient_before + tx.amount;
-        }
-        applied_fee_total = new_fee_total;
-    }
-
-    apply_salher_txs_on_state(parent_root, smt_overlay, state_store, salher_txs, &mut touched, &mut applied_fee_total)?;
+    apply_flash_transactions(
+        parent_root, smt_overlay, state_store, flash_txs,
+        &mut touched, &mut applied_fee_total, daa_score,
+        saras_net_id, saras_network_domain,
+    )?;
 
     // ── 1b. Credit the fees of the flash txs applied above ────
     // Only txs that were actually applied contribute (replayed txs are skipped
@@ -248,7 +203,7 @@ pub(super) fn treasury_spk_from_hex(hex: &str) -> Option<ScriptPublicKey> {
         return None;
     }
     let mut addr32 = [0u8; 32];
-    if faster_hex::hex_decode(hex.as_bytes(), &mut addr32).is_ok() { Some(super::salher_tx::stark_addr_to_spk(&addr32)) } else { None }
+    if faster_hex::hex_decode(hex.as_bytes(), &mut addr32).is_ok() { Some(super::flash_tx::flash_addr_to_spk(&addr32)) } else { None }
 }
 
 ///
@@ -286,13 +241,8 @@ pub fn extract_block_effects(
         }
     }
 
-    // ── Flash txs (skip coinbase) ──
-    //
-    // Only FLASH_V1 transactions contribute to account state here. Legacy
-    // account transactions are rejected at mempool admission (isolation
-    // validator), so they cannot appear in a committed block. DID operations
-    // are folded into the same header commitment via compute_block_did_changes
-    // on a separate path.
+    // Flash transactions (skip coinbase). The decoder accepts canonical
+    // canonical FLASH_TX only so old mined blocks remain verifiable.
     for tx in txs.iter().skip(1) {
         if let Some(flash) = FlashTransaction::from_transaction(tx) {
             flash_txs.push(flash);
@@ -349,9 +299,9 @@ pub fn prove_account<S: NodeStore>(
                                 .iter()
                                 .map(|f| AccountProofFlashEntry { flash_id: f.flash_id, expiry_daa_score: f.expiry_daa_score })
                                 .collect(),
-                            salher_index: s.salher_index,
-                            salher_commitment: s.salher_commitment,
-                            salher_used_bitmap: s.salher_used_bitmap,
+                            saras_index: s.saras_index,
+                            saras_commitment: s.saras_commitment,
+                            saras_used_bitmap: s.saras_used_bitmap,
                         }),
                         *value,
                     ),
@@ -407,7 +357,7 @@ mod proof_generation_tests {
     }
 
     fn test_state(balance: u64) -> AccountState {
-        AccountState { balance, recent_flashes: vec![], salher_index: 0, salher_commitment: None, salher_used_bitmap: 0 }
+        AccountState { balance, recent_flashes: vec![], saras_index: 0, saras_commitment: None, saras_used_bitmap: 0 }
     }
 
     /// Insert an account into a fresh SMT, return (store, root, state_hash, state_store).
@@ -525,26 +475,28 @@ mod fee_policy_tests {
     }
 }
 
-/// Extract all `FLASH_STARK` transactions from a block's transaction list (skipping coinbase).
 
-pub fn extract_salher_txs(txs: &[Transaction]) -> Vec<SalherTransaction> {
+pub fn extract_flash_transactions(txs: &[Transaction]) -> Vec<FlashTransaction> {
     if txs.len() <= 1 {
         return Vec::new();
     }
-    txs.iter().skip(1).filter_map(SalherTransaction::from_transaction).collect()
+    txs.iter().skip(1).filter_map(FlashTransaction::from_transaction).collect()
 }
 
-pub fn apply_salher_txs_on_state(
+pub fn apply_flash_transactions(
     parent_root: H256,
     smt_overlay: &mut impl NodeStore,
     state_store: &dyn AccountStatesStoreReader,
-    salher_txs: &[SalherTransaction],
+    flash_txs: &[FlashTransaction],
     touched: &mut std::collections::HashMap<ScriptPublicKey, AccountState>,
     applied_fee_total: &mut u64,
+    daa_score: u64,
+    saras_net_id: u32,
+    saras_network_domain: &[u8],
 ) -> Result<(), AccountError> {
-    for tx in salher_txs {
-        let sender_spk = super::salher_tx::stark_addr_to_spk(&tx.sender_addr);
-        let recipient_spk = super::salher_tx::stark_addr_to_spk(&tx.recipient);
+    for tx in flash_txs {
+        let sender_spk = super::flash_tx::flash_addr_to_spk(&tx.sender_addr);
+        let recipient_spk = super::flash_tx::flash_addr_to_spk(&tx.recipient);
 
         if !touched.contains_key(&sender_spk) {
             let s = read_account_state(smt_overlay, state_store, parent_root, &sender_spk)?;
@@ -555,62 +507,90 @@ pub fn apply_salher_txs_on_state(
             touched.insert(recipient_spk.clone(), s);
         }
 
-        let slots = salher::params::EPOCH_SLOTS as u64;
-        let epoch = tx.state_index / slots;
-        let slot = (tx.state_index % slots) as u8;
-        let slot_mask = 1u64 << slot;
-        {
-            let cur = touched.get(&sender_spk).unwrap();
-            if cur.salher_index != epoch || (cur.salher_used_bitmap & slot_mask) != 0 {
-                continue;
-            }
+        if daa_score > tx.expiry_daa_score || tx.fee < 1_000 || tx.auth_payload.is_empty() {
+            return Err(AccountError::InvalidFlashAuthorization);
         }
 
-        let Ok(payload) = salher::epoch::SalherEpochPayload::from_bytes(&tx.auth_payload, epoch == 0) else {
-            continue;
+        let slots = saras::params::EPOCH_SLOTS as u64;
+        let epoch = tx.state_index / slots;
+        let slot = (tx.state_index % slots) as u8;
+
+        let current_state = {
+            let cur = touched.get(&sender_spk).unwrap();
+            if cur.saras_index != epoch {
+                return Err(AccountError::InvalidFlashAuthorization);
+            }
+
+            saras::epoch::AccountEpochState {
+                epoch: cur.saras_index,
+                epoch_root: cur.saras_commitment,
+                used_bitmap: cur.saras_used_bitmap,
+            }
         };
+
+        let Ok(payload) =
+            saras::epoch::SarasEpochPayload::from_bytes(&tx.auth_payload, epoch == 0)
+        else {
+            return Err(AccountError::InvalidFlashAuthorization);
+        };
+
         if payload.epoch != epoch || payload.slot != slot {
-            continue;
+            return Err(AccountError::InvalidFlashAuthorization);
         }
+
+        let signing_bytes = tx.signing_bytes(saras_network_domain);
+
+        let next_state = match saras::epoch::verify_epoch(
+            &saras::hash_suite::Shake256Suite,
+            saras_net_id,
+            saras::params::ActionDomain::PaymentTx,
+            &tx.sender_addr,
+            &current_state,
+            &signing_bytes,
+            &payload,
+        ) {
+            Ok(state) => state,
+            Err(error) => {
+                log::debug!(
+                    "SARAS payment authorization rejected for {:?}: {:?}",
+                    tx.flash_id(),
+                    error
+                );
+                return Err(AccountError::InvalidFlashAuthorization);
+            }
+        };
 
         let Some(total_debit) = tx.amount.checked_add(tx.fee) else { continue };
         let Some(sender_after) = touched.get(&sender_spk).unwrap().balance.checked_sub(total_debit) else {
-            continue;
+            return Err(AccountError::InvalidFlashAuthorization);
         };
+
         let recipient_before = if sender_spk == recipient_spk {
             sender_after
         } else {
             touched.get(&recipient_spk).unwrap().balance
         };
+
         if recipient_before.checked_add(tx.amount).is_none() {
-            continue;
+            return Err(AccountError::InvalidFlashAuthorization);
         }
+
         let Some(new_fee_total) = applied_fee_total.checked_add(tx.fee) else { continue };
 
         {
             let sender = touched.get_mut(&sender_spk).unwrap();
             sender.balance = sender_after;
-            let new_bitmap = sender.salher_used_bitmap | slot_mask;
-            if payload.rotate_epoch || new_bitmap == salher::params::EPOCH_FULL_MASK {
-                sender.salher_index = sender.salher_index.saturating_add(1);
-                sender.salher_commitment = Some(payload.next_epoch_root);
-                sender.salher_used_bitmap = 0;
-            } else {
-                sender.salher_used_bitmap = new_bitmap;
-            }
+            sender.saras_index = next_state.epoch;
+            sender.saras_commitment = next_state.epoch_root;
+            sender.saras_used_bitmap = next_state.used_bitmap;
         }
+
         {
             let recipient = touched.get_mut(&recipient_spk).unwrap();
             recipient.balance = recipient_before + tx.amount;
         }
+
         *applied_fee_total = new_fee_total;
     }
     Ok(())
-}
-
-pub fn extract_stark_flash_txs(txs: &[Transaction]) -> Vec<StarkFlashTransaction> {
-    if txs.is_empty() {
-        return Vec::new();
-    }
-    txs.iter().skip(1).filter_map(StarkFlashTransaction::from_transaction).collect()
 }

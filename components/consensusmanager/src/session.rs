@@ -438,6 +438,22 @@ impl ConsensusSessionOwned {
         self.clone().spawn_blocking(move |c| c.get_block(hash)).await
     }
 
+    pub async fn async_get_pose_receipt(&self, hash: Hash) -> Option<Vec<u8>> {
+        self.clone().spawn_blocking(move |c| c.get_pose_receipt(hash)).await
+    }
+
+    pub async fn async_verify_peer_pose_receipt(&self, hash: Hash, receipt_bytes: Vec<u8>) -> Result<(), String> {
+        self.clone().spawn_blocking(move |c| c.verify_peer_pose_receipt(hash, &receipt_bytes)).await
+    }
+
+    pub async fn async_get_latest_dhara_epoch_terminal(&self) -> Option<Vec<u8>> {
+        self.clone().spawn_blocking(move |c| c.get_latest_dhara_epoch_terminal()).await
+    }
+
+    pub async fn async_verify_peer_dhara_epoch_terminal(&self, dhet_bytes: Vec<u8>) -> Result<u64, String> {
+        self.clone().spawn_blocking(move |c| c.verify_peer_dhara_epoch_terminal(&dhet_bytes)).await
+    }
+
     pub async fn async_get_block_body(&self, hash: Hash) -> ConsensusResult<Arc<Vec<Transaction>>> {
         self.clone().spawn_blocking(move |c| c.get_block_body(hash)).await
     }

@@ -11,6 +11,10 @@
 //! Leaf value = content hash of the DidDocument (stored content-addressed)
 
 use crate::model::stores::did_store::DidDocument;
+use crate::model::stores::account_store::AccountState;
+use crate::model::stores::account_states::AccountStatesStoreReader;
+use crate::pipeline::virtual_processor::account_changes::account_key_hash;
+use sahyadri_consensus_core::tx::ScriptPublicKey;
 use sahyadri_addresses::{Address, Prefix, Version};
 use sahyadri_database::prelude::StoreError;
 use sahyadri_hashes::Hash;
@@ -214,10 +218,10 @@ pub fn serialize_did_op(op: &DidOp) -> Vec<u8> {
     out
 }
 
-pub fn salher_did_net_id(prefix: Prefix) -> u32 {
-    use salher::hash_suite::{HashSuite, Shake256Suite};
+pub fn saras_did_net_id(prefix: Prefix) -> u32 {
+    use saras::hash_suite::{HashSuite, Shake256Suite};
     let mut out = [0u8; 4];
-    Shake256Suite.xof(b"SALHER_NET_ID", &[prefix.to_string().as_bytes()], &mut out);
+    Shake256Suite.xof(b"SARAS_NET_ID", &[prefix.to_string().as_bytes()], &mut out);
     u32::from_le_bytes(out)
 }
 
@@ -251,43 +255,169 @@ fn decode_comm_hex(s: &str) -> Option<[u8; 32]> {
     Some(out)
 }
 
-fn encode_did_epoch_state(state: &salher::epoch::AccountEpochState) -> String {
+fn encode_did_epoch_state(state: &saras::epoch::AccountEpochState) -> String {
     match &state.epoch_root {
         Some(root) => format!("e{}:{:016x}:{}", state.epoch, state.used_bitmap, encode_comm_hex(root)),
         None => format!("e{}:{:016x}", state.epoch, state.used_bitmap),
     }
 }
 
-fn decode_did_epoch_state(s: &str) -> Option<salher::epoch::AccountEpochState> {
+fn decode_did_epoch_state(s: &str) -> Option<saras::epoch::AccountEpochState> {
     let rest = s.strip_prefix('e')?;
     let mut parts = rest.split(':');
+
     let epoch = parts.next()?.parse::<u64>().ok()?;
     let used_bitmap = u64::from_str_radix(parts.next()?, 16).ok()?;
+
+    let full_mask = saras::params::EPOCH_FULL_MASK;
+
+    if (used_bitmap & !full_mask) != 0 || used_bitmap == full_mask {
+        return None;
+    }
+
     let epoch_root = match parts.next() {
         Some(hex_root) => Some(decode_comm_hex(hex_root)?),
         None => None,
     };
-    Some(salher::epoch::AccountEpochState { epoch, epoch_root, used_bitmap })
+
+    // Reject extra components, including an empty trailing component.
+    if parts.next().is_some() {
+        return None;
+    }
+
+    // Enforce the canonical genesis/post-genesis representation.
+    if (epoch == 0 && epoch_root.is_some())
+        || (epoch != 0 && epoch_root.is_none())
+    {
+        return None;
+    }
+
+    Some(saras::epoch::AccountEpochState {
+        epoch,
+        epoch_root,
+        used_bitmap,
+    })
 }
 
-pub fn verify_did_salher_epoch_proof(
+pub fn verify_did_saras_epoch_proof(
     net_id: u32,
     sender_addr: &[u8; 32],
-    state: &salher::epoch::AccountEpochState,
+    state: &saras::epoch::AccountEpochState,
     challenge_hash: &[u8; 32],
     proof_bytes: &[u8],
-) -> Option<salher::epoch::AccountEpochState> {
-    let payload = salher::epoch::SalherEpochPayload::from_bytes(proof_bytes, state.epoch == 0).ok()?;
-    salher::epoch::verify_epoch(
-        &salher::hash_suite::Shake256Suite,
+) -> Option<saras::epoch::AccountEpochState> {
+    let payload = saras::epoch::SarasEpochPayload::from_bytes(proof_bytes, state.epoch == 0).ok()?;
+    saras::epoch::verify_epoch(
+        &saras::hash_suite::Shake256Suite,
         net_id,
-        salher::params::ActionDomain::DidUpdate,
+        saras::params::ActionDomain::DidUpdate,
         sender_addr,
         state,
         challenge_hash,
         &payload,
     )
     .ok()
+}
+
+// One consensus ratchet is shared by FLASH and all DID authorization actions.
+// The old DID-local encoding is merged only to migrate already-committed DID state.
+fn merge_legacy_did_saras_state(account: &mut AccountState, value: &str) -> bool {
+    if value.is_empty() {
+        return true;
+    }
+    let Some(legacy) = decode_did_epoch_state(value) else {
+        return false;
+    };
+
+    if legacy.epoch > account.saras_index {
+        account.saras_index = legacy.epoch;
+        account.saras_commitment = legacy.epoch_root;
+        account.saras_used_bitmap = legacy.used_bitmap;
+        return true;
+    }
+    if legacy.epoch < account.saras_index {
+        return true;
+    }
+
+    if account.saras_index == 0 {
+        if account.saras_commitment.is_some() || legacy.epoch_root.is_some() {
+            return false;
+        }
+    } else if account.saras_commitment != legacy.epoch_root {
+        return false;
+    }
+
+    let merged_bitmap = account.saras_used_bitmap | legacy.used_bitmap;
+    if merged_bitmap == saras::params::EPOCH_FULL_MASK {
+        return false;
+    }
+    account.saras_used_bitmap = merged_bitmap;
+    true
+}
+
+fn shared_saras_account_state_mut<'a>(
+    smt: &mut impl NodeStore,
+    root: H256,
+    account_states: &dyn AccountStatesStoreReader,
+    account_changes: &'a mut Vec<(ScriptPublicKey, AccountState)>,
+    sender_addr: &[u8; 32],
+) -> Result<&'a mut AccountState, DidError> {
+    // This is the exact address-to-account mapping used by FLASH.
+    let spk = super::flash_tx::flash_addr_to_spk(sender_addr);
+    let index = match account_changes.iter().position(|(key, _)| key == &spk) {
+        Some(index) => index,
+        None => {
+            let key = account_key_hash(&spk);
+            let state = match sahyadri_smt::get(smt, root, &key)? {
+                Some(state_hash) => account_states.get(Hash::from_bytes(state_hash))?,
+                None => AccountState::default(),
+            };
+            account_changes.push((spk, state));
+            account_changes.len() - 1
+        }
+    };
+    Ok(&mut account_changes[index].1)
+}
+
+fn consume_shared_saras_did_authorization(
+    smt: &mut impl NodeStore,
+    root: H256,
+    account_states: &dyn AccountStatesStoreReader,
+    account_changes: &mut Vec<(ScriptPublicKey, AccountState)>,
+    sender_addr: &[u8; 32],
+    net_id: u32,
+    challenge: &[u8; 32],
+    proof: &[u8],
+    legacy_did_state: Option<&str>,
+) -> Result<Option<saras::epoch::AccountEpochState>, DidError> {
+    let account = shared_saras_account_state_mut(
+        smt, root, account_states, account_changes, sender_addr,
+    )?;
+    let original = account.clone();
+
+    if let Some(legacy) = legacy_did_state {
+        if !merge_legacy_did_saras_state(account, legacy) {
+            *account = original;
+            return Ok(None);
+        }
+    }
+
+    let current = saras::epoch::AccountEpochState {
+        epoch: account.saras_index,
+        epoch_root: account.saras_commitment,
+        used_bitmap: account.saras_used_bitmap,
+    };
+    let Some(next) = verify_did_saras_epoch_proof(
+        net_id, sender_addr, &current, challenge, proof,
+    ) else {
+        *account = original;
+        return Ok(None);
+    };
+
+    account.saras_index = next.epoch;
+    account.saras_commitment = next.epoch_root;
+    account.saras_used_bitmap = next.used_bitmap;
+    Ok(Some(next))
 }
 
 // ── State transition ──
@@ -316,6 +446,8 @@ pub fn compute_block_did_changes(
     root: H256,
     smt: &mut impl NodeStore,
     states: &dyn DidStatesReader,
+    account_states: &dyn AccountStatesStoreReader,
+    account_changes: &mut Vec<(ScriptPublicKey, AccountState)>,
     ops: &[DidOp],
     daa_score: u64,
     prefix: Prefix,
@@ -324,7 +456,7 @@ pub fn compute_block_did_changes(
     const MAX_DID_OPS_PER_BLOCK: usize = 100;
     let ops: &[DidOp] = if ops.len() > MAX_DID_OPS_PER_BLOCK { &ops[..MAX_DID_OPS_PER_BLOCK] } else { ops };
 
-    let net_id = salher_did_net_id(prefix);
+    let net_id = saras_did_net_id(prefix);
     let mut touched: HashMap<String, DidDocument> = HashMap::new();
 
     for op in ops {
@@ -341,9 +473,11 @@ pub fn compute_block_did_changes(
                     continue;
                 }
                 let challenge = did_stark_challenge_hash("did:create", did, csm_address, document, 1, *timestamp);
-                let genesis_state = salher::epoch::AccountEpochState::genesis();
-                let Some(next_state) = verify_did_salher_epoch_proof(net_id, &sender_addr, &genesis_state, &challenge, auth_proof) else {
-                    log::debug!("SAHYADRI DID: SALHER epoch auth failed on create for {}", did);
+                let Some(next_state) = consume_shared_saras_did_authorization(
+                    smt, root, account_states, account_changes, &sender_addr,
+                    net_id, &challenge, auth_proof, None,
+                )? else {
+                    log::debug!("SAHYADRI DID: SARAS authorization failed or slot already consumed on create for {}", did);
                     continue;
                 };
                 touched.insert(
@@ -353,7 +487,7 @@ pub fn compute_block_did_changes(
                         csm_address: csm_address.clone(),
                         public_key: encode_did_epoch_state(&next_state),
                         document: document.clone(),
-                        purposes: vec!["authentication".to_string(), "salherRatchetAuth".to_string()],
+                        purposes: vec!["authentication".to_string(), "sarasRatchetAuth".to_string()],
                         services: vec![],
                         active: true,
                         created_at: daa_score,
@@ -376,12 +510,12 @@ pub fn compute_block_did_changes(
                 let Some(new_version) = cur.version.checked_add(1) else {
                     continue;
                 };
-                let Some(cur_state) = decode_did_epoch_state(&cur.public_key) else {
-                    continue;
-                };
                 let challenge = did_stark_challenge_hash("did:update", &cur.did, &cur.csm_address, document, new_version, *timestamp);
-                let Some(next_state) = verify_did_salher_epoch_proof(net_id, &sender_addr, &cur_state, &challenge, auth_proof) else {
-                    log::debug!("SAHYADRI DID: SALHER epoch auth failed on update for {}", did);
+                let Some(next_state) = consume_shared_saras_did_authorization(
+                    smt, root, account_states, account_changes, &sender_addr,
+                    net_id, &challenge, auth_proof, Some(&cur.public_key),
+                )? else {
+                    log::debug!("SAHYADRI DID: SARAS authorization failed or slot already consumed on update for {}", did);
                     continue;
                 };
                 cur.public_key = encode_did_epoch_state(&next_state);
@@ -401,12 +535,12 @@ pub fn compute_block_did_changes(
                 let Some(new_version) = cur.version.checked_add(1) else {
                     continue;
                 };
-                let Some(cur_state) = decode_did_epoch_state(&cur.public_key) else {
-                    continue;
-                };
                 let challenge = did_stark_challenge_hash("did:deactivate", &cur.did, &cur.csm_address, "", new_version, *timestamp);
-                let Some(next_state) = verify_did_salher_epoch_proof(net_id, &sender_addr, &cur_state, &challenge, auth_proof) else {
-                    log::debug!("SAHYADRI DID: SALHER epoch auth failed on deactivate for {}", did);
+                let Some(next_state) = consume_shared_saras_did_authorization(
+                    smt, root, account_states, account_changes, &sender_addr,
+                    net_id, &challenge, auth_proof, Some(&cur.public_key),
+                )? else {
+                    log::debug!("SAHYADRI DID: SARAS authorization failed or slot already consumed on deactivate for {}", did);
                     continue;
                 };
                 cur.public_key = encode_did_epoch_state(&next_state);
@@ -419,6 +553,16 @@ pub fn compute_block_did_changes(
     }
 
     let mut new_root = root;
+    // Commit the updated shared AccountState ratchets into the same SMT.
+    for (spk, state) in account_changes.iter() {
+        let key = account_key_hash(spk);
+        let leaf = if state.is_empty() {
+            None
+        } else {
+            Some(state.content_hash().as_bytes())
+        };
+        new_root = sahyadri_smt::update(smt, new_root, &key, leaf)?;
+    }
     let mut changed = Vec::with_capacity(touched.len());
     for (did, doc) in touched {
         let leaf = did_content_hash(&doc).as_bytes();
@@ -431,6 +575,65 @@ pub fn compute_block_did_changes(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[derive(Default)]
+    struct MemAccountStates(HashMap<Hash, AccountState>);
+
+    impl AccountStatesStoreReader for MemAccountStates {
+        fn get(&self, state_hash: Hash) -> Result<AccountState, StoreError> {
+            self.0.get(&state_hash).cloned().ok_or_else(|| {
+                StoreError::DataInconsistency(format!("state not found: {state_hash}"))
+            })
+        }
+    }
+
+    #[test]
+    fn did_epoch_state_decoder_rejects_noncanonical_values() {
+        let genesis = saras::epoch::AccountEpochState::genesis();
+        let encoded_genesis = encode_did_epoch_state(&genesis);
+        assert!(decode_did_epoch_state(&encoded_genesis).is_some());
+
+        let epoch_one = saras::epoch::AccountEpochState {
+            epoch: 1,
+            epoch_root: Some([0u8; 32]),
+            used_bitmap: 0,
+        };
+        let encoded_epoch_one = encode_did_epoch_state(&epoch_one);
+        assert!(decode_did_epoch_state(&encoded_epoch_one).is_some());
+
+        let epoch_zero_with_root = saras::epoch::AccountEpochState {
+            epoch: 0,
+            epoch_root: Some([0u8; 32]),
+            used_bitmap: 0,
+        };
+        assert!(decode_did_epoch_state(
+            &encode_did_epoch_state(&epoch_zero_with_root)
+        ).is_none());
+
+        let epoch_one_without_root = saras::epoch::AccountEpochState {
+            epoch: 1,
+            epoch_root: None,
+            used_bitmap: 0,
+        };
+        assert!(decode_did_epoch_state(
+            &encode_did_epoch_state(&epoch_one_without_root)
+        ).is_none());
+
+        let mut high_bitmap = saras::epoch::AccountEpochState::genesis();
+        high_bitmap.used_bitmap = saras::params::EPOCH_FULL_MASK + 1;
+        assert!(decode_did_epoch_state(
+            &encode_did_epoch_state(&high_bitmap)
+        ).is_none());
+
+        let mut full_bitmap = saras::epoch::AccountEpochState::genesis();
+        full_bitmap.used_bitmap = saras::params::EPOCH_FULL_MASK;
+        assert!(decode_did_epoch_state(
+            &encode_did_epoch_state(&full_bitmap)
+        ).is_none());
+
+        let trailing = format!("{}:unexpected", encoded_genesis);
+        assert!(decode_did_epoch_state(&trailing).is_none());
+    }
     use sahyadri_smt::MemStore as SmtMem;
 
     struct MemDidStates(HashMap<Hash, DidDocument>);
@@ -441,12 +644,14 @@ mod tests {
     }
 
     #[test]
-    fn test_salher_did_create_update_reject_and_deactivate() {
-        let hasher = salher::hash_suite::Shake256Suite;
-        let sk = salher::MasterSecret([0x41u8; 32]);
-        let id = salher::epoch::keygen_epoch(&hasher, &sk);
+    fn test_saras_did_create_update_reject_and_deactivate() {
+        let account_states = MemAccountStates::default();
+        let mut account_changes: Vec<(ScriptPublicKey, AccountState)> = Vec::new();
+        let hasher = saras::hash_suite::Shake256Suite;
+        let sk = saras::MasterSecret([0x41u8; 32]);
+        let id = saras::epoch::keygen_epoch(&hasher, &sk);
         let prefix = Prefix::Mainnet;
-        let net_id = salher_did_net_id(prefix);
+        let net_id = saras_did_net_id(prefix);
 
         let csm_address = Address::new(prefix, Version::SignaturelessStark, &id.address).to_string();
         let did = format!("{}{}", DID_PREFIX, csm_address);
@@ -457,7 +662,7 @@ mod tests {
 
         let doc1 = r#"{"service":"https://sahyadri.io"}"#;
         let ch1 = did_stark_challenge_hash("did:create", &did, &csm_address, doc1, 1, 100);
-        let (p1, _) = salher::epoch::authorize_epoch(&hasher, &id, &sk, net_id, salher::params::ActionDomain::DidUpdate, 0, 0, false, &ch1, 50_000).unwrap();
+        let (p1, _) = saras::epoch::authorize_epoch(&hasher, &id, &sk, net_id, saras::params::ActionDomain::DidUpdate, 0, 0, false, &ch1, 50_000).unwrap();
         let op1 = DidOp::Create {
             did: did.clone(),
             csm_address: csm_address.clone(),
@@ -466,7 +671,7 @@ mod tests {
             auth_proof: p1.to_bytes(),
         };
 
-        let (root1, changed1) = compute_block_did_changes(sahyadri_smt::EMPTY, &mut smt, &states, &[op1], 10, prefix, &noop_legacy).unwrap();
+        let (root1, changed1) = compute_block_did_changes(sahyadri_smt::EMPTY, &mut smt, &states, &account_states, &mut account_changes, &[op1], 10, prefix, &noop_legacy).unwrap();
         assert_eq!(changed1.len(), 1);
         assert_eq!(changed1[0].version, 1);
         assert!(changed1[0].active);
@@ -476,7 +681,7 @@ mod tests {
 
         let doc2 = r#"{"service":"https://wallet.sahyadri.io"}"#;
         let ch2 = did_stark_challenge_hash("did:update", &did, &csm_address, doc2, 2, 200);
-        let (p2, _) = salher::epoch::authorize_epoch(&hasher, &id, &sk, net_id, salher::params::ActionDomain::DidUpdate, 0, 5, false, &ch2, 50_000).unwrap();
+        let (p2, _) = saras::epoch::authorize_epoch(&hasher, &id, &sk, net_id, saras::params::ActionDomain::DidUpdate, 0, 5, false, &ch2, 50_000).unwrap();
         let op2 = DidOp::Update {
             did: did.clone(),
             document: doc2.to_string(),
@@ -484,7 +689,7 @@ mod tests {
             auth_proof: p2.to_bytes(),
         };
 
-        let (root2, changed2) = compute_block_did_changes(root1, &mut smt, &states, &[op2], 20, prefix, &noop_legacy).unwrap();
+        let (root2, changed2) = compute_block_did_changes(root1, &mut smt, &states, &account_states, &mut account_changes, &[op2], 20, prefix, &noop_legacy).unwrap();
         assert_eq!(changed2.len(), 1);
         assert_eq!(changed2[0].version, 2);
         assert_eq!(changed2[0].document, doc2);
@@ -492,20 +697,87 @@ mod tests {
             states.0.insert(did_content_hash(&d), d);
         }
 
-        let bad_sk = salher::MasterSecret([0x99u8; 32]);
-        let bad_id = salher::epoch::keygen_epoch(&hasher, &bad_sk);
+        let bad_sk = saras::MasterSecret([0x99u8; 32]);
+        let bad_id = saras::epoch::keygen_epoch(&hasher, &bad_sk);
         let ch3 = did_stark_challenge_hash("did:deactivate", &did, &csm_address, "", 3, 300);
-        let (bad_p, _) = salher::epoch::authorize_epoch(&hasher, &bad_id, &bad_sk, net_id, salher::params::ActionDomain::DidUpdate, 0, 2, false, &ch3, 50_000).unwrap();
+        let (bad_p, _) = saras::epoch::authorize_epoch(&hasher, &bad_id, &bad_sk, net_id, saras::params::ActionDomain::DidUpdate, 0, 2, false, &ch3, 50_000).unwrap();
         let bad_op = DidOp::Deactivate { did: did.clone(), timestamp: 300, auth_proof: bad_p.to_bytes() };
-        let (root_bad, changed_bad) = compute_block_did_changes(root2, &mut smt, &states, &[bad_op], 30, prefix, &noop_legacy).unwrap();
+        let (root_bad, changed_bad) = compute_block_did_changes(root2, &mut smt, &states, &account_states, &mut account_changes, &[bad_op], 30, prefix, &noop_legacy).unwrap();
         assert_eq!(root_bad, root2);
         assert!(changed_bad.is_empty());
 
-        let (p3, _) = salher::epoch::authorize_epoch(&hasher, &id, &sk, net_id, salher::params::ActionDomain::DidUpdate, 0, 2, true, &ch3, 50_000).unwrap();
+        let (p3, _) = saras::epoch::authorize_epoch(&hasher, &id, &sk, net_id, saras::params::ActionDomain::DidUpdate, 0, 2, true, &ch3, 50_000).unwrap();
         let op3 = DidOp::Deactivate { did: did.clone(), timestamp: 300, auth_proof: p3.to_bytes() };
-        let (_root3, changed3) = compute_block_did_changes(root2, &mut smt, &states, &[op3], 31, prefix, &noop_legacy).unwrap();
+        let (_root3, changed3) = compute_block_did_changes(root2, &mut smt, &states, &account_states, &mut account_changes, &[op3], 31, prefix, &noop_legacy).unwrap();
         assert_eq!(changed3.len(), 1);
         assert!(!changed3[0].active);
         assert_eq!(changed3[0].version, 3);
     }
+    #[test]
+    fn did_create_rejects_a_payment_consumed_saras_slot() {
+        let hasher = saras::hash_suite::Shake256Suite;
+        let secret = saras::MasterSecret([0x71u8; 32]);
+        let identity = saras::epoch::keygen_epoch(&hasher, &secret);
+        let prefix = Prefix::Mainnet;
+        let net_id = saras_did_net_id(prefix);
+        let slot = 6u8;
+
+        let payment_body = b"FLASH payment consumed this SARAS slot";
+        let (payment_payload, _) = saras::epoch::authorize_epoch(
+            &hasher, &identity, &secret, net_id,
+            saras::params::ActionDomain::PaymentTx,
+            0, slot, false, payment_body, 50_000,
+        ).unwrap();
+        let after_payment = saras::epoch::verify_epoch(
+            &hasher, net_id, saras::params::ActionDomain::PaymentTx,
+            &identity.address, &saras::epoch::AccountEpochState::genesis(),
+            payment_body, &payment_payload,
+        ).unwrap();
+
+        let csm_address =
+            Address::new(prefix, Version::SignaturelessStark, &identity.address).to_string();
+        let did = format!("{}{}", DID_PREFIX, csm_address);
+        let document = r#"{"service":"https://sahyadri.io"}"#.to_string();
+        let challenge =
+            did_stark_challenge_hash("did:create", &did, &csm_address, &document, 1, 100);
+        let (did_payload, _) = saras::epoch::authorize_epoch(
+            &hasher, &identity, &secret, net_id,
+            saras::params::ActionDomain::DidUpdate,
+            0, slot, false, &challenge, 50_000,
+        ).unwrap();
+
+        let sender_spk = super::super::flash_tx::flash_addr_to_spk(&identity.address);
+        let payment_state = AccountState {
+            saras_index: after_payment.epoch,
+            saras_commitment: after_payment.epoch_root,
+            saras_used_bitmap: after_payment.used_bitmap,
+            ..AccountState::default()
+        };
+        let state_hash = payment_state.content_hash();
+        let mut account_states = MemAccountStates::default();
+        account_states.0.insert(state_hash, payment_state);
+        let account_value: [u8; 32] = state_hash.as_bytes().try_into().unwrap();
+        let account_key = account_key_hash(&sender_spk);
+        let mut smt = SmtMem::default();
+        let parent_root = sahyadri_smt::update(
+            &mut smt, sahyadri_smt::EMPTY, &account_key, Some(account_value),
+        ).unwrap();
+
+        let states = MemDidStates(HashMap::new());
+        let mut account_changes = Vec::new();
+        let op = DidOp::Create {
+            did, csm_address, document, timestamp: 100,
+            auth_proof: did_payload.to_bytes(),
+        };
+        let (root_after, changed) = compute_block_did_changes(
+            parent_root, &mut smt, &states, &account_states, &mut account_changes,
+            &[op], 10, prefix, &|_, _, _| false,
+        ).unwrap();
+
+        assert!(changed.is_empty(), "DID must not reuse the PaymentTx WOTS slot");
+        assert_eq!(root_after, parent_root, "rejected DID auth must not change the SMT root");
+        assert_eq!(account_changes.len(), 1);
+        assert_eq!(account_changes[0].1.saras_used_bitmap, 1u64 << slot);
+    }
+
 }

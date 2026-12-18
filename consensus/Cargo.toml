@@ -10,7 +10,8 @@ license.workspace = true
 repository.workspace = true
 
 [dependencies]
-sahyadri-salher.workspace = true
+sahyadri-dhara.workspace = true
+sahyadri-saras.workspace = true
 arc-swap.workspace = true
 async-channel.workspace = true
 bincode.workspace = true

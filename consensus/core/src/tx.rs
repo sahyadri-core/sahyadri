@@ -597,284 +597,22 @@ pub enum TransactionQueryResult {
 // SAHYADRI FLASH TRANSACTION (SFT) — nonce-less transaction layer
 // ═══════════════════════════════════════════════════════════════
 
-#[derive(Clone, Debug, Serialize, Deserialize, BorshSerialize, BorshDeserialize, PartialEq, Eq)]
-pub struct FlashTransaction {
-    pub version: u16,
-    pub pubkey: Vec<u8>,
-    pub recipient: Vec<u8>,
-    pub amount: u64,
-    pub fee: u64,
-    pub expiry_daa_score: u64,
-    pub salt: [u8; 16],
-    pub signature: Vec<u8>,
-}
-
-impl FlashTransaction {
-    pub fn flash_id(&self) -> sahyadri_hashes::Hash {
-        use sha3::{Digest, Sha3_256};
-        let mut h = Sha3_256::new();
-        h.update(b"SAHYADRI_FLASH_ID_V1");
-        h.update(self.version.to_le_bytes());
-        h.update(&self.pubkey);
-        h.update(&self.recipient);
-        h.update(self.amount.to_le_bytes());
-        h.update(self.fee.to_le_bytes());
-        h.update(self.expiry_daa_score.to_le_bytes());
-        h.update(&self.salt);
-        let out: [u8; 32] = h.finalize().into();
-        sahyadri_hashes::Hash::from_bytes(out)
-    }
-
-    pub fn sighash(&self, network_prefix: &[u8]) -> [u8; 32] {
-        use sha3::{Digest, Sha3_256};
-        let mut h = Sha3_256::new();
-        h.update(b"SAHYADRI_FLASH_TX_V1");
-        h.update(network_prefix);
-        h.update(self.version.to_le_bytes());
-        h.update(&self.pubkey);
-        h.update(&self.recipient);
-        h.update(self.amount.to_le_bytes());
-        h.update(self.fee.to_le_bytes());
-        h.update(self.expiry_daa_score.to_le_bytes());
-        h.update(&self.salt);
-        h.finalize().into()
-    }
-    /// Encode this FlashTransaction into a Transaction (for block inclusion).
-    /// Uses magic prefix `FLASH_V1` in the payload.
-    pub fn to_transaction(&self) -> Transaction {
-        let mut payload = Vec::with_capacity(8 + 4096);
-        payload.extend_from_slice(b"FLASH_V1");
-        payload.extend_from_slice(&self.version.to_le_bytes());
-        payload.extend_from_slice(&(self.pubkey.len() as u32).to_le_bytes());
-        payload.extend_from_slice(&self.pubkey);
-        payload.extend_from_slice(&(self.recipient.len() as u32).to_le_bytes());
-        payload.extend_from_slice(&self.recipient);
-        payload.extend_from_slice(&self.amount.to_le_bytes());
-        payload.extend_from_slice(&self.fee.to_le_bytes());
-        payload.extend_from_slice(&self.expiry_daa_score.to_le_bytes());
-        payload.extend_from_slice(&self.salt);
-        payload.extend_from_slice(&(self.signature.len() as u32).to_le_bytes());
-        payload.extend_from_slice(&self.signature);
-
-        Transaction::new(0, vec![], vec![], 0, crate::subnets::SubnetworkId::from_bytes([0u8; 20]), 0, payload)
-    }
-
-    /// Decode a FlashTransaction from a Transaction, if it carries our magic prefix.
-    pub fn from_transaction(tx: &Transaction) -> Option<FlashTransaction> {
-        let p = &tx.payload;
-        if p.len() < 8 || &p[..8] != b"FLASH_V1" {
-            return None;
-        }
-        let mut off = 8;
-
-        // version: u16
-        if off + 2 > p.len() {
-            return None;
-        }
-        let version = u16::from_le_bytes(p[off..off + 2].try_into().ok()?);
-        off += 2;
-
-        // pubkey
-        if off + 4 > p.len() {
-            return None;
-        }
-        let pk_len = u32::from_le_bytes(p[off..off + 4].try_into().ok()?) as usize;
-        off += 4;
-        if off + pk_len > p.len() {
-            return None;
-        }
-        let pubkey = p[off..off + pk_len].to_vec();
-        off += pk_len;
-
-        // recipient
-        if off + 4 > p.len() {
-            return None;
-        }
-        let rc_len = u32::from_le_bytes(p[off..off + 4].try_into().ok()?) as usize;
-        off += 4;
-        if off + rc_len > p.len() {
-            return None;
-        }
-        // recipient MUST be exactly 20 bytes.
-        // Without this, a flash tx with a shorter recipient passed parse and
-        // hit an `assert!` in `hash20_to_p2pkh_spk` — release-build assert →
-        // every verifying node panicked simultaneously. Reject at parse time.
-        if rc_len != 20 {
-            return None;
-        }
-        let recipient = p[off..off + rc_len].to_vec();
-        off += rc_len;
-
-        // amount, fee, expiry
-        if off + 24 > p.len() {
-            return None;
-        }
-        let amount = u64::from_le_bytes(p[off..off + 8].try_into().ok()?);
-        off += 8;
-        let fee = u64::from_le_bytes(p[off..off + 8].try_into().ok()?);
-        off += 8;
-        let expiry_daa_score = u64::from_le_bytes(p[off..off + 8].try_into().ok()?);
-        off += 8;
-
-        // salt: [u8; 16]
-        if off + 16 > p.len() {
-            return None;
-        }
-        let mut salt = [0u8; 16];
-        salt.copy_from_slice(&p[off..off + 16]);
-        off += 16;
-
-        // signature
-        if off + 4 > p.len() {
-            return None;
-        }
-        let sig_len = u32::from_le_bytes(p[off..off + 4].try_into().ok()?) as usize;
-        off += 4;
-        if off + sig_len > p.len() {
-            return None;
-        }
-        let signature = p[off..off + sig_len].to_vec();
-
-        Some(FlashTransaction { version, pubkey, recipient, amount, fee, expiry_daa_score, salt, signature })
-    }
-}
-
 // ═══════════════════════════════════════════════════════════════
-// SAHYADRI SIGNATURELESS FLASH TRANSACTION (SFT_STARK)
-// Pure zero-pubkey, zero-signature transaction container.
+// SAHYADRI FLASH TRANSACTION — SARAS-authorized account transfer.
+// Single canonical account transaction format.
 // ═══════════════════════════════════════════════════════════════
 
-#[derive(Clone, Debug, Serialize, Deserialize, BorshSerialize, BorshDeserialize, PartialEq, Eq)]
-pub struct StarkFlashTransaction {
-    pub version: u16,
-    /// 32-byte Poseidon2(DOMAIN_ADDR || sk) sender address (no public key exposed).
-    pub sender_addr: [u8; 32],
-    /// 32-byte Poseidon2(DOMAIN_ADDR || recipient_sk) recipient address.
-    pub recipient: [u8; 32],
-    pub amount: u64,
-    pub fee: u64,
-    pub expiry_daa_score: u64,
-    pub salt: [u8; 16],
-    /// Serialized SignaturelessAuthProof bytes (empty when stripped after block recursive proof folding).
-    pub auth_proof: Vec<u8>,
-}
-
-impl StarkFlashTransaction {
-    pub fn flash_id(&self) -> sahyadri_hashes::Hash {
-        use sha3::{Digest, Sha3_256};
-        let mut h = Sha3_256::new();
-        h.update(b"SAHYADRI_SFT_STARK_ID_V1");
-        h.update(self.version.to_le_bytes());
-        h.update(&self.sender_addr);
-        h.update(&self.recipient);
-        h.update(self.amount.to_le_bytes());
-        h.update(self.fee.to_le_bytes());
-        h.update(self.expiry_daa_score.to_le_bytes());
-        h.update(&self.salt);
-        let out: [u8; 32] = h.finalize().into();
-        sahyadri_hashes::Hash::from_bytes(out)
-    }
-
-    /// Hash the canonical StarkFlash transaction intent.
-    ///
-    /// Binds network prefix, version, sender, recipient, amount, fee,
-    /// expiry DAA score and salt. `auth_proof` is deliberately excluded:
-    /// the proof authorizes this digest and including it would be circular.
-    pub fn tx_hash(&self, network_prefix: &[u8]) -> [u8; 32] {
-        use sha3::{Digest, Sha3_256};
-        let mut h = Sha3_256::new();
-        h.update(b"SAHYADRI_SFT_STARK_V1");
-        h.update(network_prefix);
-        h.update(self.version.to_le_bytes());
-        h.update(&self.sender_addr);
-        h.update(&self.recipient);
-        h.update(self.amount.to_le_bytes());
-        h.update(self.fee.to_le_bytes());
-        h.update(self.expiry_daa_score.to_le_bytes());
-        h.update(&self.salt);
-        h.finalize().into()
-    }
-
-    /// Encode with client STARK proof for mempool propagation.
-    pub fn to_transaction(&self) -> Transaction {
-        let mut payload = Vec::with_capacity(140 + self.auth_proof.len());
-        payload.extend_from_slice(b"FLASH_STARK");
-        payload.extend_from_slice(&self.version.to_le_bytes());
-        payload.extend_from_slice(&self.sender_addr);
-        payload.extend_from_slice(&self.recipient);
-        payload.extend_from_slice(&self.amount.to_le_bytes());
-        payload.extend_from_slice(&self.fee.to_le_bytes());
-        payload.extend_from_slice(&self.expiry_daa_score.to_le_bytes());
-        payload.extend_from_slice(&self.salt);
-        payload.extend_from_slice(&(self.auth_proof.len() as u32).to_le_bytes());
-        payload.extend_from_slice(&self.auth_proof);
-
-        Transaction::new(0, vec![], vec![], 0, crate::subnets::SubnetworkId::from_bytes([0u8; 20]), 0, payload)
-    }
-
-    /// Strip client proof for 0-byte authentication storage once covered by block recursive proof.
-    pub fn to_stripped_transaction(&self) -> Transaction {
-        let mut stripped = self.clone();
-        stripped.auth_proof.clear();
-        stripped.to_transaction()
-    }
-
-    /// Decode a StarkFlashTransaction from a consensus Transaction payload.
-    pub fn from_transaction(tx: &Transaction) -> Option<Self> {
-        let p = &tx.payload;
-        if p.len() < 11 || &p[..11] != b"FLASH_STARK" {
-            return None;
-        }
-        let mut off = 11;
-
-        if off + 2 + 32 + 32 + 24 + 16 + 4 > p.len() {
-            return None;
-        }
-        let version = u16::from_le_bytes(p[off..off + 2].try_into().ok()?);
-        off += 2;
-
-        let mut sender_addr = [0u8; 32];
-        sender_addr.copy_from_slice(&p[off..off + 32]);
-        off += 32;
-
-        let mut recipient = [0u8; 32];
-        recipient.copy_from_slice(&p[off..off + 32]);
-        off += 32;
-
-        let amount = u64::from_le_bytes(p[off..off + 8].try_into().ok()?);
-        off += 8;
-        let fee = u64::from_le_bytes(p[off..off + 8].try_into().ok()?);
-        off += 8;
-        let expiry_daa_score = u64::from_le_bytes(p[off..off + 8].try_into().ok()?);
-        off += 8;
-
-        let mut salt = [0u8; 16];
-        salt.copy_from_slice(&p[off..off + 16]);
-        off += 16;
-
-        let proof_len = u32::from_le_bytes(p[off..off + 4].try_into().ok()?) as usize;
-        off += 4;
-        if off + proof_len != p.len() {
-            return None;
-        }
-        let auth_proof = p[off..off + proof_len].to_vec();
-
-        Some(Self { version, sender_addr, recipient, amount, fee, expiry_daa_score, salt, auth_proof })
-    }
-}
-
-
 // ============================================================================
-// SAHYADRI SALHER TRANSACTION — Stateful Hash-Chain Authorization
+// SAHYADRI FLASH TRANSACTION — SARAS Stateful Hash-Chain Authorization
 // ============================================================================
 
-pub const SALHER_TX_MAGIC: &[u8; 9] = b"SALHER_TX";
-pub const SALHER_TX_VERSION: u16 = 1;
+pub const FLASH_TX_MAGIC: &[u8; 8] = b"FLASH_TX";
+pub const FLASH_TX_VERSION: u16 = 1;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct SalherTransaction {
+pub struct FlashTransaction {
     pub version: u16,
-    /// 32-byte SALHER account address H(domain || profile || salt || C_0).
+    /// 32-byte SARAS account address H(domain || profile || salt || C_0).
     pub sender_addr: [u8; 32],
     /// 32-byte recipient address (same csm1s 32-byte raw format).
     pub recipient: [u8; 32],
@@ -883,15 +621,15 @@ pub struct SalherTransaction {
     /// Monotonic one-time authorization state index (0 for first spend, ratchets +1 per spend).
     pub state_index: u64,
     pub expiry_daa_score: u64,
-    /// Serialized SalherPayload (2200 B for state_index == 0, 2184 B for state_index >= 1, empty when stripped).
+    /// Serialized SARAS epoch authorization payload (2354 B for epoch 0, 2322 B for later epochs; empty when stripped).
     pub auth_payload: Vec<u8>,
 }
 
-impl SalherTransaction {
-    pub fn salher_id(&self) -> sahyadri_hashes::Hash {
+impl FlashTransaction {
+    pub fn flash_id(&self) -> sahyadri_hashes::Hash {
         use sha3::{Digest, Sha3_256};
         let mut h = Sha3_256::new();
-        h.update(b"SAHYADRI_SALHER_ID");
+        h.update(b"SAHYADRI_SARAS_ID");
         h.update(self.version.to_le_bytes());
         h.update(&self.sender_addr);
         h.update(&self.recipient);
@@ -903,7 +641,7 @@ impl SalherTransaction {
         sahyadri_hashes::Hash::from_bytes(out)
     }
 
-    /// Canonical transaction body bytes bound by SALHER authorize() / verify().
+    /// Canonical transaction body bytes bound by SARAS authorize() / verify().
     pub fn signing_bytes(&self, network_prefix: &[u8]) -> Vec<u8> {
         let mut out = Vec::with_capacity(network_prefix.len() + 98);
         out.extend_from_slice(network_prefix);
@@ -917,10 +655,10 @@ impl SalherTransaction {
         out
     }
 
-    /// Encode with SALHER authorization payload for mempool and block propagation.
+    /// Encode with SARAS authorization payload for mempool and block propagation.
     pub fn to_transaction(&self) -> Transaction {
-        let mut payload = Vec::with_capacity(111 + self.auth_payload.len());
-        payload.extend_from_slice(SALHER_TX_MAGIC);
+        let mut payload = Vec::with_capacity(110 + self.auth_payload.len());
+        payload.extend_from_slice(FLASH_TX_MAGIC);
         payload.extend_from_slice(&self.version.to_le_bytes());
         payload.extend_from_slice(&self.sender_addr);
         payload.extend_from_slice(&self.recipient);
@@ -949,13 +687,13 @@ impl SalherTransaction {
         stripped.to_transaction()
     }
 
-    /// Decode a SalherTransaction from a consensus Transaction payload.
+    /// Decode a FlashTransaction from a consensus Transaction payload.
     pub fn from_transaction(tx: &Transaction) -> Option<Self> {
         let p = &tx.payload;
-        if p.len() < 111 || &p[..9] != SALHER_TX_MAGIC {
+        if p.len() < 110 || !p.starts_with(FLASH_TX_MAGIC) {
             return None;
         }
-        let mut off = 9;
+        let mut off = FLASH_TX_MAGIC.len();
 
         let version = u16::from_le_bytes(p[off..off + 2].try_into().ok()?);
         off += 2;
@@ -1000,14 +738,16 @@ impl SalherTransaction {
         })
     }
 
-    pub fn is_salher_tx(tx: &Transaction) -> bool {
-        tx.payload.len() >= 9 && &tx.payload[..9] == SALHER_TX_MAGIC
+    /// True only for the canonical wire format accepted for new submissions.
+    pub fn is_flash_tx(tx: &Transaction) -> bool {
+        tx.payload.starts_with(FLASH_TX_MAGIC)
     }
+
 }
 
 
 // ============================================================================
-// SAHYADRI SALHER TRANSACTION — Stateful Hash-Chain Authorization
+// SAHYADRI FLASH TRANSACTION — SARAS Stateful Hash-Chain Authorization
 // ============================================================================
 
 
@@ -1228,109 +968,4 @@ mod tests {
     // assert_eq!(expected, actual);
     // }
 
-    fn saqas_test_stark_flash_tx() -> StarkFlashTransaction {
-        StarkFlashTransaction {
-            version: 1,
-            sender_addr: [0x11; 32],
-            recipient: [0x22; 32],
-            amount: 123_456,
-            fee: 1_000,
-            expiry_daa_score: 9_876,
-            salt: [0xA5; 16],
-            auth_proof: Vec::new(),
-        }
-    }
-
-    #[test]
-    fn stark_flash_tx_hash_binds_all_intent_fields_and_network_prefix() {
-        let base = saqas_test_stark_flash_tx();
-        let network = b"sahyadri";
-        let base_hash = base.tx_hash(network);
-        let base_id = base.flash_id();
-
-        macro_rules! assert_intent_mutation {
-            ($mutation:expr) => {{
-                let mut changed = base.clone();
-                ($mutation)(&mut changed);
-
-                assert_ne!(base_hash, changed.tx_hash(network), "transaction hash failed to bind a changed intent field");
-                assert_ne!(base_id, changed.flash_id(), "flash replay ID failed to bind a changed intent field");
-            }};
-        }
-
-        assert_intent_mutation!(|tx: &mut StarkFlashTransaction| {
-            tx.version = tx.version.wrapping_add(1);
-        });
-
-        assert_intent_mutation!(|tx: &mut StarkFlashTransaction| {
-            tx.sender_addr[0] ^= 1;
-        });
-
-        assert_intent_mutation!(|tx: &mut StarkFlashTransaction| {
-            tx.recipient[31] ^= 1;
-        });
-
-        assert_intent_mutation!(|tx: &mut StarkFlashTransaction| {
-            tx.amount = tx.amount.checked_add(1).unwrap();
-        });
-
-        assert_intent_mutation!(|tx: &mut StarkFlashTransaction| {
-            tx.fee = tx.fee.checked_add(1).unwrap();
-        });
-
-        assert_intent_mutation!(|tx: &mut StarkFlashTransaction| {
-            tx.expiry_daa_score = tx.expiry_daa_score.checked_add(1).unwrap();
-        });
-
-        assert_intent_mutation!(|tx: &mut StarkFlashTransaction| {
-            tx.salt[8] ^= 1;
-        });
-
-        assert_ne!(base_hash, base.tx_hash(b"sahyadri-testnet"), "transaction hash must be domain-separated by network prefix");
-    }
-
-    #[test]
-    fn stark_flash_auth_proof_is_excluded_from_intent_hash() {
-        let base = saqas_test_stark_flash_tx();
-        let base_hash = base.tx_hash(b"sahyadri");
-        let base_id = base.flash_id();
-
-        let mut with_proof = base.clone();
-        with_proof.auth_proof = vec![0xA1, 0xB2, 0xC3, 0xD4];
-
-        assert_eq!(base_hash, with_proof.tx_hash(b"sahyadri"), "auth proof must not be part of the digest it authorizes");
-        assert_eq!(base_id, with_proof.flash_id(), "auth proof must not change the replay identity");
-
-        let decoded = StarkFlashTransaction::from_transaction(&with_proof.to_transaction()).expect("full transaction should decode");
-
-        assert_eq!(decoded, with_proof);
-        assert_eq!(decoded.tx_hash(b"sahyadri"), base_hash);
-    }
-
-    #[test]
-    fn stark_flash_transaction_payload_roundtrip_preserves_proof() {
-        let mut original = saqas_test_stark_flash_tx();
-        original.auth_proof = (0u8..=127).collect();
-
-        let raw = original.to_transaction();
-        let decoded = StarkFlashTransaction::from_transaction(&raw).expect("serialized StarkFlash transaction should decode");
-
-        assert_eq!(decoded, original);
-
-        let stripped_raw = original.to_stripped_transaction();
-        let stripped = StarkFlashTransaction::from_transaction(&stripped_raw).expect("stripped StarkFlash transaction should decode");
-
-        assert!(stripped.auth_proof.is_empty());
-        assert_eq!(stripped.version, original.version);
-        assert_eq!(stripped.sender_addr, original.sender_addr);
-        assert_eq!(stripped.recipient, original.recipient);
-        assert_eq!(stripped.amount, original.amount);
-        assert_eq!(stripped.fee, original.fee);
-        assert_eq!(stripped.expiry_daa_score, original.expiry_daa_score);
-        assert_eq!(stripped.salt, original.salt);
-
-        // Stripping the proof must not alter the authorization digest.
-        assert_eq!(stripped.tx_hash(b"sahyadri"), original.tx_hash(b"sahyadri"));
-        assert_eq!(stripped.flash_id(), original.flash_id());
-    }
 }

@@ -48,7 +48,7 @@ pub struct Config {
     pub enable_unsynced_mining: bool,
 
     /// Enable Sahyadri Flash Transaction (SFT) nonce-less tx path.
-    pub enable_flash_tx: bool,
+    pub enable_saras_tx: bool,
 
     /// Allow mainnet mining. Until a stable Beta version we keep this option off by default
     pub enable_mainnet_mining: bool,
@@ -86,7 +86,7 @@ impl Config {
             registry_unitindex: false,
             unsafe_rpc: false,
             enable_unsynced_mining: false,
-            enable_flash_tx: false,
+            enable_saras_tx: false,
             enable_mainnet_mining: false,
             user_agent_comments: Default::default(),
             externalip: None,

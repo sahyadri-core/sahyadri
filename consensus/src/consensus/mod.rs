@@ -276,7 +276,7 @@ impl Consensus {
             notification_root.clone(),
             counters.clone(),
             mining_rules,
-            config.enable_flash_tx,
+            config.enable_saras_tx,
         ));
 
         let pruning_processor = Arc::new(PruningProcessor::new(
@@ -1500,6 +1500,22 @@ impl ConsensusApi for Consensus {
             header: self.headers_store.get_header(hash).optional().unwrap().ok_or(ConsensusError::BlockNotFound(hash))?,
             transactions: self.block_transactions_store.get(hash).optional().unwrap().ok_or(ConsensusError::BlockNotFound(hash))?,
         })
+    }
+
+    fn get_pose_receipt(&self, hash: Hash) -> Option<Vec<u8>> {
+        self.virtual_processor.get_dhara_pose_receipt(hash)
+    }
+
+    fn verify_peer_pose_receipt(&self, hash: Hash, receipt_bytes: &[u8]) -> Result<(), String> {
+        self.virtual_processor.verify_peer_pose_receipt(hash, receipt_bytes)
+    }
+
+    fn get_latest_dhara_epoch_terminal(&self) -> Option<Vec<u8>> {
+        self.virtual_processor.get_latest_dhara_epoch_terminal()
+    }
+
+    fn verify_peer_dhara_epoch_terminal(&self, dhet_bytes: &[u8]) -> Result<u64, String> {
+        self.virtual_processor.verify_peer_dhara_epoch_terminal(dhet_bytes)
     }
 
     fn get_block_transactions(&self, hash: Hash, indices: Option<Vec<TransactionIndexType>>) -> ConsensusResult<Vec<Transaction>> {

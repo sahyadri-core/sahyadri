@@ -205,8 +205,6 @@ impl VirtualStateProcessor {
             super::processor::SAHYADRI_TREASURY_PUBKEY_HEX,
         );
         let flash_txs = self.validated_flash_for_block(&raw_flash, header.daa_score)?;
-        let raw_salher = crate::pipeline::virtual_processor::account_changes::extract_salher_txs(&txs_for_effects);
-        let salher_txs = self.validated_salher_for_block(&raw_salher, header.daa_score)?;
 
         let db_base = crate::model::stores::smt_nodes::DbSmtNodeStoreBase::new(&*self.smt_nodes_store);
         let mut smt_overlay = sahyadri_smt::OverlayStore::new(&db_base);
@@ -227,16 +225,18 @@ impl VirtualStateProcessor {
             sahyadri_dilithium::DilithiumKeyPair::verify(pk, &s, msg, b"", sahyadri_dilithium::SAHYADRI_MODE)
         };
 
-        let (accounts_root, changes) = crate::pipeline::virtual_processor::account_changes::compute_block_account_changes_with_salher(
-            parent_root,
-            &mut smt_overlay,
-            &*self.account_states_store,
-            &flash_txs,
-            &salher_txs,
-            &rewards,
-            header.daa_score,
-            fee_sinks.as_ref(),
-        )
+        let (accounts_root, mut changes) =
+            crate::pipeline::virtual_processor::account_changes::compute_block_account_changes_with_saras_flash_context(
+                parent_root,
+                &mut smt_overlay,
+                &*self.account_states_store,
+                &flash_txs,
+                &rewards,
+                header.daa_score,
+                fee_sinks.as_ref(),
+                self.transaction_validator.saras_net_id(),
+                self.transaction_validator.saras_network_domain(),
+            )
         .map_err(|e| {
             log::error!("SAHYADRI: account commitment compute failed during verify: {:?}", e);
             AccountCommitmentComputeFailed
@@ -246,6 +246,8 @@ impl VirtualStateProcessor {
             accounts_root,
             &mut smt_overlay,
             &*self.did_states_store,
+            &*self.account_states_store,
+            &mut changes,
             &did_ops,
             header.daa_score,
             self.network_prefix,
@@ -335,7 +337,7 @@ impl VirtualStateProcessor {
             .skip(1)
             .filter(|tx| {
                 let p = &tx.payload;
-                (p.len() >= 8 && &p[..8] == b"FLASH_V1")
+                sahyadri_consensus_core::tx::FlashTransaction::from_transaction(tx).is_some()
                     || (p.len() >= 4 && (&p[..4] == b"DCRT" || &p[..4] == b"DUPD" || &p[..4] == b"DDEC"))
             })
             .count();
@@ -404,43 +406,21 @@ impl VirtualStateProcessor {
     /// - flag off + flash in block → reject (account-commitment error)
     /// - flag on, batch validates → Ok(filtered)
     /// - flag on, batch fails → reject (account-commitment error)
-    pub(super) fn validated_salher_for_block(
-        &self,
-        raw_salher: &[sahyadri_consensus_core::tx::SalherTransaction],
-        daa_score: u64,
-    ) -> BlockProcessResult<Vec<sahyadri_consensus_core::tx::SalherTransaction>> {
-        if raw_salher.is_empty() {
-            return Ok(Vec::new());
-        }
-        if !self.enable_flash_tx {
-            log::debug!("block contains {} salher txs but enable_flash_tx=false", raw_salher.len());
-            return Err(AccountCommitmentComputeFailed);
-        }
-        self.transaction_validator.filter_salher_deterministic(raw_salher, daa_score).map_err(|e| {
-            log::warn!("salher batch rejected: {:?}", e);
-            AccountCommitmentComputeFailed
-        })
-    }
-
     pub(super) fn validated_flash_for_block(
         &self,
-        raw_flash: &[sahyadri_consensus_core::tx::FlashTransaction],
-        daa_score: u64,
+        raw_saras_flash: &[sahyadri_consensus_core::tx::FlashTransaction],
+        _daa_score: u64,
     ) -> BlockProcessResult<Vec<sahyadri_consensus_core::tx::FlashTransaction>> {
-        if raw_flash.is_empty() {
+        if raw_saras_flash.is_empty() {
             return Ok(Vec::new());
         }
-        if !self.enable_flash_tx {
-            log::debug!("block contains {} flash txs but enable_flash_tx=false", raw_flash.len());
+        if !self.enable_saras_tx {
+            log::debug!("block contains {} SARAS transactions but enable_saras_tx=false", raw_saras_flash.len());
             return Err(AccountCommitmentComputeFailed);
         }
-        // deterministic filter — no live-store reads. Balance and
-        // replay are validated inside compute_block_account_changes against
-        // parent_root, so verify and commit always agree.
-        self.transaction_validator.filter_flash_deterministic(raw_flash, daa_score).map_err(|e| {
-            log::warn!("flash batch rejected: {:?}", e);
-            AccountCommitmentComputeFailed
-        })
+        let mut ordered = raw_saras_flash.to_vec();
+        ordered.sort_by_key(|tx| (tx.sender_addr, tx.state_index, tx.flash_id()));
+        Ok(ordered)
     }
 
     pub(crate) fn validate_transactions_in_parallel<'a>(
@@ -449,13 +429,13 @@ impl VirtualStateProcessor {
         _pov_daa_score: u64,
         _flags: TxValidationFlags,
     ) -> Vec<(ValidatedTransaction<'a>, usize)> {
-        use crate::processes::transaction_validator::tx_validation_in_isolation::verify_account_tx_signatures_batch;
+        use crate::processes::transaction_validator::tx_validation_in_isolation::validate_flash_payloads_batch;
 
         // ── Phase 1: batch-parallel Dilithium3 signature verify ──
         // Skip coinbase (index 0). Uses VERIFY_POOL (rayon) + AVX2 NTT.
         let candidates: Vec<(usize, &Transaction)> = txs.iter().enumerate().skip(1).collect();
         let candidates_ref: Vec<&Transaction> = candidates.iter().map(|(_, tx)| *tx).collect();
-        let results = verify_account_tx_signatures_batch(&candidates_ref);
+        let results = validate_flash_payloads_batch(&candidates_ref);
 
         // ── Phase 2: accept only verified txs ──
         let mut out = Vec::with_capacity(results.len());

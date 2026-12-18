@@ -1,5 +1,5 @@
 use crate::constants::{MAX_KANA, TX_VERSION};
-use sahyadri_consensus_core::tx::Transaction;
+use sahyadri_consensus_core::tx::{FlashTransaction, Transaction};
 use std::collections::HashSet;
 
 use super::{
@@ -7,7 +7,6 @@ use super::{
     errors::{TxResult, TxRuleError},
 };
 use rayon::prelude::*;
-use sahyadri_dilithium::{DilithiumKeyPair, DilithiumSignature, PUBKEY_SIZE, SAHYADRI_MODE, SIG_SIZE};
 use std::sync::LazyLock;
 
 static VERIFY_POOL: LazyLock<rayon::ThreadPool> = LazyLock::new(|| {
@@ -30,7 +29,7 @@ impl TransactionValidator {
         // works even with 0 balance). Skip account-tx specific checks here:
         //
         // - `check_transaction_output_value_ranges` rejects 0-value → skip
-        // - `verify_account_tx_signature` expects account-tx payload layout
+        // - `validate_flash_payload` expects account-tx payload layout
         // [pk][nonce][sig], but DID tx layout is [OP][len+did][len+pk]
         // [len+addr][len+doc][len+sig] → format mismatch, skip
         //
@@ -64,41 +63,17 @@ impl TransactionValidator {
         }
         // ─────────────────────────────────
 
-        // SAHYADRI ACCOUNT MODEL: Verify signature for account transactions
-        // Payload: [sender_pubkey:PUBKEY_SIZE][nonce:8][signature:SIG_SIZE]
+        // The only inputless payment transaction is the canonical SARAS Flash format.
+        // Historical FLASH_TX is decoded only when verifying old mined blocks.
         if tx.inputs.is_empty() && !tx.payload.is_empty() && !tx.is_coinbase() {
-            // account-tx path disabled.
-            //
-            // The legacy upstream account-tx path parsed a signed nonce but
-            // never compared it against stored per-account state
-            // (AccountState has no sequence counter; get_last_tx_id is a
-            // permanent stub). Any confirmed payment could be re-included
-            // in a later parallel block until the sender's balance drained
-            // — consensus double-spend.
-            //
-            // Fix chosen: reject, do not re-implement. Ethereum-style
-            // monotonic nonces force serial sequencing and would break
-            // parallel flash UX. Sahyadri's replay protection is nonce-less:
-            // FLASH_V1 → flash_id = sha3(domain||pubkey||recipient
-            // ||amount||fee||expiry||salt); 16-byte random
-            // salt + expiry window + recent_flashes ring.
-            // DCRT/DUPD/DDEC → crest model; DID state root in header
-            // commitment, per-op signature, monotonic version.
-            // Account-tx had neither and cannot be repaired without
-            // reintroducing sequencing.
-            //
-            // FLASH_V1 continues through verify_account_tx_signature (which
-            // bypasses it). DID ops are already handled above this block.
-            if !(tx.payload.len() >= 9 && &tx.payload[..9] == b"SALHER_TX") && !(tx.payload.len() >= 8 && &tx.payload[..8] == b"FLASH_V1") {
+            if !FlashTransaction::is_flash_tx(tx)
+            {
                 return Err(TxRuleError::Message(
-                    "Account transactions disabled: use FLASH_V1 (flash tx) or \
-                     DCRT/DUPD/DDEC (DID ops). The legacy nonce-based \
-                     account-tx path is not accepted."
-                        .into(),
+                    "Unsupported account transaction payload; use canonical FLASH_TX or a DID operation".into(),
                 ));
             }
             check_transaction_output_value_ranges(tx)?;
-            verify_account_tx_signature(tx)?;
+            validate_flash_payload(tx)?;
             return Ok(());
         }
 
@@ -238,35 +213,41 @@ fn check_did_output_value_ranges(tx: &Transaction) -> TxResult<()> {
     Ok(())
 }
 
-/// Verifies the ML-DSA-65 signature on a DCRT (DID Create) transaction at
-/// mempool admission. The public key is embedded in the payload, so no
-/// consensus store lookup is needed. This prevents invalid-signature DID
-/// ops from being relayed and mined, saving CPU on double verification.
+/// Validate DID Create wire structure at stateless admission.
+/// The parent-root AccountState performs authoritative SARAS proof
+/// and one-time-slot verification during block processing.
 fn verify_did_create_signature(tx: &Transaction) -> TxResult<()> {
-    use crate::pipeline::virtual_processor::did_changes::{DidOp, did_stark_challenge_hash, parse_did_op, salher_did_net_id, verify_did_salher_epoch_proof};
+    use crate::pipeline::virtual_processor::did_changes::{parse_did_op, DidOp};
     use sahyadri_addresses::{Address, Version};
 
-    let op = parse_did_op(&tx.payload, 0).ok_or_else(|| TxRuleError::Message("DCRT_STARK payload parse failed".to_string()))?;
-
+    // The current parent-root AccountState ratchet is unavailable in this
+    // stateless admission phase. Validate wire shape here; the block transition
+    // performs the authoritative SARAS proof and slot verification.
+    let op = parse_did_op(&tx.payload, 0)
+        .ok_or_else(|| TxRuleError::Message("DCRT_STARK payload parse failed".to_string()))?;
     match op {
-        DidOp::Create { did, csm_address, document, timestamp, auth_proof } => {
+        DidOp::Create { did, csm_address, auth_proof, .. } => {
             if did != format!("did:sahyadri:{}", csm_address) {
                 return Err(TxRuleError::Message("DCRT_STARK did/csm_address mismatch".to_string()));
             }
-            let addr = Address::try_from(csm_address.as_str())
-                .map_err(|_| TxRuleError::Message("DCRT_STARK invalid csm_address".to_string()))?;
-            if addr.version != Version::SignaturelessStark {
-                return Err(TxRuleError::Message("DCRT_STARK requires Version::SignaturelessStark address".to_string()));
+            let address = Address::try_from(csm_address.as_str())
+                .map_err(|_| TxRuleError::Message("DCRT_STARK invalid address".to_string()))?;
+            if address.version != Version::SignaturelessStark {
+                return Err(TxRuleError::Message(
+                    "DCRT_STARK requires Version::SignaturelessStark address".to_string(),
+                ));
             }
-            let sender_addr: [u8; 32] = addr
+            let _sender_address: [u8; 32] = address
                 .payload
                 .as_slice()
                 .try_into()
-                .map_err(|_| TxRuleError::Message("DCRT_STARK address payload must be 32 bytes".to_string()))?;
-            let challenge = did_stark_challenge_hash("did:create", &did, &csm_address, &document, 1, timestamp);
-            let net_id = salher_did_net_id(addr.prefix);
-            if verify_did_salher_epoch_proof(net_id, &sender_addr, &salher::epoch::AccountEpochState::genesis(), &challenge, &auth_proof).is_none() {
-                return Err(TxRuleError::Message("DCRT SALHER proof verification failed".to_string()));
+                .map_err(|_| TxRuleError::Message(
+                    "DCRT_STARK address payload must be 32 bytes".to_string(),
+                ))?;
+            if auth_proof.is_empty() {
+                return Err(TxRuleError::Message(
+                    "DCRT_STARK SARAS authorization proof is empty".to_string(),
+                ));
             }
             Ok(())
         }
@@ -307,53 +288,14 @@ fn check_transaction_subnetwork(tx: &Transaction) -> TxResult<()> {
     }
 }
 
-const ACCOUNT_TX_MIN_PAYLOAD: usize = PUBKEY_SIZE + 8 + SIG_SIZE;
-
-fn verify_account_tx_signature(tx: &Transaction) -> TxResult<()> {
-    // ──── SAHYADRI FLASH TX BYPASS ────
-    // FlashTransactions use the FLASH_V1 magic prefix and are validated
-    // separately via `validate_flash_transaction` / `validate_flash_batch`
-    // inside the virtual processor. Skip the classical account-tx signature
-    // check here so they can flow through the mempool.
-    if tx.payload.len() >= 8 && &tx.payload[..8] == b"FLASH_V1" {
-        return Err(TxRuleError::Message("Legacy Dilithium FLASH_V1 is deactivated; use signatureless FLASH_STARK".into()));
-    }
-    if tx.payload.len() >= 9 && &tx.payload[..9] == b"SALHER_TX" {
+fn validate_flash_payload(tx: &Transaction) -> TxResult<()> {
+    if FlashTransaction::is_flash_tx(tx)
+    {
         return Ok(());
     }
-    if tx.payload.len() >= 11 && &tx.payload[..11] == b"FLASH_STARK" {
-        return Err(TxRuleError::Message("Legacy FLASH_STARK is deactivated; use SALHER_TX".into()));
-    }
-    // ──────────────────────────────────
-
-    if tx.payload.len() < ACCOUNT_TX_MIN_PAYLOAD {
-        return Err(TxRuleError::Message(format!(
-            "Account tx payload too small: {} bytes, minimum {}",
-            tx.payload.len(),
-            ACCOUNT_TX_MIN_PAYLOAD
-        )));
-    }
-    let sig_start = tx.payload.len() - SIG_SIZE;
-    let nonce_start = sig_start - 8;
-    let sender_pubkey = &tx.payload[..nonce_start];
-    let sig_bytes = &tx.payload[sig_start..];
-    if sender_pubkey.len() != PUBKEY_SIZE {
-        return Err(TxRuleError::Message(format!(
-            "Account tx sender pubkey invalid: {} bytes, expected {}",
-            sender_pubkey.len(),
-            PUBKEY_SIZE
-        )));
-    }
-    let signable_payload = &tx.payload[..sig_start];
-
-    let sighash = tx.compute_account_tx_sighash(signable_payload, b"sahyadri");
-
-    let sig = DilithiumSignature::from_slice(sig_bytes);
-    let valid = DilithiumKeyPair::verify(sender_pubkey, &sig, &sighash, b"", SAHYADRI_MODE);
-    if !valid {
-        return Err(TxRuleError::Message("Account tx Dilithium3 signature verification FAILED".to_string()));
-    }
-    Ok(())
+    Err(TxRuleError::Message(
+        "Unsupported account transaction format; use FLASH_TX".into(),
+    ))
 }
 
 // ═══════════════════════════════════════════════════════════════
@@ -366,11 +308,11 @@ fn verify_account_tx_signature(tx: &Transaction) -> TxResult<()> {
 ///
 /// Usage:
 /// ```ignore
-/// let results = verify_account_tx_signatures_batch(&block_transactions)?;
+/// let results = validate_flash_payloads_batch(&block_transactions)?;
 /// ```
 // ═══════════════════════════════════════════════════════════════
-pub fn verify_account_tx_signatures_batch(transactions: &[&Transaction]) -> Vec<TxResult<()>> {
+pub fn validate_flash_payloads_batch(transactions: &[&Transaction]) -> Vec<TxResult<()>> {
     // Use Rayon's par_iter for automatic work distribution across cores
     // Each core uses AVX2 internally via dilithium-rs compilation
-    VERIFY_POOL.install(|| transactions.par_iter().map(|tx| verify_account_tx_signature(tx)).collect())
+    VERIFY_POOL.install(|| transactions.par_iter().map(|tx| validate_flash_payload(tx)).collect())
 }

@@ -79,6 +79,10 @@ impl TransactionValidator {
 }
 
 impl TransactionValidator {
+    pub(crate) fn saras_network_domain(&self) -> &[u8] {
+        self.stark_flash_network_domain.as_bytes()
+    }
+
     /// Returns the configured coinbase maturity window in blocks.
     /// Maturity enforcement is not yet implemented in the account model.
     /// Full remediation requires tracking unmaturred rewards per account.

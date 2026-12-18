@@ -68,6 +68,7 @@ pub fn hash(header: &Header) -> Hash {
 
 #[cfg(test)]
 mod tests {
+    use crate::hashing::HasherExtensions;
     use super::*;
     use crate::{BlueWorkType, blockhash};
 

@@ -3,26 +3,8 @@ use super::{
     errors::{TxResult, TxRuleError},
 };
 use crate::model::stores::account_store::AccountStoreReader;
-use sahyadri_consensus_core::tx::{FlashTransaction, SalherTransaction};
-use sahyadri_consensus_core::tx::{ScriptPublicKey, VerifiableTransaction};
-use sahyadri_dilithium::{DilithiumKeyPair, DilithiumSignature, PUBKEY_SIZE, SAHYADRI_MODE, SIG_SIZE};
-
-/// Convert sender pubkey (1952 bytes) to P2PKH script.
-/// Matches SDK's pubkeyToAddress: sha3(pubkey)[..20] with 0x14/0xac wrapper.
-fn pubkey_to_p2pkh_spk(pubkey: &[u8]) -> ScriptPublicKey {
-    use sha3::{Digest, Sha3_256};
-    let mut hasher = Sha3_256::new();
-    hasher.update(pubkey);
-    let hash = hasher.finalize();
-    let hash20 = &hash[..20];
-
-    let mut script = Vec::with_capacity(22);
-    script.push(0x14);
-    script.extend_from_slice(hash20);
-    script.push(0xac);
-
-    ScriptPublicKey::new(0, script.into())
-}
+use sahyadri_consensus_core::tx::FlashTransaction;
+use sahyadri_consensus_core::tx::VerifiableTransaction;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum TxValidationFlags {
@@ -32,11 +14,14 @@ pub enum TxValidationFlags {
 }
 
 /// Minimum fee (0.00001 CSM) and maximum gas (10 CSM) in kana.
+#[cfg(test)]
 pub(crate) const MIN_FEE_KANA: u64 = 1000;
+#[cfg(test)]
 pub(crate) const MAX_GAS_KANA: u64 = 1_000_000_000;
 
-/// Pure fee/overflow rules for account txs. Returns `(total_out, total_required)`.
+/// Test-only fee/overflow arithmetic helper. Returns `(total_out, total_required)`.
 /// Order matters (errors are consensus-visible): outputs overflow, then gas bounds, then out+gas overflow.
+#[cfg(test)]
 pub(crate) fn check_gas_and_required(mut outputs: impl Iterator<Item = u64>, gas: u64) -> TxResult<(u64, u64)> {
     let total_out: u64 = outputs.try_fold(0u64, |acc, v| acc.checked_add(v)).ok_or(TxRuleError::OutputsValueOverflow)?;
     if gas < MIN_FEE_KANA {
@@ -54,7 +39,7 @@ impl TransactionValidator {
         &self,
         tx: &impl VerifiableTransaction,
         _pov_daa_score: u64,
-        flags: TxValidationFlags,
+        _flags: TxValidationFlags,
         _mass_and_feerate_threshold: Option<(u64, f64)>,
     ) -> TxResult<u64> {
         if tx.is_coinbase() {
@@ -66,7 +51,7 @@ impl TransactionValidator {
         // validate_flash_batch). Account-context gas does not apply.
         {
             let payload = &tx.tx().payload;
-            if payload.len() >= 8 && &payload[..8] == b"FLASH_V1" {
+            if payload.starts_with(b"FLASH_TX") {
                 return Ok(0);
             }
         }
@@ -85,37 +70,14 @@ impl TransactionValidator {
             }
         }
 
-        let sender_spk = self.extract_sender(tx)?;
-        let account_state = self.account_store.get(&sender_spk).map_err(|_| TxRuleError::Unknown)?;
-
-        let gas = tx.tx().gas;
-        // Fee/overflow rules live in a pure fn so they are unit-tested (gas_rules_tests).
-        let (total_out, total_required) = check_gas_and_required(tx.outputs().iter().map(|o| o.value), gas)?;
-
-        if account_state.balance < total_required {
-            return Err(TxRuleError::SpendTooHigh(total_out, account_state.balance));
-        }
-
-        if flags == TxValidationFlags::Full {
-            self.check_scripts(tx)?;
-        }
-
-        Ok(gas)
+        // Sahyadri account transfers use canonical FlashTransaction.
+        // The old pubkey/nonce/signature AccountTx format is unsupported.
+        Err(TxRuleError::Message(
+            "Unsupported transaction type; use FLASH_TX or a DID operation".into(),
+        ))
     }
 
-    fn extract_sender(&self, tx: &impl VerifiableTransaction) -> TxResult<ScriptPublicKey> {
-        let payload = &tx.tx().payload;
-        // Payload layout: [sender_pubkey:PUBKEY_SIZE][nonce:8][signature:SIG_SIZE]
-        // Nonce field kept for wire compatibility but its value is ignored.
-        if payload.len() < PUBKEY_SIZE + 8 + SIG_SIZE {
-            return Err(TxRuleError::InvalidPayload);
-        }
-        let sig_start = payload.len() - SIG_SIZE;
-        let nonce_start = sig_start - 8;
-        let sender_pubkey = &payload[..nonce_start];
-        let sender_spk = pubkey_to_p2pkh_spk(sender_pubkey);
-        Ok(sender_spk)
-    }
+
 
     pub fn check_scripts(&self, tx: &impl VerifiableTransaction) -> TxResult<()> {
         let reused_values = sahyadri_consensus_core::hashing::sighash::SigHashReusedValuesUnsync::new();
@@ -138,7 +100,7 @@ impl TransactionValidator {
     /// 3. Replay (bounded `recent_flashes` lookup)
     /// 4. Signature (ML-DSA-65 — CPU heavy)
     /// 5. Balance (state read + compare)
-    /// Validate a pure signatureless StarkFlashTransaction.
+    /// Validate a pure signatureless FlashTransaction.
     /// Check order (cheap -> expensive):
     /// 1. Expiry DAA score
     /// 2. Minimum fee
@@ -147,17 +109,17 @@ impl TransactionValidator {
     /// 5. Balance sufficiency
     /// 6. Plonky3 STARK preimage & tx-binding verification (last)
 
-    fn salher_net_id(&self) -> u32 {
-        use salher::hash_suite::{HashSuite, Shake256Suite};
+    pub(crate) fn saras_net_id(&self) -> u32 {
+        use saras::hash_suite::{HashSuite, Shake256Suite};
         let mut out = [0u8; 4];
-        Shake256Suite.xof(b"SALHER_NET_ID", &[self.stark_flash_network_domain.as_bytes()], &mut out);
+        Shake256Suite.xof(b"SARAS_NET_ID", &[self.stark_flash_network_domain.as_bytes()], &mut out);
         u32::from_le_bytes(out)
     }
 
-    pub fn validate_salher_transaction(&self, tx: &SalherTransaction, current_daa_score: u64) -> TxResult<()> {
+    pub fn validate_saras_flash_transaction(&self, tx: &FlashTransaction, current_daa_score: u64) -> TxResult<()> {
         if current_daa_score > tx.expiry_daa_score {
             return Err(TxRuleError::Message(format!(
-                "SalherTx expired: current_daa={} > expiry={}",
+                "Flash/SARAS expired: current_daa={} > expiry={}",
                 current_daa_score, tx.expiry_daa_score
             )));
         }
@@ -168,24 +130,24 @@ impl TransactionValidator {
         }
 
         if tx.auth_payload.is_empty() {
-            return Err(TxRuleError::Message("SalherTx missing SALHER authorization payload".into()));
+            return Err(TxRuleError::Message("Flash/SARAS missing SARAS authorization payload".into()));
         }
 
-        let sender_spk = crate::pipeline::virtual_processor::salher_tx::stark_addr_to_spk(&tx.sender_addr);
+        let sender_spk = crate::pipeline::virtual_processor::flash_tx::flash_addr_to_spk(&tx.sender_addr);
         let account_state = self.account_store.get(&sender_spk).map_err(|_| TxRuleError::Unknown)?;
 
-        let slots = salher::params::EPOCH_SLOTS as u64;
+        let slots = saras::params::EPOCH_SLOTS as u64;
         let epoch = tx.state_index / slots;
         let slot = (tx.state_index % slots) as u8;
-        if epoch != account_state.salher_index {
+        if epoch != account_state.saras_index {
             return Err(TxRuleError::Message(format!(
-                "SalherTx epoch mismatch: tx_epoch={}, expected_epoch={}",
-                epoch, account_state.salher_index
+                "Flash/SARAS epoch mismatch: tx_epoch={}, expected_epoch={}",
+                epoch, account_state.saras_index
             )));
         }
-        if (account_state.salher_used_bitmap & (1u64 << slot)) != 0 {
+        if (account_state.saras_used_bitmap & (1u64 << slot)) != 0 {
             return Err(TxRuleError::Message(format!(
-                "SalherTx slot already used: epoch={}, slot={}",
+                "Flash/SARAS slot already used: epoch={}, slot={}",
                 epoch, slot
             )));
         }
@@ -195,37 +157,37 @@ impl TransactionValidator {
             return Err(TxRuleError::SpendTooHigh(tx.amount, account_state.balance));
         }
 
-        let payload = salher::epoch::SalherEpochPayload::from_bytes(&tx.auth_payload, epoch == 0)
-            .map_err(|e| TxRuleError::Message(format!("SalherTx invalid epoch payload encoding: {:?}", e)))?;
+        let payload = saras::epoch::SarasEpochPayload::from_bytes(&tx.auth_payload, epoch == 0)
+            .map_err(|e| TxRuleError::Message(format!("Flash/SARAS invalid epoch payload encoding: {:?}", e)))?;
         if payload.epoch != epoch || payload.slot != slot {
-            return Err(TxRuleError::Message("SalherTx payload (epoch, slot) does not match state_index".into()));
+            return Err(TxRuleError::Message("Flash/SARAS payload (epoch, slot) does not match state_index".into()));
         }
 
-        let epoch_state = salher::epoch::AccountEpochState {
-            epoch: account_state.salher_index,
-            epoch_root: account_state.salher_commitment,
-            used_bitmap: account_state.salher_used_bitmap,
+        let epoch_state = saras::epoch::AccountEpochState {
+            epoch: account_state.saras_index,
+            epoch_root: account_state.saras_commitment,
+            used_bitmap: account_state.saras_used_bitmap,
         };
         let signing_bytes = tx.signing_bytes(self.stark_flash_network_domain.as_bytes());
-        salher::epoch::verify_epoch(
-            &salher::hash_suite::Shake256Suite,
-            self.salher_net_id(),
-            salher::params::ActionDomain::PaymentTx,
+        saras::epoch::verify_epoch(
+            &saras::hash_suite::Shake256Suite,
+            self.saras_net_id(),
+            saras::params::ActionDomain::PaymentTx,
             &tx.sender_addr,
             &epoch_state,
             &signing_bytes,
             &payload,
         )
-        .map_err(|e| TxRuleError::Message(format!("SalherTx epoch verification FAILED: {:?}", e)))?;
+        .map_err(|e| TxRuleError::Message(format!("Flash/SARAS epoch verification FAILED: {:?}", e)))?;
 
         Ok(())
     }
 
-    pub fn filter_salher_deterministic(
+    pub fn filter_saras_flash_deterministic(
         &self,
-        txs: &[SalherTransaction],
+        txs: &[FlashTransaction],
         block_daa_score: u64,
-    ) -> TxResult<Vec<SalherTransaction>> {
+    ) -> TxResult<Vec<FlashTransaction>> {
         use std::collections::HashMap;
 
         if txs.is_empty() {
@@ -233,10 +195,10 @@ impl TransactionValidator {
         }
 
         const MIN_FEE_KANA: u64 = 1000;
-        let net_id = self.salher_net_id();
-        let hasher = salher::hash_suite::Shake256Suite;
-        let slots = salher::params::EPOCH_SLOTS as u64;
-        let mut ratchet: HashMap<[u8; 32], salher::epoch::AccountEpochState> = HashMap::new();
+        let net_id = self.saras_net_id();
+        let hasher = saras::hash_suite::Shake256Suite;
+        let slots = saras::params::EPOCH_SLOTS as u64;
+        let mut ratchet: HashMap<[u8; 32], saras::epoch::AccountEpochState> = HashMap::new();
         let mut eligible = Vec::with_capacity(txs.len());
 
         for tx in txs {
@@ -247,18 +209,18 @@ impl TransactionValidator {
                 return Err(TxRuleError::ZeroFee);
             }
             if tx.auth_payload.is_empty() {
-                return Err(TxRuleError::Message("SalherTx missing SALHER authorization payload".into()));
+                return Err(TxRuleError::Message("Flash/SARAS missing SARAS authorization payload".into()));
             }
 
             let cur_state = match ratchet.get(&tx.sender_addr) {
                 Some(state) => *state,
                 None => {
-                    let spk = crate::pipeline::virtual_processor::salher_tx::stark_addr_to_spk(&tx.sender_addr);
+                    let spk = crate::pipeline::virtual_processor::flash_tx::flash_addr_to_spk(&tx.sender_addr);
                     let st = self.account_store.get(&spk).map_err(|_| TxRuleError::Unknown)?;
-                    let entry = salher::epoch::AccountEpochState {
-                        epoch: st.salher_index,
-                        epoch_root: st.salher_commitment,
-                        used_bitmap: st.salher_used_bitmap,
+                    let entry = saras::epoch::AccountEpochState {
+                        epoch: st.saras_index,
+                        epoch_root: st.saras_commitment,
+                        used_bitmap: st.saras_used_bitmap,
                     };
                     ratchet.insert(tx.sender_addr, entry);
                     entry
@@ -271,23 +233,23 @@ impl TransactionValidator {
                 continue;
             }
 
-            let payload = salher::epoch::SalherEpochPayload::from_bytes(&tx.auth_payload, epoch == 0)
-                .map_err(|e| TxRuleError::Message(format!("SalherTx invalid epoch payload encoding: {:?}", e)))?;
+            let payload = saras::epoch::SarasEpochPayload::from_bytes(&tx.auth_payload, epoch == 0)
+                .map_err(|e| TxRuleError::Message(format!("Flash/SARAS invalid epoch payload encoding: {:?}", e)))?;
             if payload.epoch != epoch || payload.slot != slot {
-                return Err(TxRuleError::Message("SalherTx payload (epoch, slot) mismatch".into()));
+                return Err(TxRuleError::Message("Flash/SARAS payload (epoch, slot) mismatch".into()));
             }
 
             let signing_bytes = tx.signing_bytes(self.stark_flash_network_domain.as_bytes());
-            let next_state = salher::epoch::verify_epoch(
+            let next_state = saras::epoch::verify_epoch(
                 &hasher,
                 net_id,
-                salher::params::ActionDomain::PaymentTx,
+                saras::params::ActionDomain::PaymentTx,
                 &tx.sender_addr,
                 &cur_state,
                 &signing_bytes,
                 &payload,
             )
-            .map_err(|e| TxRuleError::Message(format!("SalherTx epoch verification FAILED: {:?}", e)))?;
+            .map_err(|e| TxRuleError::Message(format!("Flash/SARAS epoch verification FAILED: {:?}", e)))?;
 
             ratchet.insert(tx.sender_addr, next_state);
             eligible.push(tx.clone());
@@ -296,207 +258,7 @@ impl TransactionValidator {
         Ok(eligible)
     }
 
-    pub fn validate_flash_transaction(&self, tx: &FlashTransaction, current_daa_score: u64) -> TxResult<()> {
-        // ── 1. Expiry (cheapest) ──
-        if current_daa_score > tx.expiry_daa_score {
-            return Err(TxRuleError::Message(format!(
-                "FlashTx expired: current_daa={} > expiry={}",
-                current_daa_score, tx.expiry_daa_score
-            )));
-        }
 
-        // ── 2. Fee minimum ──
-        const FLASH_MIN_FEE_KANA: u64 = 1000; // 0.00001 CSM
-        if tx.fee < FLASH_MIN_FEE_KANA {
-            return Err(TxRuleError::ZeroFee);
-        }
-
-        // ── 3. Load sender account ──
-        let sender_spk = pubkey_to_p2pkh_spk(&tx.pubkey);
-        let account_state = self.account_store.get(&sender_spk).map_err(|_| TxRuleError::Unknown)?;
-
-        // ── 4. Replay check (bounded window) ──
-        let flash_id = tx.flash_id();
-        if account_state.is_flash_replay(&flash_id) {
-            return Err(TxRuleError::Message(format!("FlashTx replay detected: {:?}", flash_id)));
-        }
-
-        // ── 5. Signature verification (expensive, last before balance) ──
-        let sig = DilithiumSignature::from_slice(&tx.signature);
-        let sighash = tx.sighash(b"sahyadri");
-        let is_valid = DilithiumKeyPair::verify(&tx.pubkey, &sig, &sighash, b"", SAHYADRI_MODE);
-        if !is_valid {
-            return Err(TxRuleError::Message("FlashTx ML-DSA-65 signature verification FAILED".into()));
-        }
-
-        // ── 6. Balance check ──
-        let total_required = tx.amount.checked_add(tx.fee).ok_or(TxRuleError::InputAmountOverflow)?;
-        if account_state.balance < total_required {
-            return Err(TxRuleError::SpendTooHigh(tx.amount, account_state.balance));
-        }
-
-        Ok(())
-    }
-
-    /// deterministic flash filter for
-    /// verify_block_state and commit_virtual_state. Identical inputs (block
-    /// header + parent root) MUST produce identical outputs across nodes —
-    /// no reads from node-local live account_store.
-    ///
-    /// Skip (do not reject):
-    /// - within-batch duplicate flash_id
-    /// - expired (block_daa_score > expiry)
-    ///
-    /// Reject (whole batch fails):
-    /// - fee below FLASH_MIN_FEE_KANA
-    /// - invalid ML-DSA-65 signature
-    ///
-    /// Replay (flash_id already in parent chain state) and per-sender
-    /// balance are handled by compute_block_account_changes against
-    /// parent_root — deterministic, header-anchored.
-    pub fn filter_flash_deterministic(
-        &self,
-        txs: &[sahyadri_consensus_core::tx::FlashTransaction],
-        block_daa_score: u64,
-    ) -> TxResult<Vec<sahyadri_consensus_core::tx::FlashTransaction>> {
-        use std::collections::HashSet;
-
-        if txs.is_empty() {
-            return Ok(Vec::new());
-        }
-
-        const FLASH_MIN_FEE_KANA: u64 = 1000;
-
-        let mut seen: HashSet<sahyadri_hashes::Hash> = HashSet::new();
-        let mut eligible: Vec<sahyadri_consensus_core::tx::FlashTransaction> = Vec::with_capacity(txs.len());
-
-        for tx in txs {
-            let id = tx.flash_id();
-
-            if !seen.insert(id) {
-                log::debug!("duplicate flash_id in batch, skipping: {:?}", id);
-                continue;
-            }
-            if block_daa_score > tx.expiry_daa_score {
-                log::debug!("flash tx expired, skipping: {:?}", id);
-                continue;
-            }
-            if tx.fee < FLASH_MIN_FEE_KANA {
-                return Err(TxRuleError::ZeroFee);
-            }
-
-            let sig = DilithiumSignature::from_slice(&tx.signature);
-            let sighash = tx.sighash(b"sahyadri");
-            let is_valid = DilithiumKeyPair::verify(&tx.pubkey, &sig, &sighash, b"", SAHYADRI_MODE);
-            if !is_valid {
-                return Err(TxRuleError::Message("FlashTx ML-DSA-65 signature verification FAILED".into()));
-            }
-
-            eligible.push(tx.clone());
-        }
-
-        Ok(eligible)
-    }
-
-    /// Validate a batch of flash transactions for a block.
-    ///
-    /// Returns the list of unique, valid flash txs that should be applied.
-    ///
-    /// Skip rules (do NOT reject the batch):
-    /// - **within-batch duplicate**: same `flash_id` twice in one block.
-    /// - **expired**: `block_daa_score > tx.expiry_daa_score`.
-    /// - **replay**: `flash_id` already present in sender's `recent_flashes`,
-    /// which happens when a parallel block in the same mergeset already
-    /// applied the same logical flash tx.
-    ///
-    /// Reject rules (whole batch fails):
-    /// - per-sender aggregate debit exceeds sender balance.
-    /// - invalid signature, bad fee, or other per-tx rule violation.
-    ///
-    /// This is critical under mergeset acceptance: parallel blocks can carry
-    /// the same flash tx, and rejecting the whole batch on a duplicate would
-    /// silently drop every other flash tx from the block.
-    pub fn validate_flash_batch(
-        &self,
-        txs: &[sahyadri_consensus_core::tx::FlashTransaction],
-        block_daa_score: u64,
-    ) -> TxResult<Vec<sahyadri_consensus_core::tx::FlashTransaction>> {
-        use std::collections::{HashMap, HashSet};
-
-        if txs.is_empty() {
-            return Ok(Vec::new());
-        }
-
-        // ── 1. Filter out skip-cases: within-batch duplicates, expired, replays ──
-        let mut seen: HashSet<sahyadri_hashes::Hash> = HashSet::new();
-        let mut eligible: Vec<sahyadri_consensus_core::tx::FlashTransaction> = Vec::with_capacity(txs.len());
-
-        for tx in txs {
-            let id = tx.flash_id();
-
-            // (a) within-batch duplicate
-            if !seen.insert(id) {
-                log::debug!("SAHYADRI: duplicate flash_id in batch, skipping: {:?}", id);
-                continue;
-            }
-
-            // (b) expired
-            if block_daa_score > tx.expiry_daa_score {
-                log::debug!(
-                    "SAHYADRI: flash tx expired (block_daa={} > expiry={}), skipping: {:?}",
-                    block_daa_score,
-                    tx.expiry_daa_score,
-                    id
-                );
-                continue;
-            }
-
-            // (c) already applied by a parallel block in the same mergeset
-            let sender_spk = pubkey_to_p2pkh_spk(&tx.pubkey);
-            let account = self.account_store.get(&sender_spk).map_err(|_| TxRuleError::Unknown)?;
-            if account.is_flash_replay(&id) {
-                log::debug!("SAHYADRI: flash tx already applied by parallel block, skipping: {:?}", id);
-                continue;
-            }
-
-            eligible.push(tx.clone());
-        }
-
-        if eligible.is_empty() {
-            return Ok(Vec::new());
-        }
-
-        // ── 2. Reserve balance per sender in order; a tx that no longer fits is dropped ──
-        let mut remaining: HashMap<ScriptPublicKey, u64> = HashMap::new();
-        let mut funded = Vec::with_capacity(eligible.len());
-        for tx in eligible {
-            let spk = pubkey_to_p2pkh_spk(&tx.pubkey);
-            let Some(debit) = tx.amount.checked_add(tx.fee) else { continue };
-            if !remaining.contains_key(&spk) {
-                let account = self.account_store.get(&spk).map_err(|_| TxRuleError::Unknown)?;
-                remaining.insert(spk.clone(), account.balance);
-            }
-            let left = remaining.get_mut(&spk).unwrap();
-            match left.checked_sub(debit) {
-                Some(v) => {
-                    *left = v;
-                    funded.push(tx);
-                }
-                None => log::debug!("SAHYADRI: flash tx dropped, insufficient balance"),
-            }
-        }
-        let eligible = funded;
-
-        // ── 4. Per-tx validation on eligible: fee, signature, individual balance ──
-        // Expiry and replay were already filtered in step 1, so this loop
-        // only sees txs that should pass those checks. Any failure here is a
-        // genuine rejection (bad signature, insufficient individual balance).
-        for tx in &eligible {
-            self.validate_flash_transaction(tx, block_daa_score)?;
-        }
-
-        Ok(eligible)
-    }
 }
 
 #[cfg(test)]

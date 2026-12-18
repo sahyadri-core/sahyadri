@@ -21,16 +21,16 @@ pub struct AccountState {
     pub balance: u64,
     pub recent_flashes: Vec<FlashEntry>,
     #[serde(default)]
-    pub salher_index: u64,
+    pub saras_index: u64,
     #[serde(default)]
-    pub salher_commitment: Option<[u8; 32]>,
+    pub saras_commitment: Option<[u8; 32]>,
     #[serde(default)]
-    pub salher_used_bitmap: u64,
+    pub saras_used_bitmap: u64,
 }
 
 impl AccountState {
     pub fn new(balance: u64) -> Self {
-        Self { balance, recent_flashes: Vec::new(), salher_index: 0, salher_commitment: None, salher_used_bitmap: 0 }
+        Self { balance, recent_flashes: Vec::new(), saras_index: 0, saras_commitment: None, saras_used_bitmap: 0 }
     }
 
     /// Canonical byte encoding — deterministic, order-independent for flashes.
@@ -45,15 +45,15 @@ impl AccountState {
             out.extend_from_slice(&f.flash_id.as_bytes());
             out.extend_from_slice(&f.expiry_daa_score.to_le_bytes());
         }
-        out.extend_from_slice(&self.salher_index.to_le_bytes());
-        match &self.salher_commitment {
+        out.extend_from_slice(&self.saras_index.to_le_bytes());
+        match &self.saras_commitment {
             Some(comm) => {
                 out.push(1);
                 out.extend_from_slice(comm);
             }
             None => out.push(0),
         }
-        out.extend_from_slice(&self.salher_used_bitmap.to_le_bytes());
+        out.extend_from_slice(&self.saras_used_bitmap.to_le_bytes());
         out
     }
 
@@ -68,7 +68,7 @@ impl AccountState {
 
     /// Empty state must be absent from the SMT, not a zero-leaf.
     pub fn is_empty(&self) -> bool {
-        self.balance == 0 && self.recent_flashes.is_empty() && self.salher_index == 0 && self.salher_commitment.is_none() && self.salher_used_bitmap == 0
+        self.balance == 0 && self.recent_flashes.is_empty() && self.saras_index == 0 && self.saras_commitment.is_none() && self.saras_used_bitmap == 0
     }
 }
 
