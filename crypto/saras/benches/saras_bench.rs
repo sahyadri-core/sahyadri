@@ -1,13 +1,7 @@
 use criterion::{black_box, criterion_group, criterion_main, Criterion};
-use salher::{
-    authorize,
-    hash_suite::Shake256Suite,
-    keygen,
-    params::ActionDomain,
-    verify, MasterSecret,
-};
+use saras::{authorize, hash_suite::Shake256Suite, keygen, params::ActionDomain, verify, MasterSecret};
 
-fn bench_salher_w16(c: &mut Criterion) {
+fn bench_saras_w16(c: &mut Criterion) {
     let hasher = Shake256Suite;
     let sk = MasterSecret([0x77u8; 32]);
     let net_id = 0x53414859;
@@ -20,7 +14,7 @@ fn bench_salher_w16(c: &mut Criterion) {
     let tx1 = b"sahyadri:transfer:canonical_110_byte_tx_body_0000000000000000000000000000000000000000000000000000000000000000";
     let (p1, _) = authorize(&hasher, &id, &sk, net_id, ActionDomain::PaymentTx, 1, tx1, 50_000).unwrap();
 
-    c.bench_function("salher_256_w16_verify_495h", |b| {
+    c.bench_function("saras_256_w16_verify_495h", |b| {
         b.iter(|| {
             verify(
                 &hasher,
@@ -37,22 +31,10 @@ fn bench_salher_w16(c: &mut Criterion) {
         })
     });
 
-    c.bench_function("salher_256_w16_sign", |b| {
-        b.iter(|| {
-            authorize(
-                &hasher,
-                &id,
-                &sk,
-                net_id,
-                ActionDomain::PaymentTx,
-                1,
-                black_box(tx1),
-                50_000,
-            )
-            .unwrap()
-        })
+    c.bench_function("saras_256_w16_sign", |b| {
+        b.iter(|| authorize(&hasher, &id, &sk, net_id, ActionDomain::PaymentTx, 1, black_box(tx1), 50_000).unwrap())
     });
 }
 
-criterion_group!(benches, bench_salher_w16);
+criterion_group!(benches, bench_saras_w16);
 criterion_main!(benches);

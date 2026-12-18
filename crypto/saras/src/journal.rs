@@ -64,23 +64,14 @@ impl WalletJournal {
             }
             Ok(journal)
         } else {
-            let journal = Self {
-                path: path_buf,
-                address,
-                state: JournalState::Available,
-                current_index: 0,
-                reserved_body_hash: None,
-            };
+            let journal = Self { path: path_buf, address, state: JournalState::Available, current_index: 0, reserved_body_hash: None };
             journal.persist_atomic()?;
             Ok(journal)
         }
     }
 
     /// Create a journal in RecoveryRequired state after Shamir restore before chain sync.
-    pub fn init_for_recovery<P: AsRef<Path>>(
-        path: P,
-        address: Address,
-    ) -> Result<Self, JournalError> {
+    pub fn init_for_recovery<P: AsRef<Path>>(path: P, address: Address) -> Result<Self, JournalError> {
         let journal = Self {
             path: path.as_ref().to_path_buf(),
             address,
@@ -104,21 +95,14 @@ impl WalletJournal {
         self.reserved_body_hash
     }
 
-    /// MUST be called and fsynced BEFORE invoking SALHER authorize().
+    /// MUST be called and fsynced BEFORE invoking SARAS authorize().
     /// Allows deterministic retry of the exact same body_hash; hard-blocks any different tx at the same index.
-    pub fn reserve_for_signing(
-        &mut self,
-        index: u64,
-        body_hash: [u8; 32],
-    ) -> Result<(), JournalError> {
+    pub fn reserve_for_signing(&mut self, index: u64, body_hash: [u8; 32]) -> Result<(), JournalError> {
         if self.state == JournalState::RecoveryRequired || self.state == JournalState::Stale {
             return Err(JournalError::RecoveryRequired);
         }
         if index != self.current_index {
-            return Err(JournalError::IndexMismatch {
-                expected: self.current_index,
-                got: index,
-            });
+            return Err(JournalError::IndexMismatch { expected: self.current_index, got: index });
         }
 
         match self.state {
@@ -135,26 +119,14 @@ impl WalletJournal {
                     Err(JournalError::StateReuseBlocked { index })
                 }
             }
-            JournalState::Confirmed => Err(JournalError::IndexMismatch {
-                expected: self.current_index + 1,
-                got: index,
-            }),
-            JournalState::Stale | JournalState::RecoveryRequired => {
-                Err(JournalError::RecoveryRequired)
-            }
+            JournalState::Confirmed => Err(JournalError::IndexMismatch { expected: self.current_index + 1, got: index }),
+            JournalState::Stale | JournalState::RecoveryRequired => Err(JournalError::RecoveryRequired),
         }
     }
 
-    pub fn mark_broadcast(
-        &mut self,
-        index: u64,
-        body_hash: [u8; 32],
-    ) -> Result<(), JournalError> {
+    pub fn mark_broadcast(&mut self, index: u64, body_hash: [u8; 32]) -> Result<(), JournalError> {
         if index != self.current_index {
-            return Err(JournalError::IndexMismatch {
-                expected: self.current_index,
-                got: index,
-            });
+            return Err(JournalError::IndexMismatch { expected: self.current_index, got: index });
         }
         if self.reserved_body_hash != Some(body_hash) {
             return Err(JournalError::StateReuseBlocked { index });
@@ -166,10 +138,7 @@ impl WalletJournal {
 
     pub fn mark_confirmed(&mut self, confirmed_index: u64) -> Result<(), JournalError> {
         if confirmed_index != self.current_index {
-            return Err(JournalError::IndexMismatch {
-                expected: self.current_index,
-                got: confirmed_index,
-            });
+            return Err(JournalError::IndexMismatch { expected: self.current_index, got: confirmed_index });
         }
         self.current_index += 1;
         self.state = JournalState::Available;
@@ -255,8 +224,8 @@ impl WalletJournal {
 
         let cur_epoch = self.current_index / slots;
         let cur_slot = (self.current_index % slots) as u32;
-        let cur_slot_spent = cur_epoch < onchain_epoch
-            || (cur_epoch == onchain_epoch && (onchain_used_bitmap & (1u64 << cur_slot)) != 0);
+        let cur_slot_spent =
+            cur_epoch < onchain_epoch || (cur_epoch == onchain_epoch && (onchain_used_bitmap & (1u64 << cur_slot)) != 0);
 
         if cur_slot_spent || self.state == JournalState::RecoveryRequired {
             let next_slot = free_mask.trailing_zeros() as u64;
@@ -312,22 +281,12 @@ impl WalletJournal {
         } else {
             None
         };
-        Ok(Self {
-            path,
-            address,
-            state,
-            current_index,
-            reserved_body_hash,
-        })
+        Ok(Self { path, address, state, current_index, reserved_body_hash })
     }
 
     fn persist_atomic(&self) -> Result<(), JournalError> {
         let mut tmp_path = self.path.clone();
-        let mut name = self
-            .path
-            .file_name()
-            .ok_or(JournalError::Corrupted)?
-            .to_os_string();
+        let mut name = self.path.file_name().ok_or(JournalError::Corrupted)?.to_os_string();
         name.push(".tmp");
         tmp_path.set_file_name(name);
 

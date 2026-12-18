@@ -1,24 +1,23 @@
-pub mod hash_suite;
-pub mod keccak_x4;
 pub mod encoding;
 pub mod epoch;
+pub mod hash_suite;
 pub mod journal;
+pub mod keccak_x4;
 pub mod params;
 
 use hash_suite::HashSuite;
 use params::{
-    ActionDomain, DIGEST_BYTES, FIRST_SPEND_PAYLOAD_BYTES, L, N, PROFILE_ID, SALT_BYTES,
-    STEADY_PAYLOAD_BYTES, TARGET_SUM, W,
+    ActionDomain, DIGEST_BYTES, FIRST_SPEND_PAYLOAD_BYTES, L, N, PROFILE_ID, SALT_BYTES, STEADY_PAYLOAD_BYTES, TARGET_SUM, W,
 };
 use zeroize::{Zeroize, ZeroizeOnDrop};
 
-const TAG_SALT: &[u8] = b"SALHER_SALT_v1";
-const TAG_ADDR: &[u8] = b"SALHER_ADDR_v1";
-const TAG_LEAF: &[u8] = b"SALHER_LEAF_v1";
-const TAG_STEP: &[u8] = b"SALHER_STEP_v1";
-const TAG_COMM: &[u8] = b"SALHER_COMM_v1";
-const TAG_RND: &[u8] = b"SALHER_RND_v1";
-const TAG_MSG: &[u8] = b"SALHER_MSG_v1";
+const TAG_SALT: &[u8] = b"SARAS_SALT_v1";
+const TAG_ADDR: &[u8] = b"SARAS_ADDR_v1";
+const TAG_LEAF: &[u8] = b"SARAS_LEAF_v1";
+const TAG_STEP: &[u8] = b"SARAS_STEP_v1";
+const TAG_COMM: &[u8] = b"SARAS_COMM_v1";
+const TAG_RND: &[u8] = b"SARAS_RND_v1";
+const TAG_MSG: &[u8] = b"SARAS_MSG_v1";
 
 pub type Commitment = [u8; 32];
 pub type Address = [u8; 32];
@@ -28,7 +27,7 @@ pub type AccountSalt = [u8; SALT_BYTES];
 pub struct MasterSecret(pub [u8; 32]);
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum SalherError {
+pub enum SarasError {
     StateIndexMismatch,
     InvalidPayload,
     InvalidDigitSum,
@@ -48,7 +47,7 @@ pub struct AccountIdentity {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct SalherPayload {
+pub struct SarasPayload {
     pub first_spend_salt: Option<AccountSalt>,
     pub next_commitment: Commitment,
     pub randomizer: [u8; N],
@@ -56,13 +55,9 @@ pub struct SalherPayload {
     pub reveals: [[u8; N]; L],
 }
 
-impl SalherPayload {
+impl SarasPayload {
     pub fn to_bytes(&self) -> Vec<u8> {
-        let cap = if self.first_spend_salt.is_some() {
-            FIRST_SPEND_PAYLOAD_BYTES
-        } else {
-            STEADY_PAYLOAD_BYTES
-        };
+        let cap = if self.first_spend_salt.is_some() { FIRST_SPEND_PAYLOAD_BYTES } else { STEADY_PAYLOAD_BYTES };
         let mut out = Vec::with_capacity(cap);
         if let Some(salt) = &self.first_spend_salt {
             out.extend_from_slice(salt);
@@ -76,14 +71,10 @@ impl SalherPayload {
         out
     }
 
-    pub fn from_bytes(bytes: &[u8], is_first_spend: bool) -> Result<Self, SalherError> {
-        let expected = if is_first_spend {
-            FIRST_SPEND_PAYLOAD_BYTES
-        } else {
-            STEADY_PAYLOAD_BYTES
-        };
+    pub fn from_bytes(bytes: &[u8], is_first_spend: bool) -> Result<Self, SarasError> {
+        let expected = if is_first_spend { FIRST_SPEND_PAYLOAD_BYTES } else { STEADY_PAYLOAD_BYTES };
         if bytes.len() != expected {
-            return Err(SalherError::InvalidPayload);
+            return Err(SarasError::InvalidPayload);
         }
 
         let mut offset = 0;
@@ -115,13 +106,7 @@ impl SalherPayload {
             offset += N;
         }
 
-        Ok(Self {
-            first_spend_salt,
-            next_commitment,
-            randomizer,
-            grind_nonce,
-            reveals,
-        })
+        Ok(Self { first_spend_salt, next_commitment, randomizer, grind_nonce, reveals })
     }
 }
 
@@ -137,46 +122,21 @@ pub fn keygen<H: HashSuite>(hasher: &H, sk: &MasterSecret) -> AccountIdentity {
 }
 
 /// Compute account commitment C_i for any state index (used for chain reconciliation).
-pub fn commitment_at<H: HashSuite>(
-    hasher: &H,
-    id: &AccountIdentity,
-    sk: &MasterSecret,
-    state_index: u64,
-) -> Commitment {
+pub fn commitment_at<H: HashSuite>(hasher: &H, id: &AccountIdentity, sk: &MasterSecret, state_index: u64) -> Commitment {
     let tweak_ctx: &[u8] = if state_index == 0 { &id.salt } else { &id.address };
     compute_commitment(hasher, sk, tweak_ctx, state_index)
 }
 
-pub fn derive_address<H: HashSuite>(
-    hasher: &H,
-    salt: &AccountSalt,
-    c0: &Commitment,
-) -> Address {
+pub fn derive_address<H: HashSuite>(hasher: &H, salt: &AccountSalt, c0: &Commitment) -> Address {
     let mut addr = [0u8; 32];
     hasher.xof(TAG_ADDR, &[&[PROFILE_ID], salt, c0], &mut addr);
     addr
 }
 
 #[inline]
-pub(crate) fn derive_leaf<H: HashSuite>(
-    hasher: &H,
-    sk: &MasterSecret,
-    tweak_ctx: &[u8],
-    state_index: u64,
-    chain_idx: u16,
-) -> [u8; N] {
+pub(crate) fn derive_leaf<H: HashSuite>(hasher: &H, sk: &MasterSecret, tweak_ctx: &[u8], state_index: u64, chain_idx: u16) -> [u8; N] {
     let mut leaf = [0u8; N];
-    hasher.xof(
-        TAG_LEAF,
-        &[
-            &[PROFILE_ID],
-            &sk.0,
-            tweak_ctx,
-            &state_index.to_le_bytes(),
-            &chain_idx.to_le_bytes(),
-        ],
-        &mut leaf,
-    );
+    hasher.xof(TAG_LEAF, &[&[PROFILE_ID], &sk.0, tweak_ctx, &state_index.to_le_bytes(), &chain_idx.to_le_bytes()], &mut leaf);
     leaf
 }
 
@@ -221,16 +181,7 @@ pub(crate) fn advance_chains_batched<H: HashSuite>(
     }
 
     while active[0] || active[1] || active[2] || active[3] {
-        hasher.step_x4(
-            TAG_STEP,
-            PROFILE_ID,
-            tweak_ctx,
-            state_index,
-            &slot_j,
-            &slot_k,
-            &slot_val,
-            &mut out_val,
-        );
+        hasher.step_x4(TAG_STEP, PROFILE_ID, tweak_ctx, state_index, &slot_j, &slot_k, &slot_val, &mut out_val);
 
         for s in 0..4 {
             if !active[s] {
@@ -263,31 +214,17 @@ pub(crate) fn advance_chains_batched<H: HashSuite>(
     }
 }
 
-pub(crate) fn hash_tips<H: HashSuite>(
-    hasher: &H,
-    tweak_ctx: &[u8],
-    state_index: u64,
-    tips: &[[u8; N]; L],
-) -> Commitment {
+pub(crate) fn hash_tips<H: HashSuite>(hasher: &H, tweak_ctx: &[u8], state_index: u64, tips: &[[u8; N]; L]) -> Commitment {
     let mut flat = [0u8; L * N];
     for j in 0..L {
         flat[j * N..(j + 1) * N].copy_from_slice(&tips[j]);
     }
     let mut comm = [0u8; 32];
-    hasher.xof(
-        TAG_COMM,
-        &[&[PROFILE_ID], tweak_ctx, &state_index.to_le_bytes(), &flat],
-        &mut comm,
-    );
+    hasher.xof(TAG_COMM, &[&[PROFILE_ID], tweak_ctx, &state_index.to_le_bytes(), &flat], &mut comm);
     comm
 }
 
-pub(crate) fn compute_commitment<H: HashSuite>(
-    hasher: &H,
-    sk: &MasterSecret,
-    tweak_ctx: &[u8],
-    state_index: u64,
-) -> Commitment {
+pub(crate) fn compute_commitment<H: HashSuite>(hasher: &H, sk: &MasterSecret, tweak_ctx: &[u8], state_index: u64) -> Commitment {
     let mut values = [[0u8; N]; L];
     for j in 0..L {
         values[j] = derive_leaf(hasher, sk, tweak_ctx, state_index, j as u16);
@@ -329,15 +266,7 @@ fn derive_deterministic_randomizer<H: HashSuite>(
     let mut rnd = [0u8; N];
     hasher.xof(
         TAG_RND,
-        &[
-            &[PROFILE_ID, domain as u8],
-            &sk.0,
-            &net_id.to_le_bytes(),
-            addr,
-            &state_index.to_le_bytes(),
-            body_bytes,
-            next_commitment,
-        ],
+        &[&[PROFILE_ID, domain as u8], &sk.0, &net_id.to_le_bytes(), addr, &state_index.to_le_bytes(), body_bytes, next_commitment],
         &mut rnd,
     );
     rnd
@@ -383,44 +312,25 @@ pub fn authorize<H: HashSuite>(
     state_index: u64,
     body_bytes: &[u8],
     max_grind_attempts: u64,
-) -> Result<(SalherPayload, u64), SalherError> {
+) -> Result<(SarasPayload, u64), SarasError> {
     let next_commitment = compute_commitment(hasher, sk, &id.address, state_index + 1);
 
-    let randomizer = derive_deterministic_randomizer(
-        hasher,
-        sk,
-        net_id,
-        domain,
-        &id.address,
-        state_index,
-        body_bytes,
-        &next_commitment,
-    );
+    let randomizer =
+        derive_deterministic_randomizer(hasher, sk, net_id, domain, &id.address, state_index, body_bytes, &next_commitment);
 
     let mut digest = [0u8; DIGEST_BYTES];
     let mut digits = [0u16; L];
     let mut found_nonce = None;
 
     for r in 0..max_grind_attempts {
-        hash_message(
-            hasher,
-            net_id,
-            domain,
-            &id.address,
-            state_index,
-            &randomizer,
-            body_bytes,
-            &next_commitment,
-            r,
-            &mut digest,
-        );
+        hash_message(hasher, net_id, domain, &id.address, state_index, &randomizer, body_bytes, &next_commitment, r, &mut digest);
         if extract_digits(&digest, &mut digits) == TARGET_SUM {
             found_nonce = Some(r);
             break;
         }
     }
 
-    let grind_nonce = found_nonce.ok_or(SalherError::GrindingExhausted)?;
+    let grind_nonce = found_nonce.ok_or(SarasError::GrindingExhausted)?;
     let tweak_ctx: &[u8] = if state_index == 0 { &id.salt } else { &id.address };
 
     let mut reveals = [[0u8; N]; L];
@@ -431,7 +341,7 @@ pub fn authorize<H: HashSuite>(
     advance_chains_batched(hasher, tweak_ctx, state_index, &starts, &digits, &mut reveals);
 
     Ok((
-        SalherPayload {
+        SarasPayload {
             first_spend_salt: if state_index == 0 { Some(id.salt) } else { None },
             next_commitment,
             randomizer,
@@ -452,16 +362,16 @@ pub fn verify<H: HashSuite>(
     onchain_comm: Option<&Commitment>,
     tx_index: u64,
     body_bytes: &[u8],
-    payload: &SalherPayload,
-) -> Result<Commitment, SalherError> {
+    payload: &SarasPayload,
+) -> Result<Commitment, SarasError> {
     if tx_index != onchain_index {
-        return Err(SalherError::StateIndexMismatch);
+        return Err(SarasError::StateIndexMismatch);
     }
 
     let tweak_ctx: &[u8] = match (onchain_index, onchain_comm, &payload.first_spend_salt) {
         (0, None, Some(salt)) => salt,
         (i, Some(_), None) if i >= 1 => addr,
-        _ => return Err(SalherError::InvalidPayload),
+        _ => return Err(SarasError::InvalidPayload),
     };
 
     let mut digest = [0u8; DIGEST_BYTES];
@@ -480,7 +390,7 @@ pub fn verify<H: HashSuite>(
 
     let mut digits = [0u16; L];
     if extract_digits(&digest, &mut digits) != TARGET_SUM {
-        return Err(SalherError::InvalidDigitSum);
+        return Err(SarasError::InvalidDigitSum);
     }
 
     let mut tips = payload.reveals;
@@ -493,10 +403,10 @@ pub fn verify<H: HashSuite>(
         let salt = payload.first_spend_salt.as_ref().unwrap();
         let derived_addr = derive_address(hasher, salt, &recomputed_comm);
         if !ct_eq(&derived_addr, addr) {
-            return Err(SalherError::AddressMismatch);
+            return Err(SarasError::AddressMismatch);
         }
     } else if !ct_eq(&recomputed_comm, onchain_comm.unwrap()) {
-        return Err(SalherError::CommitmentMismatch);
+        return Err(SarasError::CommitmentMismatch);
     }
 
     Ok(payload.next_commitment)
@@ -566,99 +476,40 @@ mod tests {
     }
 
     #[test]
-    fn test_salher_tx_and_web5_did_flow() {
+    fn test_saras_tx_and_web5_did_flow() {
         let hasher = Shake256Suite;
         let sk = MasterSecret([0x99u8; 32]);
         let net_id = 0x53414859;
         let id = keygen(&hasher, &sk);
 
         let tx0 = b"csm:transfer:to=0xdeadbeef:amount=50000:fee=10";
-        let (p0, _) = authorize(&hasher, &id, &sk, net_id, ActionDomain::PaymentTx, 0, tx0, 50_000)
-            .expect("auth 0 failed");
-        let (p0_dup, _) =
-            authorize(&hasher, &id, &sk, net_id, ActionDomain::PaymentTx, 0, tx0, 50_000)
-                .expect("auth 0 dup failed");
+        let (p0, _) = authorize(&hasher, &id, &sk, net_id, ActionDomain::PaymentTx, 0, tx0, 50_000).expect("auth 0 failed");
+        let (p0_dup, _) = authorize(&hasher, &id, &sk, net_id, ActionDomain::PaymentTx, 0, tx0, 50_000).expect("auth 0 dup failed");
 
         let raw0 = p0.to_bytes();
         assert_eq!(raw0, p0_dup.to_bytes());
         assert_eq!(raw0.len(), FIRST_SPEND_PAYLOAD_BYTES);
-        assert_eq!(SalherPayload::from_bytes(&raw0, true).unwrap(), p0);
+        assert_eq!(SarasPayload::from_bytes(&raw0, true).unwrap(), p0);
 
-        assert!(verify(
-            &hasher,
-            net_id,
-            ActionDomain::DidUpdate,
-            &id.address,
-            0,
-            None,
-            0,
-            tx0,
-            &p0
-        )
-        .is_err());
+        assert!(verify(&hasher, net_id, ActionDomain::DidUpdate, &id.address, 0, None, 0, tx0, &p0).is_err());
 
-        let c1 = verify(
-            &hasher,
-            net_id,
-            ActionDomain::PaymentTx,
-            &id.address,
-            0,
-            None,
-            0,
-            tx0,
-            &p0,
-        )
-        .expect("verify 0 failed");
+        let c1 = verify(&hasher, net_id, ActionDomain::PaymentTx, &id.address, 0, None, 0, tx0, &p0).expect("verify 0 failed");
 
         let did_op = b"did:sahyadri:update:vc_endpoint=https://node.sahyadri.io";
-        let (p1, _) =
-            authorize(&hasher, &id, &sk, net_id, ActionDomain::DidUpdate, 1, did_op, 50_000)
-                .expect("auth 1 failed");
+        let (p1, _) = authorize(&hasher, &id, &sk, net_id, ActionDomain::DidUpdate, 1, did_op, 50_000).expect("auth 1 failed");
         let raw1 = p1.to_bytes();
         assert_eq!(raw1.len(), STEADY_PAYLOAD_BYTES);
-        assert_eq!(SalherPayload::from_bytes(&raw1, false).unwrap(), p1);
+        assert_eq!(SarasPayload::from_bytes(&raw1, false).unwrap(), p1);
 
         let mut bad_did = did_op.to_vec();
         bad_did[5] ^= 0xFF;
-        assert!(verify(
-            &hasher,
-            net_id,
-            ActionDomain::DidUpdate,
-            &id.address,
-            1,
-            Some(&c1),
-            1,
-            &bad_did,
-            &p1
-        )
-        .is_err());
+        assert!(verify(&hasher, net_id, ActionDomain::DidUpdate, &id.address, 1, Some(&c1), 1, &bad_did, &p1).is_err());
 
-        let c2 = verify(
-            &hasher,
-            net_id,
-            ActionDomain::DidUpdate,
-            &id.address,
-            1,
-            Some(&c1),
-            1,
-            did_op,
-            &p1,
-        )
-        .expect("verify 1 failed");
+        let c2 = verify(&hasher, net_id, ActionDomain::DidUpdate, &id.address, 1, Some(&c1), 1, did_op, &p1).expect("verify 1 failed");
 
         assert_eq!(
-            verify(
-                &hasher,
-                net_id,
-                ActionDomain::DidUpdate,
-                &id.address,
-                2,
-                Some(&c2),
-                1,
-                did_op,
-                &p1
-            ),
-            Err(SalherError::StateIndexMismatch)
+            verify(&hasher, net_id, ActionDomain::DidUpdate, &id.address, 2, Some(&c2), 1, did_op, &p1),
+            Err(SarasError::StateIndexMismatch)
         );
     }
 }

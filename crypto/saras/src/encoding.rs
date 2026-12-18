@@ -1,15 +1,10 @@
 use crate::hash_suite::HashSuite;
-use crate::params::{
-    ActionDomain, FIRST_SPEND_PAYLOAD_BYTES, PROFILE_ID, STEADY_PAYLOAD_BYTES,
-};
-use crate::{
-    authorize, verify, AccountIdentity, Address, Commitment, MasterSecret, SalherError,
-    SalherPayload,
-};
+use crate::params::{ActionDomain, FIRST_SPEND_PAYLOAD_BYTES, PROFILE_ID, STEADY_PAYLOAD_BYTES};
+use crate::{authorize, verify, AccountIdentity, Address, Commitment, MasterSecret, SarasError, SarasPayload};
 
 pub const ENVELOPE_VERSION: u8 = 0x01;
 pub const HEADER_BYTES: usize = 1 + 1 + 4 + 1 + 32 + 8 + 8; // 55 B
-pub const PAYMENT_BODY_BYTES: usize = 32 + 8 + 8;            // 48 B
+pub const PAYMENT_BODY_BYTES: usize = 32 + 8 + 8; // 48 B
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum EncodingError {
@@ -18,11 +13,11 @@ pub enum EncodingError {
     UnsupportedProfile(u8),
     InvalidDomain(u8),
     TrailingBytes,
-    Auth(SalherError),
+    Auth(SarasError),
 }
 
-impl From<SalherError> for EncodingError {
-    fn from(e: SalherError) -> Self {
+impl From<SarasError> for EncodingError {
+    fn from(e: SarasError) -> Self {
         Self::Auth(e)
     }
 }
@@ -68,13 +63,7 @@ pub struct UnsignedEnvelope {
 }
 
 impl UnsignedEnvelope {
-    pub fn new_payment(
-        net_id: u32,
-        sender: Address,
-        state_index: u64,
-        expiry: u64,
-        payment: &PaymentBody,
-    ) -> Self {
+    pub fn new_payment(net_id: u32, sender: Address, state_index: u64, expiry: u64, payment: &PaymentBody) -> Self {
         Self {
             version: ENVELOPE_VERSION,
             profile_id: PROFILE_ID,
@@ -95,19 +84,10 @@ impl UnsignedEnvelope {
         expiry: u64,
         payload_bytes: Vec<u8>,
     ) -> Self {
-        Self {
-            version: ENVELOPE_VERSION,
-            profile_id: PROFILE_ID,
-            net_id,
-            domain,
-            sender,
-            state_index,
-            expiry,
-            body: payload_bytes,
-        }
+        Self { version: ENVELOPE_VERSION, profile_id: PROFILE_ID, net_id, domain, sender, state_index, expiry, body: payload_bytes }
     }
 
-    /// Canonical signing bytes bound by SALHER.
+    /// Canonical signing bytes bound by SARAS.
     pub fn canonical_bytes(&self) -> Vec<u8> {
         let mut out = Vec::with_capacity(HEADER_BYTES + 4 + self.body.len());
         out.push(self.version);
@@ -126,7 +106,7 @@ impl UnsignedEnvelope {
     pub fn body_hash<H: HashSuite>(&self, hasher: &H) -> [u8; 32] {
         let mut h = [0u8; 32];
         let raw = self.canonical_bytes();
-        hasher.xof(b"SALHER_BODY_HASH_v1", &[&raw], &mut h);
+        hasher.xof(b"SARAS_BODY_HASH_v1", &[&raw], &mut h);
         h
     }
 }
@@ -134,7 +114,7 @@ impl UnsignedEnvelope {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SignedEnvelope {
     pub unsigned: UnsignedEnvelope,
-    pub auth: SalherPayload,
+    pub auth: SarasPayload,
 }
 
 impl SignedEnvelope {
@@ -146,16 +126,8 @@ impl SignedEnvelope {
         max_grind_attempts: u64,
     ) -> Result<Self, EncodingError> {
         let signing_bytes = unsigned.canonical_bytes();
-        let (auth, _) = authorize(
-            hasher,
-            id,
-            sk,
-            unsigned.net_id,
-            unsigned.domain,
-            unsigned.state_index,
-            &signing_bytes,
-            max_grind_attempts,
-        )?;
+        let (auth, _) =
+            authorize(hasher, id, sk, unsigned.net_id, unsigned.domain, unsigned.state_index, &signing_bytes, max_grind_attempts)?;
         Ok(Self { unsigned, auth })
     }
 
@@ -222,11 +194,7 @@ impl SignedEnvelope {
 
         let body_end = 59usize.checked_add(body_len).ok_or(EncodingError::Truncated)?;
         let is_first = state_index == 0;
-        let auth_len = if is_first {
-            FIRST_SPEND_PAYLOAD_BYTES
-        } else {
-            STEADY_PAYLOAD_BYTES
-        };
+        let auth_len = if is_first { FIRST_SPEND_PAYLOAD_BYTES } else { STEADY_PAYLOAD_BYTES };
         let total_expected = body_end.checked_add(auth_len).ok_or(EncodingError::Truncated)?;
         if bytes.len() < total_expected {
             return Err(EncodingError::Truncated);
@@ -236,20 +204,8 @@ impl SignedEnvelope {
         }
 
         let body = bytes[59..body_end].to_vec();
-        let auth = SalherPayload::from_bytes(&bytes[body_end..total_expected], is_first)?;
+        let auth = SarasPayload::from_bytes(&bytes[body_end..total_expected], is_first)?;
 
-        Ok(Self {
-            unsigned: UnsignedEnvelope {
-                version,
-                profile_id,
-                net_id,
-                domain,
-                sender,
-                state_index,
-                expiry,
-                body,
-            },
-            auth,
-        })
+        Ok(Self { unsigned: UnsignedEnvelope { version, profile_id, net_id, domain, sender, state_index, expiry, body }, auth })
     }
 }

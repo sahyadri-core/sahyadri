@@ -7,7 +7,7 @@ use sha3::{
 #[allow(unused_imports)]
 use zeroize::Zeroize;
 
-/// Interchangeable hash interface for SALHER.
+/// Interchangeable hash interface for SARAS.
 pub trait HashSuite {
     fn xof(&self, domain_tag: &[u8], parts: &[&[u8]], out: &mut [u8]);
 
@@ -28,14 +28,7 @@ pub trait HashSuite {
         for lane in 0..4 {
             self.xof(
                 domain_tag,
-                &[
-                    &pid_b,
-                    tweak_ctx,
-                    &idx_b,
-                    &chain_ids[lane].to_le_bytes(),
-                    &steps[lane].to_le_bytes(),
-                    &inputs[lane],
-                ],
+                &[&pid_b, tweak_ctx, &idx_b, &chain_ids[lane].to_le_bytes(), &steps[lane].to_le_bytes(), &inputs[lane]],
                 &mut outputs[lane],
             );
         }
@@ -91,10 +84,8 @@ impl HashSuite for Shake256Suite {
 
             let mut blocks = [tmpl; 4];
             for lane in 0..4 {
-                blocks[lane][prefix_len..prefix_len + 2]
-                    .copy_from_slice(&chain_ids[lane].to_le_bytes());
-                blocks[lane][prefix_len + 2..prefix_len + 4]
-                    .copy_from_slice(&steps[lane].to_le_bytes());
+                blocks[lane][prefix_len..prefix_len + 2].copy_from_slice(&chain_ids[lane].to_le_bytes());
+                blocks[lane][prefix_len + 2..prefix_len + 4].copy_from_slice(&steps[lane].to_le_bytes());
                 blocks[lane][prefix_len + 4..prefix_len + 36].copy_from_slice(&inputs[lane]);
             }
 
@@ -113,14 +104,7 @@ impl HashSuite for Shake256Suite {
         for lane in 0..4 {
             self.xof(
                 domain_tag,
-                &[
-                    &pid_b,
-                    tweak_ctx,
-                    &idx_b,
-                    &chain_ids[lane].to_le_bytes(),
-                    &steps[lane].to_le_bytes(),
-                    &inputs[lane],
-                ],
+                &[&pid_b, tweak_ctx, &idx_b, &chain_ids[lane].to_le_bytes(), &steps[lane].to_le_bytes(), &inputs[lane]],
                 &mut outputs[lane],
             );
         }

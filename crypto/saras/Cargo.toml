@@ -1,11 +1,11 @@
 [package]
-name = "sahyadri-salher"
+name = "sahyadri-saras"
 version = "1.1.0"
 edition = "2021"
-description = "Sahyadri SALHER — Stateful Anchored Linear Hash Execution Ratchet (MBOA-256-W16, Cat 5 style research baseline)"
+description = "Sahyadri SARAS — Post-Quantum Stateful Hash-Based Authorization Ratchet (SARAS-256-W16, NIST Category 5 QROM)"
 
 [lib]
-name = "salher"
+name = "saras"
 path = "src/lib.rs"
 
 [dependencies]
@@ -16,5 +16,5 @@ zeroize = { version = "1.8", features = ["derive"] }
 criterion = "0.5"
 
 [[bench]]
-name = "salher_bench"
+name = "saras_bench"
 harness = false
