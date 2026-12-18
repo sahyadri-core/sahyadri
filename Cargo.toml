@@ -31,7 +31,7 @@ members = [
     "crypto/smt",
     "crypto/dilithium",
     "crypto/dhara",
-    "crypto/salher",
+    "crypto/saras",
     "crates/sahyadri-fri-binius",
     "crates/sahyadri-ivc-core",
     "crates/sahyadri-ivc-prover",
@@ -75,7 +75,7 @@ members = [
 rust-version = "1.88.0"
 version = "1.1.0"
 authors = ["Sahyadri developers"]
-license = "ISC"
+license = "Apache-2.0"
 repository = "https://github.com/sahyadri-core/sahyadri"
 edition = "2024"
 include = [
@@ -90,6 +90,7 @@ include = [
 ]
 
 [workspace.dependencies]
+sahyadri-dhara = { version = "0.0.1", path = "crypto/dhara" }
 sahyadri-proof-prover = { path = "components/proof_prover" }
 sahyadri-testing-integration = { version = "1.1.0", path = "testing/integration" }
 sahyadri-addresses = { version = "1.1.0", path = "crypto/addresses" }
@@ -123,7 +124,7 @@ sahyadri-p2p-flows = { version = "1.1.0", path = "protocol/flows" }
 sahyadri-p2p-lib = { version = "1.1.0", path = "protocol/p2p" }
 sahyadri-p2p-mining = { version = "1.1.0", path = "protocol/mining" }
 sahyadri-perf-monitor = { version = "1.1.0", path = "metrics/perf_monitor" }
-sahyadri-salher = { version = "1.1.0", path = "crypto/salher" }
+sahyadri-saras = { version = "1.1.0", path = "crypto/saras" }
 sahyadri-pow = { version = "1.1.0", path = "consensus/pow" }
 sahyadri-rpc-core = { version = "1.1.0", path = "rpc/core" }
 sahyadri-rpc-macros = { version = "1.1.0", path = "rpc/macros" }

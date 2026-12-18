@@ -79,7 +79,7 @@ if [ "$INSECURE" = "1" ] || [ "$INSECURE" = "true" ]; then
 fi
 
 # NOTE: --enable-unsynced-mining REMOVED pending audit P1 ().
-# Flash (--enable-flash-tx) re-enabled: wires validate_flash_batch
+# Flash (--enable-flash-tx) uses canonical SARAS authorization
 # into BOTH verify_block_state and commit_virtual_state, so committed
 # roots and live state stay in sync across all flash outcomes.
 

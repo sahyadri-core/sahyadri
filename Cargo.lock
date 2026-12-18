@@ -3259,25 +3259,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "p3-goldilocks"
-version = "0.8.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "325a854e1232dd1ce270245d9c978b71897c286f072d2fa31740956a800e70c5"
-dependencies = [
- "num-bigint 0.5.1",
- "p3-dft",
- "p3-field",
- "p3-mds",
- "p3-poseidon1",
- "p3-poseidon2",
- "p3-symmetric",
- "p3-util",
- "rand 0.10.3",
- "serde",
- "spin",
-]
-
-[[package]]
 name = "p3-keccak"
 version = "0.8.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3331,19 +3312,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "p3-mds"
-version = "0.8.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b87bac3d0e7f7c5da90e833734062eaaaadf9628047b569077068fae5a2d83f3"
-dependencies = [
- "p3-dft",
- "p3-field",
- "p3-symmetric",
- "p3-util",
- "rand 0.10.3",
-]
-
-[[package]]
 name = "p3-multilinear-util"
 version = "0.8.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3356,32 +3324,6 @@ dependencies = [
  "p3-util",
  "rand 0.10.3",
  "serde",
-]
-
-[[package]]
-name = "p3-poseidon1"
-version = "0.8.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f58309738855348b9a6d9ff1d4009f4cdd04463dfa1e27552dcd25cc75b9513f"
-dependencies = [
- "p3-field",
- "p3-mds",
- "p3-symmetric",
- "rand 0.10.3",
-]
-
-[[package]]
-name = "p3-poseidon2"
-version = "0.8.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "3950061c69b220c60f76c72e6de54be97e2e5dc169a5374e9b57d6118114c8cf"
-dependencies = [
- "p3-field",
- "p3-mds",
- "p3-symmetric",
- "p3-util",
- "rand 0.10.3",
- "thiserror 2.0.18",
 ]
 
 [[package]]
@@ -4483,6 +4425,7 @@ dependencies = [
  "sahyadri-consensusmanager",
  "sahyadri-core",
  "sahyadri-database",
+ "sahyadri-dhara",
  "sahyadri-dilithium",
  "sahyadri-hashes",
  "sahyadri-math",
@@ -4490,7 +4433,7 @@ dependencies = [
  "sahyadri-muhash",
  "sahyadri-notify",
  "sahyadri-pow",
- "sahyadri-salher",
+ "sahyadri-saras",
  "sahyadri-smt",
  "sahyadri-txscript",
  "sahyadri-txscript-errors",
@@ -4706,6 +4649,7 @@ name = "sahyadri-dhara"
 version = "0.0.1"
 dependencies = [
  "blake3",
+ "rayon",
  "sha3",
 ]
 
@@ -4863,11 +4807,8 @@ dependencies = [
  "js-sys",
  "keccak",
  "once_cell",
- "p3-field",
- "p3-goldilocks",
- "p3-poseidon2",
- "p3-symmetric",
  "rand 0.8.5",
+ "sahyadri-dhara",
  "sahyadri-utils",
  "serde",
  "sha2",
@@ -5247,7 +5188,7 @@ dependencies = [
  "sahyadri-p2p-mining",
  "sahyadri-perf-monitor",
  "sahyadri-rpc-core",
- "sahyadri-salher",
+ "sahyadri-saras",
  "sahyadri-txscript",
  "sahyadri-utils",
  "sahyadri-utils-tower",
@@ -5259,7 +5200,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "sahyadri-salher"
+name = "sahyadri-saras"
 version = "1.1.0"
 dependencies = [
  "criterion",
@@ -5273,10 +5214,7 @@ version = "1.1.0"
 dependencies = [
  "bincode",
  "criterion",
- "p3-field",
- "p3-goldilocks",
- "p3-symmetric",
- "rand 0.10.3",
+ "sahyadri-dhara",
  "sha3",
 ]
 
@@ -5551,7 +5489,7 @@ dependencies = [
  "sahyadri-metrics-core",
  "sahyadri-notify",
  "sahyadri-rpc-core",
- "sahyadri-salher",
+ "sahyadri-saras",
  "sahyadri-txscript",
  "sahyadri-txscript-errors",
  "sahyadri-utils",
@@ -5677,10 +5615,11 @@ dependencies = [
  "sahyadri-consensus-core",
  "sahyadri-consensus-wasm",
  "sahyadri-core",
+ "sahyadri-dhara",
  "sahyadri-math",
  "sahyadri-pow",
  "sahyadri-rpc-core",
- "sahyadri-salher",
+ "sahyadri-saras",
  "sahyadri-smt",
  "sahyadri-txscript",
  "sahyadri-utils",
