@@ -10,10 +10,7 @@ license.workspace = true
 repository.workspace = true
 
 [dependencies]
-p3-field = "0.8.0"
-p3-goldilocks = "0.8.0"
-p3-symmetric = "0.8.0"
-rand = "0.10"
+sahyadri-dhara.workspace = true
 
 [lints]
 workspace = true

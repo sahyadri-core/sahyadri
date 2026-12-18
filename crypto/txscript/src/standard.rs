@@ -260,7 +260,7 @@ mod signatureless_stark_address_script_regression_tests {
         let first_spk = pay_to_address_script(&first_address);
         let second_spk = pay_to_address_script(&second_address);
 
-        // Consensus FLASH_STARK account scripts use version zero.
+        // Consensus signatureless Flash account scripts use version zero.
         assert_eq!(first_spk.version(), 0);
         assert_eq!(second_spk.version(), 0);
 

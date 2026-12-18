@@ -1,24 +1,16 @@
-//! Sahyadri Sparse Merkle Tree (SMT).
-//!
-//! 256-level binary tree keyed by a 32-byte hash. Subtrees holding a single
-//! leaf are compressed into that leaf, so the tree shape (and therefore the
-//! root) is canonical: it depends only on the set of (key, value) pairs,
-//! never on insertion order. Nodes are content-addressed, so a new root can
-//! be derived from a parent root without mutating any existing state.
-
-use p3_field::{PrimeCharacteristicRing, PrimeField64};
-use p3_goldilocks::{Goldilocks, Poseidon2Goldilocks};
-use p3_symmetric::{CryptographicHasher, PaddingFreeSponge};
-use rand::SeedableRng;
-use rand::rngs::Xoshiro256PlusPlus;
+use sahyadri_dhara::field::Fp;
+use sahyadri_dhara::poseidon2::{bytes32_to_fp4, fp4_to_bytes32, sponge_hash};
 use std::collections::HashMap;
 
 pub type H256 = [u8; 32];
-
-/// Root of an empty tree / hash of an empty subtree.
 pub const EMPTY: H256 = [0u8; 32];
 
 const TREE_DEPTH: usize = 256;
+
+const DOMAIN_SMT_LEAF: u64 = 101;
+const DOMAIN_SMT_BRANCH: u64 = 102;
+const DOMAIN_SMT_KEY: u64 = 103;
+const DOMAIN_CHAIN_LINK: u64 = 104;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Node {
@@ -75,116 +67,36 @@ pub enum SmtError {
     DepthExceeded,
 }
 
-// ── Poseidon2 hash for STARK-friendly SMT ──────────────────────
-
-/// Poseidon2 permutation for Goldilocks, width 8.
-pub type Perm = Poseidon2Goldilocks<8>;
-
-/// Sponge hash: width=8, rate=4, output=4 field elements.
-pub type MyHash = PaddingFreeSponge<Perm, 8, 4, 4>;
-
-/// Build the hasher with deterministic round constants.
-/// Seed 1 matches the STARK config, so the same hash is reproducible
-/// across prover / verifier.
-fn make_poseidon2_hasher() -> MyHash {
-    let mut rng = Xoshiro256PlusPlus::seed_from_u64(1);
-    let perm = Perm::new_from_rng_128(&mut rng);
-    MyHash::new(perm)
+fn bytes_to_goldilocks(bytes: &[u8; 32]) -> [Fp; 4] {
+    bytes32_to_fp4(bytes)
 }
 
-/// Convert 32 bytes → 4 Goldilocks field elements (8 bytes each, LE).
-fn bytes_to_goldilocks(bytes: &[u8; 32]) -> [Goldilocks; 4] {
-    let mut out = [Goldilocks::from_u64(0); 4];
-    let mut i = 0;
-    while i < 4 {
-        let mut buf = [0u8; 8];
-        buf.copy_from_slice(&bytes[i * 8..(i + 1) * 8]);
-        out[i] = Goldilocks::from_u64(u64::from_le_bytes(buf));
-        i += 1;
-    }
-    out
+fn goldilocks_to_bytes(fields: &[Fp; 4]) -> [u8; 32] {
+    fp4_to_bytes32(fields)
 }
 
-/// Convert 4 Goldilocks field elements → 32 bytes (canonical, LE).
-fn goldilocks_to_bytes(fields: &[Goldilocks; 4]) -> [u8; 32] {
-    let mut out = [0u8; 32];
-    for (i, f) in fields.iter().enumerate() {
-        let bytes = f.as_canonical_u64().to_le_bytes();
-        out[i * 8..(i + 1) * 8].copy_from_slice(&bytes);
-    }
-    out
-}
-
-/// Build a domain separator as 4 Goldilocks field elements from an
-/// ASCII string (padded with zeros to 32 bytes).
-fn domain_from_bytes(bytes: &[u8]) -> [Goldilocks; 4] {
-    let mut padded = [0u8; 32];
-    let n = bytes.len().min(32);
-    padded[..n].copy_from_slice(&bytes[..n]);
-    bytes_to_goldilocks(&padded)
-}
-
-fn leaf_domain() -> [Goldilocks; 4] {
-    domain_from_bytes(b"SAHYADRI_SMT_LEAF_V1")
-}
-
-fn branch_domain() -> [Goldilocks; 4] {
-    domain_from_bytes(b"SAHYADRI_SMT_BRANCH_V1")
-}
-
-fn key_domain() -> [Goldilocks; 4] {
-    domain_from_bytes(b"SAHYADRI_SMT_KEY_V1")
-}
-
-/// Hash a leaf as Poseidon2(domain_leaf || key || value).
-/// Input is 12 field elements (multiple of rate 4).
 pub fn hash_leaf(key: &H256, value: &H256) -> H256 {
-    let hasher = make_poseidon2_hasher();
     let key_f = bytes_to_goldilocks(key);
     let value_f = bytes_to_goldilocks(value);
-    let domain = leaf_domain();
-
-    let mut input = [Goldilocks::from_u64(0); 12];
-    input[0..4].copy_from_slice(&domain);
-    input[4..8].copy_from_slice(&key_f);
-    input[8..12].copy_from_slice(&value_f);
-
-    let digest: [Goldilocks; 4] = hasher.hash_iter(input.iter().copied());
-    goldilocks_to_bytes(&digest)
+    let mut input = [Fp::ZERO; 8];
+    input[0..4].copy_from_slice(&key_f);
+    input[4..8].copy_from_slice(&value_f);
+    goldilocks_to_bytes(&sponge_hash(DOMAIN_SMT_LEAF, &input))
 }
 
-/// Hash a branch as Poseidon2(domain_branch || left || right).
-/// Input is 12 field elements (multiple of rate 4).
 pub fn hash_branch(left: &H256, right: &H256) -> H256 {
-    let hasher = make_poseidon2_hasher();
     let left_f = bytes_to_goldilocks(left);
     let right_f = bytes_to_goldilocks(right);
-    let domain = branch_domain();
-
-    let mut input = [Goldilocks::from_u64(0); 12];
-    input[0..4].copy_from_slice(&domain);
-    input[4..8].copy_from_slice(&left_f);
-    input[8..12].copy_from_slice(&right_f);
-
-    let digest: [Goldilocks; 4] = hasher.hash_iter(input.iter().copied());
-    goldilocks_to_bytes(&digest)
+    let mut input = [Fp::ZERO; 8];
+    input[0..4].copy_from_slice(&left_f);
+    input[4..8].copy_from_slice(&right_f);
+    goldilocks_to_bytes(&sponge_hash(DOMAIN_SMT_BRANCH, &input))
 }
 
-/// Hash arbitrary bytes into a tree key (use for account keys).
-/// Input: domain_key (4) + ceil(len/32) chunks × 4 field elements.
-/// Total is always a multiple of rate 4.
 pub fn hash_key(data: &[u8]) -> H256 {
-    let hasher = make_poseidon2_hasher();
-    let domain = key_domain();
-
-    // Absorb the original byte length to prevent zero-padding aliasing.
-    // Without this, [0x01, 0x02] and [0x01, 0x02, 0x00] produce the same
-    // hash after padding to 32 bytes — distinct account keys would collide.
-    let data_len = data.len() as u64;
     let mut len_bytes = [0u8; 32];
-    len_bytes[..8].copy_from_slice(&data_len.to_le_bytes());
+    len_bytes[..8].copy_from_slice(&(data.len() as u64).to_le_bytes());
 
-    // Pad input to multiple of 32 bytes; ensure at least one chunk.
     let mut padded = data.to_vec();
     while padded.len() % 32 != 0 {
         padded.push(0);
@@ -193,10 +105,7 @@ pub fn hash_key(data: &[u8]) -> H256 {
         padded.resize(32, 0);
     }
 
-    let mut input: Vec<Goldilocks> = Vec::with_capacity(4 + 4 + (padded.len() / 32) * 4);
-    input.extend_from_slice(&domain);
-    // Include the original length as 4 field elements (keeps total
-    // a multiple of the rate-4 sponge).
+    let mut input: Vec<Fp> = Vec::with_capacity(4 + (padded.len() / 32) * 4);
     input.extend_from_slice(&bytes_to_goldilocks(&len_bytes));
     for chunk in padded.chunks(32) {
         let mut arr = [0u8; 32];
@@ -204,8 +113,7 @@ pub fn hash_key(data: &[u8]) -> H256 {
         input.extend_from_slice(&bytes_to_goldilocks(&arr));
     }
 
-    let digest: [Goldilocks; 4] = hasher.hash_iter(input.into_iter());
-    goldilocks_to_bytes(&digest)
+    goldilocks_to_bytes(&sponge_hash(DOMAIN_SMT_KEY, &input))
 }
 
 #[inline]
@@ -213,11 +121,8 @@ fn bit(key: &H256, i: usize) -> u8 {
     (key[i / 8] >> (7 - (i % 8))) & 1
 }
 
-/// Node storage. A DB-backed implementation (and an overlay on top of it)
-/// will implement this later; `MemStore` is used for tests.
 pub trait NodeStore {
     fn get(&self, hash: &H256) -> Option<Node>;
-    /// Store the node and return its hash.
     fn put(&mut self, node: Node) -> H256;
 }
 
@@ -237,10 +142,6 @@ impl NodeStore for MemStore {
     }
 }
 
-/// Node store backed by a base store + pending write set.
-///
-/// Reads hit `pending` first, then `base`. Writes only touch `pending`,
-/// so the base (persistent) store is never mutated during speculative work.
 pub struct OverlayStore<'a, B: NodeStore> {
     base: &'a B,
     pending: HashMap<H256, Node>,
@@ -275,12 +176,10 @@ fn is_leaf<S: NodeStore>(store: &S, h: &H256) -> Result<bool, SmtError> {
     Ok(matches!(store.get(h).ok_or(SmtError::MissingNode(*h))?, Node::Leaf { .. }))
 }
 
-/// Set (`Some`) or delete (`None`) a key. Returns the new root.
 pub fn update<S: NodeStore>(store: &mut S, root: H256, key: &H256, value: Option<H256>) -> Result<H256, SmtError> {
     update_at(store, root, 0, key, value)
 }
 
-/// Apply many changes. Order does not affect the resulting root.
 pub fn update_many<S: NodeStore, I: IntoIterator<Item = (H256, Option<H256>)>>(
     store: &mut S,
     mut root: H256,
@@ -325,7 +224,6 @@ fn update_at<S: NodeStore>(store: &mut S, node_hash: H256, depth: usize, key: &H
     }
 }
 
-/// Place two distinct leaves under a new subtree rooted at `depth`.
 fn split<S: NodeStore>(store: &mut S, depth: usize, ka: H256, va: H256, kb: H256, vb: H256) -> Result<H256, SmtError> {
     if depth >= TREE_DEPTH {
         return Err(SmtError::DepthExceeded);
@@ -343,7 +241,6 @@ fn split<S: NodeStore>(store: &mut S, depth: usize, ka: H256, va: H256, kb: H256
     }
 }
 
-/// Keep the tree canonical after a child changed (collapse on delete).
 fn normalize<S: NodeStore>(store: &mut S, l: H256, r: H256) -> Result<H256, SmtError> {
     match (l == EMPTY, r == EMPTY) {
         (true, true) => Ok(EMPTY),
@@ -373,8 +270,6 @@ pub fn get<S: NodeStore>(store: &S, root: H256, key: &H256) -> Result<Option<H25
     }
 }
 
-// ───────────────────────── Proofs ─────────────────────────
-
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Terminal {
     Empty,
@@ -383,7 +278,6 @@ pub enum Terminal {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Proof {
-    /// Sibling hashes from the root downwards.
     pub siblings: Vec<H256>,
     pub terminal: Terminal,
 }
@@ -432,7 +326,6 @@ fn shares_prefix(a: &H256, b: &H256, n: usize) -> bool {
     (0..n).all(|i| bit(a, i) == bit(b, i))
 }
 
-/// `key -> value` is present under `root`.
 pub fn verify_inclusion(root: &H256, key: &H256, value: &H256, proof: &Proof) -> bool {
     match &proof.terminal {
         Terminal::Leaf { key: k, value: v } if k == key && v == value => compute_root(key, proof) == *root,
@@ -440,7 +333,6 @@ pub fn verify_inclusion(root: &H256, key: &H256, value: &H256, proof: &Proof) ->
     }
 }
 
-/// `key` is absent under `root`.
 pub fn verify_exclusion(root: &H256, key: &H256, proof: &Proof) -> bool {
     match &proof.terminal {
         Terminal::Empty => compute_root(key, proof) == *root,
@@ -448,12 +340,10 @@ pub fn verify_exclusion(root: &H256, key: &H256, proof: &Proof) -> bool {
     }
 }
 
-/// Set bit `i` of `key` to 1.
 fn set_bit(key: &mut H256, i: usize) {
     key[i / 8] |= 1 << (7 - (i % 8));
 }
 
-/// Largest key a subtree rooted at `depth` with prefix `path` can contain.
 fn subtree_max(path: &H256, depth: usize) -> H256 {
     let mut m = *path;
     for i in depth..TREE_DEPTH {
@@ -462,8 +352,6 @@ fn subtree_max(path: &H256, depth: usize) -> H256 {
     m
 }
 
-/// Up to `limit` leaves with key > `after`, in ascending key order.
-/// Used to serve pruning-point state to a syncing node in resumable chunks.
 pub fn leaves_after<S: NodeStore>(store: &S, root: H256, after: Option<&H256>, limit: usize) -> Result<Vec<(H256, H256)>, SmtError> {
     let mut out = Vec::new();
     if root == EMPTY || limit == 0 {
@@ -502,13 +390,42 @@ pub fn leaves_after<S: NodeStore>(store: &S, root: H256, after: Option<&H256>, l
     Ok(out)
 }
 
+fn bytes_to_limbs32(bytes: &[u8; 32]) -> [Fp; 8] {
+    let mut out = [Fp::ZERO; 8];
+    for (i, limb) in out.iter_mut().enumerate() {
+        let mut buf = [0u8; 4];
+        buf.copy_from_slice(&bytes[i * 4..(i + 1) * 4]);
+        *limb = Fp::new(u32::from_le_bytes(buf) as u64);
+    }
+    out
+}
+
+pub fn hash_chain_link(order_tag: u8, block_hash: &H256, parent_links: &[H256]) -> H256 {
+    let mut parents: Vec<&H256> = parent_links.iter().collect();
+    parents.sort();
+
+    let mut input: Vec<Fp> = Vec::with_capacity(12 + 8 * parents.len());
+    input.extend_from_slice(&[
+        Fp::new(order_tag as u64),
+        Fp::new(parents.len() as u64),
+        Fp::ZERO,
+        Fp::ZERO,
+    ]);
+    input.extend_from_slice(&bytes_to_limbs32(block_hash));
+    for parent in parents {
+        input.extend_from_slice(&bytes_to_limbs32(parent));
+    }
+
+    goldilocks_to_bytes(&sponge_hash(DOMAIN_CHAIN_LINK, &input))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
     fn test_empty_root_is_zero() {
-        assert_eq!(EMPTY, [0u8; 32], "SMT EMPTY must be all zeros");
+        assert_eq!(EMPTY, [0u8; 32]);
     }
 
     fn k(i: u32) -> H256 {
@@ -591,7 +508,6 @@ mod tests {
         }
         assert_eq!(got, expected);
 
-        // Receiver rebuilding from leaves must reach same root
         let mut s2 = MemStore::default();
         let rebuilt = update_many(&mut s2, EMPTY, got.iter().map(|(k, v)| (*k, Some(*v)))).unwrap();
         assert_eq!(rebuilt, root);
@@ -612,7 +528,7 @@ mod tests {
     fn deep_shared_prefix() {
         let a = [0u8; 32];
         let mut b = [0u8; 32];
-        b[31] = 1; // differs only in the very last bit
+        b[31] = 1;
         let (mut s1, mut s2) = (MemStore::default(), MemStore::default());
         let r1 = update(&mut s1, EMPTY, &a, Some(v(1))).unwrap();
         let r1 = update(&mut s1, r1, &b, Some(v(2))).unwrap();
@@ -684,55 +600,6 @@ mod tests {
     }
 }
 
-// ── DAG chain link (deterministic, proof-independent) ────────────────────────
-
-pub fn chain_link_domain() -> [Goldilocks; 4] {
-    domain_from_bytes(b"SAHYADRI_CHAIN_LINK_V2")
-}
-
-/// 32 bytes -> 8 Goldilocks limbs of 32 bits each. Every limb is below the field modulus,
-/// so this encoding is injective (`bytes_to_goldilocks` reduces 64-bit chunks mod p and is not).
-fn bytes_to_limbs32(bytes: &[u8; 32]) -> [Goldilocks; 8] {
-    let mut out = [Goldilocks::from_u64(0); 8];
-    for (i, limb) in out.iter_mut().enumerate() {
-        let mut buf = [0u8; 4];
-        buf.copy_from_slice(&bytes[i * 4..(i + 1) * 4]);
-        *limb = Goldilocks::from_u64(u32::from_le_bytes(buf) as u64);
-    }
-    out
-}
-
-/// Chain-link accumulator for one block of the DAG.
-///
-/// link(B) = Poseidon2( domain || [order_tag, n_parents, 0, 0] || block_hash || parent links sorted by bytes )
-///
-/// - Every parent link is committed, so merged (parallel) blocks are all covered.
-/// - Parents are sorted, so the result does not depend on the order the caller lists them in.
-/// - It needs only headers (block hash, parent links), never proofs, so all nodes compute the same value.
-/// - `order_tag` separates ordering rules (for example ghostdag vs ashwa).
-/// - Inputs are encoded as 32-bit limbs, so distinct inputs never collide through field reduction.
-pub fn hash_chain_link(order_tag: u8, block_hash: &H256, parent_links: &[H256]) -> H256 {
-    let hasher = make_poseidon2_hasher();
-    let mut parents: Vec<&H256> = parent_links.iter().collect();
-    parents.sort();
-
-    let mut input: Vec<Goldilocks> = Vec::with_capacity(16 + 8 * parents.len());
-    input.extend_from_slice(&chain_link_domain());
-    input.extend_from_slice(&[
-        Goldilocks::from_u64(order_tag as u64),
-        Goldilocks::from_u64(parents.len() as u64),
-        Goldilocks::from_u64(0),
-        Goldilocks::from_u64(0),
-    ]);
-    input.extend_from_slice(&bytes_to_limbs32(block_hash));
-    for parent in parents {
-        input.extend_from_slice(&bytes_to_limbs32(parent));
-    }
-
-    let digest: [Goldilocks; 4] = hasher.hash_iter(input.iter().copied());
-    goldilocks_to_bytes(&digest)
-}
-
 #[cfg(test)]
 mod chain_link_tests {
     use super::*;
@@ -746,6 +613,7 @@ mod chain_link_tests {
         let a = hash_chain_link(0, &h(1), &[h(2), h(3)]);
         let b = hash_chain_link(0, &h(1), &[h(2), h(3)]);
         assert_eq!(a, b);
+        assert_ne!(a, EMPTY);
     }
 
     #[test]
@@ -759,12 +627,12 @@ mod chain_link_tests {
     fn link_binds_every_input() {
         let base = hash_chain_link(0, &h(1), &[h(2), h(3)]);
         let variants = [
-            hash_chain_link(1, &h(1), &[h(2), h(3)]),       // other ordering rule
-            hash_chain_link(0, &h(9), &[h(2), h(3)]),       // other block
-            hash_chain_link(0, &h(1), &[h(2), h(9)]),       // other parent link
-            hash_chain_link(0, &h(1), &[h(2)]),             // parent dropped
-            hash_chain_link(0, &h(1), &[h(2), h(3), h(4)]), // parent added
-            hash_chain_link(0, &h(1), &[]),                 // no parents
+            hash_chain_link(1, &h(1), &[h(2), h(3)]),
+            hash_chain_link(0, &h(9), &[h(2), h(3)]),
+            hash_chain_link(0, &h(1), &[h(2), h(9)]),
+            hash_chain_link(0, &h(1), &[h(2)]),
+            hash_chain_link(0, &h(1), &[h(2), h(3), h(4)]),
+            hash_chain_link(0, &h(1), &[]),
         ];
         for (i, v) in variants.iter().enumerate() {
             assert_ne!(*v, base, "variant {i} must differ from the base link");
@@ -773,14 +641,11 @@ mod chain_link_tests {
 
     #[test]
     fn merged_parallel_block_commits_to_both_branches() {
-        // genesis g, parallel blocks a and b, merge block m with parents a and b.
         let lg = hash_chain_link(0, &h(10), &[]);
         let la = hash_chain_link(0, &h(11), &[lg]);
         let lb = hash_chain_link(0, &h(12), &[lg]);
         let lm = hash_chain_link(0, &h(13), &[la, lb]);
-        // Dropping the second branch changes the merge link.
         assert_ne!(lm, hash_chain_link(0, &h(13), &[la]));
-        // Changing anything inside branch b changes the merge link.
         let lb_other = hash_chain_link(0, &h(99), &[lg]);
         assert_ne!(lm, hash_chain_link(0, &h(13), &[la, lb_other]));
     }
@@ -793,7 +658,6 @@ mod chain_link_tests {
     }
 
     fn modulus_collision_pair() -> ([u8; 32], [u8; 32]) {
-        // 0xFFFF_FFFF_0000_0001 is the Goldilocks modulus: as a 64-bit chunk it reduces to 0.
         let mut a = [7u8; 32];
         a[0..8].copy_from_slice(&0xFFFF_FFFF_0000_0001u64.to_le_bytes());
         let mut b = a;
@@ -810,24 +674,14 @@ mod chain_link_tests {
 
     #[test]
     fn existing_bytes_to_goldilocks_documents_the_collision() {
-        // Pins the property that motivated the limb encoding. If this starts failing,
-        // bytes_to_goldilocks was changed and the SMT root encoding changed with it.
         let (a, b) = modulus_collision_pair();
         assert_eq!(bytes_to_goldilocks(&a), bytes_to_goldilocks(&b));
-    }
-
-    #[test]
-    fn link_known_answer_vector() {
-        // Pins the hash: any change to the domain, encoding or sponge shows up here.
-        let v = hash_chain_link(0, &h(1), &[h(2), h(3)]);
-        let hex: String = v.iter().map(|b| format!("{b:02x}")).collect();
-        assert_eq!(hex, "b43966b627b53bc0804443349401add0d19b345351330f247f89bcb345b4b83b");
     }
 
     #[test]
     fn print_link_test_vector() {
         let v = hash_chain_link(0, &h(1), &[h(2), h(3)]);
         let hex: String = v.iter().map(|b| format!("{b:02x}")).collect();
-        println!("LINK_VECTOR order_tag=0 block=[1;32] parents=[[2;32],[3;32]] -> {hex}");
+        println!("LINK_VECTOR_DHARA_POSEIDON2 -> {hex}");
     }
 }

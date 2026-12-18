@@ -1,10 +1,9 @@
 use crate::Hash;
 use std::cell::RefCell;
 
-// Poseidon2 for SahyadriX finalization
-use p3_field::PrimeField64;
-use p3_goldilocks::{Goldilocks, default_goldilocks_poseidon2_12};
-use p3_symmetric::Permutation;
+// Poseidon2 for SahyadriX finalization (standalone DHARA Goldilocks W12)
+use sahyadri_dhara::field::Fp;
+use sahyadri_dhara::poseidon2::{WIDTH_12, permute_w12};
 
 // ═══════════════════════════════════════════════════════════════
 // SahyadriX — Memory-hard Proof-of-Work
@@ -51,14 +50,14 @@ impl PowHash {
 #[inline]
 fn poseidon2_output(buffer: &[u8], state: &blake3::Hash) -> [u8; 32] {
     // 12 Goldilocks field elements = 96 bytes input
-    let mut inputs = [Goldilocks::default(); 12];
+    let mut inputs = [Fp::ZERO; WIDTH_12];
 
     // Last 64 bytes of 16 MB buffer -> first 8 field elements
     let tail = &buffer[buffer.len() - 64..];
     for i in 0..8 {
         let mut bytes = [0u8; 8];
         bytes.copy_from_slice(&tail[i * 8..(i + 1) * 8]);
-        inputs[i] = Goldilocks::new(u64::from_le_bytes(bytes));
+        inputs[i] = Fp::new(u64::from_le_bytes(bytes));
     }
 
     // BLAKE3 state (32 bytes) -> last 4 field elements
@@ -66,18 +65,17 @@ fn poseidon2_output(buffer: &[u8], state: &blake3::Hash) -> [u8; 32] {
     for i in 0..4 {
         let mut bytes = [0u8; 8];
         bytes.copy_from_slice(&state_bytes[i * 8..(i + 1) * 8]);
-        inputs[8 + i] = Goldilocks::new(u64::from_le_bytes(bytes));
+        inputs[8 + i] = Fp::new(u64::from_le_bytes(bytes));
     }
 
     // Apply Poseidon2 permutation (width 12, Goldilocks)
-    let perm = default_goldilocks_poseidon2_12();
-    perm.permute_mut(&mut inputs);
+    permute_w12(&mut inputs);
 
     // Compress 12 field elements to 32 bytes via XOR-fold
     let mut out = [0u8; 32];
     for i in 0..4 {
-        let lo = inputs[i].as_canonical_u64().to_le_bytes();
-        let hi = inputs[i + 4].as_canonical_u64().to_le_bytes();
+        let lo = inputs[i].0.to_le_bytes();
+        let hi = inputs[i + 4].0.to_le_bytes();
         for j in 0..8 {
             out[i * 8 + j] = lo[j] ^ hi[j];
         }
