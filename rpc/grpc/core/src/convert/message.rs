@@ -293,47 +293,65 @@ from!(item: &sahyadri_rpc_core::SubmitTransactionReplacementRequest, protowire::
 from!(item: RpcResult<&sahyadri_rpc_core::SubmitTransactionReplacementResponse>, protowire::SubmitTransactionReplacementResponseMessage, {
     Self { transaction_id: item.transaction_id.to_string(), replaced_transaction: Some((&item.replaced_transaction).into()), error: None }
 });
-from!(item: &sahyadri_rpc_core::SubmitAccountTransactionRequest, protowire::SubmitAccountTransactionRequestMessage, {
-    Self { payload_hex: item.payload_hex.clone() }
+from!(item: &sahyadri_rpc_core::SubmitFlashTransactionRequest, protowire::SubmitFlashTransactionRequestMessage, {
+    Self { flash_hex: item.flash_hex.clone() }
 });
-from!(item: &sahyadri_rpc_core::SubmitSalherTransactionRequest, protowire::SubmitSalherTransactionRequestMessage, {
-    Self { salher_hex: item.salher_hex.clone() }
-});
-from!(item: RpcResult<&sahyadri_rpc_core::SubmitAccountTransactionResponse>, protowire::SubmitAccountTransactionResponseMessage, {
-from!(item: RpcResult<&sahyadri_rpc_core::SubmitSalherTransactionResponse>, protowire::SubmitSalherTransactionResponseMessage, {
-    debug!("GRPC, Creating SubmitSalherTransaction messages");
+
+
+from!(item: RpcResult<&sahyadri_rpc_core::SubmitFlashTransactionResponse>, protowire::SubmitFlashTransactionResponseMessage, {
     Self { transaction_id: item.transaction_id.clone(), error: None }
 });
+
 from!(item: &sahyadri_rpc_core::SubmitDidCreateRequest, protowire::SubmitDidCreateRequestMessage, {
-    Self { sender: item.sender.clone(), did: item.did.clone(), document: item.document.clone(), public_key_hex: item.public_key_hex.clone(), signature: item.signature.clone(), nonce: item.nonce, purposes: item.purposes.clone(), services: item.services.clone(), timestamp: item.timestamp }
+    Self {
+        sender: item.sender.clone(),
+        did: item.did.clone(),
+        document: item.document.clone(),
+        public_key_hex: item.public_key_hex.clone(),
+        signature: item.signature.clone(),
+        nonce: item.nonce,
+        purposes: item.purposes.clone(),
+        services: item.services.clone(),
+        timestamp: item.timestamp,
+    }
 });
+
 from!(item: RpcResult<&sahyadri_rpc_core::SubmitDidCreateResponse>, protowire::SubmitDidCreateResponseMessage, {
     Self { transaction_id: item.transaction_id.clone(), error: None }
 });
-from!(item: sahyadri_rpc_core::SubmitDidCreateResponse, protowire::SubmitDidCreateResponseMessage, {
-    Self { transaction_id: item.transaction_id.clone(), error: None }
-});
+
 from!(item: &sahyadri_rpc_core::SubmitDidUpdateRequest, protowire::SubmitDidUpdateRequestMessage, {
-    Self { sender: item.sender.clone(), did: item.did.clone(), current_public_key_hex: item.current_public_key_hex.clone(), new_public_key_hex: item.new_public_key_hex.clone(), signature: item.signature.clone(), nonce: item.nonce, add_services: item.add_services.clone(), remove_services: item.remove_services.clone(), purposes: item.purposes.clone(), timestamp: item.timestamp }
+    Self {
+        sender: item.sender.clone(),
+        did: item.did.clone(),
+        current_public_key_hex: item.current_public_key_hex.clone(),
+        new_public_key_hex: item.new_public_key_hex.clone(),
+        signature: item.signature.clone(),
+        nonce: item.nonce,
+        add_services: item.add_services.clone(),
+        remove_services: item.remove_services.clone(),
+        purposes: item.purposes.clone(),
+        timestamp: item.timestamp,
+    }
 });
+
 from!(item: RpcResult<&sahyadri_rpc_core::SubmitDidUpdateResponse>, protowire::SubmitDidUpdateResponseMessage, {
     Self { transaction_id: item.transaction_id.clone(), error: None }
 });
-from!(item: sahyadri_rpc_core::SubmitDidUpdateResponse, protowire::SubmitDidUpdateResponseMessage, {
-    Self { transaction_id: item.transaction_id.clone(), error: None }
-});
+
 from!(item: &sahyadri_rpc_core::SubmitDidDeactivateRequest, protowire::SubmitDidDeactivateRequestMessage, {
-    Self { sender: item.sender.clone(), did: item.did.clone(), public_key_hex: item.public_key_hex.clone(), signature: item.signature.clone(), nonce: item.nonce, reason: item.reason.clone(), timestamp: item.timestamp }
+    Self {
+        sender: item.sender.clone(),
+        did: item.did.clone(),
+        public_key_hex: item.public_key_hex.clone(),
+        signature: item.signature.clone(),
+        nonce: item.nonce,
+        reason: item.reason.clone(),
+        timestamp: item.timestamp,
+    }
 });
+
 from!(item: RpcResult<&sahyadri_rpc_core::SubmitDidDeactivateResponse>, protowire::SubmitDidDeactivateResponseMessage, {
-    Self { transaction_id: item.transaction_id.clone(), error: None }
-});
-from!(item: sahyadri_rpc_core::SubmitDidDeactivateResponse, protowire::SubmitDidDeactivateResponseMessage, {
-    Self { transaction_id: item.transaction_id.clone(), error: None }
-});
-    Self { transaction_id: item.transaction_id.clone(), error: None }
-});
-from!(item: sahyadri_rpc_core::SubmitAccountTransactionResponse, protowire::SubmitAccountTransactionResponseMessage, {
     Self { transaction_id: item.transaction_id.clone(), error: None }
 });
 from!(item: &sahyadri_rpc_core::GetSubnetworkRequest, protowire::GetSubnetworkRequestMessage, {
@@ -455,9 +473,9 @@ from!(item: &sahyadri_rpc_core::RpcAccountProofState, protowire::RpcAccountProof
     Self {
         balance: item.balance,
         recent_flashes: item.recent_flashes.iter().map(|f| f.into()).collect(),
-        salher_index: item.salher_index,
-        salher_commitment: item.salher_commitment.clone(),
-        salher_used_bitmap: item.salher_used_bitmap,
+        saras_index: item.saras_index,
+        saras_commitment: item.saras_commitment.clone(),
+        saras_used_bitmap: item.saras_used_bitmap,
     }
 });
 from!(item: &sahyadri_rpc_core::RpcAccountProofFlashEntry, protowire::RpcAccountProofFlashEntry, {
@@ -906,39 +924,66 @@ try_from!(item: &protowire::SubmitTransactionReplacementResponseMessage, RpcResu
             .try_into()?,
     }
 });
+try_from!(item: &protowire::SubmitFlashTransactionRequestMessage, sahyadri_rpc_core::SubmitFlashTransactionRequest, {
+    Self { flash_hex: item.flash_hex.clone() }
+});
 
-try_from!(item: &protowire::SubmitAccountTransactionRequestMessage, sahyadri_rpc_core::SubmitAccountTransactionRequest, {
-    Self { payload_hex: item.payload_hex.clone() }
+
+try_from!(item: &protowire::SubmitFlashTransactionResponseMessage, RpcResult<sahyadri_rpc_core::SubmitFlashTransactionResponse>, {
+    Self { transaction_id: item.transaction_id.clone(), error: None }
 });
-try_from!(item: &protowire::SubmitSalherTransactionRequestMessage, sahyadri_rpc_core::SubmitSalherTransactionRequest, {
-    Self { salher_hex: item.salher_hex.clone() }
-});
-try_from!(item: &protowire::SubmitAccountTransactionResponseMessage, RpcResult<sahyadri_rpc_core::SubmitAccountTransactionResponse>, {
-try_from!(item: &protowire::SubmitSalherTransactionResponseMessage, RpcResult<sahyadri_rpc_core::SubmitSalherTransactionResponse>, {
+
+try_from!(item: &protowire::SubmitDidCreateRequestMessage, sahyadri_rpc_core::SubmitDidCreateRequest, {
     Self {
-        transaction_id: item.transaction_id.clone(),
-        error: None,
+        sender: item.sender.clone(),
+        did: item.did.clone(),
+        document: item.document.clone(),
+        public_key_hex: item.public_key_hex.clone(),
+        signature: item.signature.clone(),
+        nonce: item.nonce,
+        purposes: item.purposes.clone(),
+        services: item.services.clone(),
+        timestamp: item.timestamp,
     }
 });
-try_from!(item: &protowire::SubmitDidCreateRequestMessage, sahyadri_rpc_core::SubmitDidCreateRequest, {
-    Self { sender: item.sender.clone(), did: item.did.clone(), document: item.document.clone(), public_key_hex: item.public_key_hex.clone(), signature: item.signature.clone(), nonce: item.nonce, purposes: item.purposes.clone(), services: item.services.clone(), timestamp: item.timestamp }
-});
+
 try_from!(item: &protowire::SubmitDidCreateResponseMessage, RpcResult<sahyadri_rpc_core::SubmitDidCreateResponse>, {
-    Self { transaction_id: item.transaction_id.clone(), error: item.error.as_ref().map(|e| e.message.clone()) }
+    Self { transaction_id: item.transaction_id.clone(), error: None }
 });
+
 try_from!(item: &protowire::SubmitDidUpdateRequestMessage, sahyadri_rpc_core::SubmitDidUpdateRequest, {
-    Self { sender: item.sender.clone(), did: item.did.clone(), current_public_key_hex: item.current_public_key_hex.clone(), new_public_key_hex: item.new_public_key_hex.clone(), signature: item.signature.clone(), nonce: item.nonce, add_services: item.add_services.clone(), remove_services: item.remove_services.clone(), purposes: item.purposes.clone(), timestamp: item.timestamp }
+    Self {
+        sender: item.sender.clone(),
+        did: item.did.clone(),
+        current_public_key_hex: item.current_public_key_hex.clone(),
+        new_public_key_hex: item.new_public_key_hex.clone(),
+        signature: item.signature.clone(),
+        nonce: item.nonce,
+        add_services: item.add_services.clone(),
+        remove_services: item.remove_services.clone(),
+        purposes: item.purposes.clone(),
+        timestamp: item.timestamp,
+    }
 });
+
 try_from!(item: &protowire::SubmitDidUpdateResponseMessage, RpcResult<sahyadri_rpc_core::SubmitDidUpdateResponse>, {
-    Self { transaction_id: item.transaction_id.clone(), error: item.error.as_ref().map(|e| e.message.clone()) }
+    Self { transaction_id: item.transaction_id.clone(), error: None }
 });
+
 try_from!(item: &protowire::SubmitDidDeactivateRequestMessage, sahyadri_rpc_core::SubmitDidDeactivateRequest, {
-    Self { sender: item.sender.clone(), did: item.did.clone(), public_key_hex: item.public_key_hex.clone(), signature: item.signature.clone(), nonce: item.nonce, reason: item.reason.clone(), timestamp: item.timestamp }
+    Self {
+        sender: item.sender.clone(),
+        did: item.did.clone(),
+        public_key_hex: item.public_key_hex.clone(),
+        signature: item.signature.clone(),
+        nonce: item.nonce,
+        reason: item.reason.clone(),
+        timestamp: item.timestamp,
+    }
 });
+
 try_from!(item: &protowire::SubmitDidDeactivateResponseMessage, RpcResult<sahyadri_rpc_core::SubmitDidDeactivateResponse>, {
-    Self { transaction_id: item.transaction_id.clone(), error: item.error.as_ref().map(|e| e.message.clone()) }
-});
-    Self { transaction_id: item.transaction_id.clone(), error: item.error.as_ref().map(|e| e.message.clone()) }
+    Self { transaction_id: item.transaction_id.clone(), error: None }
 });
 
 try_from!(item: &protowire::GetSubnetworkRequestMessage, sahyadri_rpc_core::GetSubnetworkRequest, {
@@ -1165,9 +1210,9 @@ try_from!(item: &protowire::RpcAccountProofState, sahyadri_rpc_core::RpcAccountP
     Self {
         balance: item.balance,
         recent_flashes: item.recent_flashes.iter().map(|f| f.try_into()).collect::<Result<Vec<_>, _>>()?,
-        salher_index: item.salher_index,
-        salher_commitment: item.salher_commitment.clone(),
-        salher_used_bitmap: item.salher_used_bitmap,
+        saras_index: item.saras_index,
+        saras_commitment: item.saras_commitment.clone(),
+        saras_used_bitmap: item.saras_used_bitmap,
     }
 });
 try_from!(item: &protowire::RpcAccountProofFlashEntry, sahyadri_rpc_core::RpcAccountProofFlashEntry, {

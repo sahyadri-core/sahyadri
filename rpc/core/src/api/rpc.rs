@@ -24,14 +24,9 @@ pub const MAX_SAFE_WINDOW_SIZE: u32 = 10_000;
 /// For each RPC call a matching readily implemented function taking detailed parameters is also provided.
 #[async_trait]
 pub trait RpcApi: Sync + Send + AnySync {
-    ///
-    async fn submit_account_transaction(
-        &self,
-        request: SubmitAccountTransactionRequest,
-    ) -> RpcResult<SubmitAccountTransactionResponse>;
 
     ///
-    async fn submit_salher_transaction(&self, request: SubmitSalherTransactionRequest) -> RpcResult<SubmitSalherTransactionResponse>;
+    async fn submit_flash_transaction(&self, request: SubmitFlashTransactionRequest) -> RpcResult<SubmitFlashTransactionResponse>;
 
     async fn get_account_proof(&self, address: RpcAddress, block_hash: Option<RpcHash>) -> RpcResult<GetAccountProofResponse> {
         self.get_account_proof_call(None, GetAccountProofRequest { address, block_hash }).await
@@ -87,11 +82,11 @@ pub trait RpcApi: Sync + Send + AnySync {
         request: GetChainProofRequest,
     ) -> RpcResult<GetChainProofResponse>;
 
-    async fn submit_salher_transaction_call(
+    async fn submit_flash_transaction_call(
         &self,
         connection: Option<&DynRpcConnection>,
-        request: SubmitSalherTransactionRequest,
-    ) -> RpcResult<SubmitSalherTransactionResponse>;
+        request: SubmitFlashTransactionRequest,
+    ) -> RpcResult<SubmitFlashTransactionResponse>;
 
     async fn submit_did_create(&self, request: SubmitDidCreateRequest) -> RpcResult<SubmitDidCreateResponse>;
 
@@ -354,12 +349,6 @@ pub trait RpcApi: Sync + Send + AnySync {
         connection: Option<&DynRpcConnection>,
         request: SubmitTransactionReplacementRequest,
     ) -> RpcResult<SubmitTransactionReplacementResponse>;
-
-    async fn submit_account_transaction_call(
-        &self,
-        connection: Option<&DynRpcConnection>,
-        request: SubmitAccountTransactionRequest,
-    ) -> RpcResult<SubmitAccountTransactionResponse>;
 
     /// Requests information about a specific block.
     async fn get_block(&self, hash: RpcHash, include_transactions: bool) -> RpcResult<RpcBlock> {

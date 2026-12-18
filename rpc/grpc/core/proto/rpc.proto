@@ -621,9 +621,9 @@ message RpcAccountProofTerminal {
 message RpcAccountProofState {
   uint64 balance = 1;
   repeated RpcAccountProofFlashEntry recentFlashes = 2;
-  uint64 salherIndex = 3;
-  optional string salherCommitment = 4;
-  uint64 salherUsedBitmap = 5;
+  uint64 sarasIndex = 3;
+  optional string sarasCommitment = 4;
+  uint64 sarasUsedBitmap = 5;
 }
 
 message RpcAccountProofFlashEntry {

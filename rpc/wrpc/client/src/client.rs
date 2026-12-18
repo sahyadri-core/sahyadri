@@ -668,24 +668,16 @@ impl RpcApi for SahyadriRpcClient {
             SubmitBlock,
             SubmitTransaction,
             SubmitTransactionReplacement,
-            SubmitAccountTransaction,
-            SubmitSalherTransaction,
+            SubmitFlashTransaction,
             Unban,
         ]
     );
 
-    async fn submit_account_transaction(
+    async fn submit_flash_transaction(
         &self,
-        request: sahyadri_rpc_core::SubmitAccountTransactionRequest,
-    ) -> RpcResult<sahyadri_rpc_core::SubmitAccountTransactionResponse> {
-        self.submit_account_transaction_call(None, request).await
-    }
-
-    async fn submit_salher_transaction(
-        &self,
-        request: sahyadri_rpc_core::SubmitSalherTransactionRequest,
-    ) -> RpcResult<sahyadri_rpc_core::SubmitSalherTransactionResponse> {
-        self.submit_salher_transaction_call(None, request).await
+        request: sahyadri_rpc_core::SubmitFlashTransactionRequest,
+    ) -> RpcResult<sahyadri_rpc_core::SubmitFlashTransactionResponse> {
+        self.submit_flash_transaction_call(None, request).await
     }
 
     // ── DID Operations (Web5 Decentralized Identifiers) ──

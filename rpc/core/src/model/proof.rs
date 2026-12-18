@@ -39,11 +39,11 @@ pub struct RpcAccountProofState {
     pub balance: u64,
     pub recent_flashes: Vec<RpcAccountProofFlashEntry>,
     #[serde(default)]
-    pub salher_index: u64,
+    pub saras_index: u64,
     #[serde(default)]
-    pub salher_commitment: Option<String>,
+    pub saras_commitment: Option<String>,
     #[serde(default)]
-    pub salher_used_bitmap: u64,
+    pub saras_used_bitmap: u64,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, BorshSerialize, BorshDeserialize)]
@@ -76,9 +76,9 @@ impl From<AccountProof> for RpcAccountProof {
                     .into_iter()
                     .map(|f| RpcAccountProofFlashEntry { flash_id: f.flash_id.to_string(), expiry_daa_score: f.expiry_daa_score })
                     .collect(),
-                salher_index: s.salher_index,
-                salher_commitment: s.salher_commitment.map(|c| hex(&c)),
-                salher_used_bitmap: s.salher_used_bitmap,
+                saras_index: s.saras_index,
+                saras_commitment: s.saras_commitment.map(|c| hex(&c)),
+                saras_used_bitmap: s.saras_used_bitmap,
             }),
             state_hash: hex(&p.state_hash),
         }

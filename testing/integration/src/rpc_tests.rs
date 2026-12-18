@@ -801,11 +801,6 @@ async fn sanity_test() {
                     rpc_client.stop_notify(id, RegistryChangedScope::new(vec![]).into()).await.unwrap();
                 })
             }
-            SahyadridPayloadOps::SubmitAccountTransaction => {
-                tokio::spawn(async move {
-                    // Dummy implementation for the test to satisfy the compiler
-                })
-            }
             _ => {
                 // Placeholder for new RpcApiOps variants added post-account-model migration.
                 // Returns a no-op task so the test loop continues.

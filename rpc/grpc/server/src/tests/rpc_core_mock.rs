@@ -65,10 +65,10 @@ impl RpcCoreMock {
 
 #[async_trait]
 impl RpcApi for RpcCoreMock {
-    async fn submit_salher_transaction(
+    async fn submit_flash_transaction(
         &self,
-        _request: sahyadri_rpc_core::SubmitSalherTransactionRequest,
-    ) -> sahyadri_rpc_core::RpcResult<sahyadri_rpc_core::SubmitSalherTransactionResponse> {
+        _request: sahyadri_rpc_core::SubmitFlashTransactionRequest,
+    ) -> sahyadri_rpc_core::RpcResult<sahyadri_rpc_core::SubmitFlashTransactionResponse> {
         unimplemented!()
     }
     async fn submit_did_create(
@@ -89,11 +89,11 @@ impl RpcApi for RpcCoreMock {
     ) -> sahyadri_rpc_core::RpcResult<sahyadri_rpc_core::SubmitDidDeactivateResponse> {
         unimplemented!()
     }
-    async fn submit_salher_transaction_call(
+    async fn submit_flash_transaction_call(
         &self,
         _connection: Option<&sahyadri_rpc_core::api::connection::DynRpcConnection>,
-        _request: sahyadri_rpc_core::SubmitSalherTransactionRequest,
-    ) -> sahyadri_rpc_core::RpcResult<sahyadri_rpc_core::SubmitSalherTransactionResponse> {
+        _request: sahyadri_rpc_core::SubmitFlashTransactionRequest,
+    ) -> sahyadri_rpc_core::RpcResult<sahyadri_rpc_core::SubmitFlashTransactionResponse> {
         unimplemented!()
     }
     async fn submit_did_create_call(
@@ -185,20 +185,6 @@ impl RpcApi for RpcCoreMock {
         _connection: Option<&sahyadri_rpc_core::api::connection::DynRpcConnection>,
         _request: sahyadri_rpc_core::GetDaaScoreRequest,
     ) -> sahyadri_rpc_core::RpcResult<sahyadri_rpc_core::GetDaaScoreResponse> {
-        unimplemented!()
-    }
-    async fn submit_account_transaction(
-        &self,
-        _request: sahyadri_rpc_core::SubmitAccountTransactionRequest,
-    ) -> Result<sahyadri_rpc_core::SubmitAccountTransactionResponse, sahyadri_rpc_core::RpcError> {
-        unimplemented!()
-    }
-
-    async fn submit_account_transaction_call(
-        &self,
-        _request: Option<&std::sync::Arc<dyn sahyadri_rpc_core::api::connection::RpcConnection>>,
-        _req: sahyadri_rpc_core::SubmitAccountTransactionRequest,
-    ) -> Result<sahyadri_rpc_core::SubmitAccountTransactionResponse, sahyadri_rpc_core::RpcError> {
         unimplemented!()
     }
     // This fn needs to succeed while the client connects

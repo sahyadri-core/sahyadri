@@ -247,8 +247,7 @@ impl RpcApi for GrpcClient {
     route!(get_connections_call, GetConnections);
     route!(get_system_info_call, GetSystemInfo);
     route!(submit_block_call, SubmitBlock);
-    route!(submit_account_transaction_call, SubmitAccountTransaction);
-    route!(submit_salher_transaction_call, SubmitSalherTransaction);
+    route!(submit_flash_transaction_call, SubmitFlashTransaction);
     route!(get_block_template_call, GetBlockTemplate);
     route!(get_block_call, GetBlock);
     route!(get_block_proof_call, GetBlockProof);
@@ -315,15 +314,8 @@ impl RpcApi for GrpcClient {
         Ok(())
     }
 
-    async fn submit_account_transaction(
-        &self,
-        request: SubmitAccountTransactionRequest,
-    ) -> RpcResult<SubmitAccountTransactionResponse> {
-        self.submit_account_transaction_call(None, request).await
-    }
-
-    async fn submit_salher_transaction(&self, request: SubmitSalherTransactionRequest) -> RpcResult<SubmitSalherTransactionResponse> {
-        self.submit_salher_transaction_call(None, request).await
+    async fn submit_flash_transaction(&self, request: SubmitFlashTransactionRequest) -> RpcResult<SubmitFlashTransactionResponse> {
+        self.submit_flash_transaction_call(None, request).await
     }
 
     async fn submit_did_create(&self, request: SubmitDidCreateRequest) -> RpcResult<SubmitDidCreateResponse> {

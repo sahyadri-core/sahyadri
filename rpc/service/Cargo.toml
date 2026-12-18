@@ -10,7 +10,7 @@ license.workspace = true
 repository.workspace = true
 
 [dependencies]
-sahyadri-salher.workspace = true
+sahyadri-saras.workspace = true
 bincode = "1.3"
 sahyadri-addresses.workspace = true
 sahyadri-consensus-core.workspace = true

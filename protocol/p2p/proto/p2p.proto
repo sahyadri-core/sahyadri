@@ -61,6 +61,7 @@ message TransactionOutput{
 message BlockMessage{
   BlockHeader header = 1;
   repeated TransactionMessage transactions = 2;
+  bytes pofReceipt = 3;
 }
 
 message BlockBodyMessage{

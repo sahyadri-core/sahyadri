@@ -13,6 +13,18 @@ impl From<(HeaderFormat, &Block)> for protowire::BlockMessage {
         Self {
             header: Some((header_format, block.header.as_ref()).into()),
             transactions: block.transactions.iter().map(|tx| tx.into()).collect(),
+            pof_receipt: Vec::new(),
+        }
+    }
+}
+
+impl From<(HeaderFormat, &Block, Vec<u8>)> for protowire::BlockMessage {
+    fn from(value: (HeaderFormat, &Block, Vec<u8>)) -> Self {
+        let (header_format, block, pof_receipt) = value;
+        Self {
+            header: Some((header_format, block.header.as_ref()).into()),
+            transactions: block.transactions.iter().map(|tx| tx.into()).collect(),
+            pof_receipt,
         }
     }
 }

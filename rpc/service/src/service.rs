@@ -400,61 +400,15 @@ impl RpcCoreService {
         self.core_shutdown_request.listener.clone()
     }
 
-    async fn submit_account_transaction_call(
+    async fn submit_flash_transaction_call(
         &self,
-        request: SubmitAccountTransactionRequest,
-    ) -> RpcResult<SubmitAccountTransactionResponse> {
-        // SDK already built the FLASH_V1 payload via
-        // buildFlashTransactionHex() (matches FlashTransaction::to_transaction).
-        // We just decode hex and embed it. No reconstruction.
-        if request.payload_hex.len() % 2 != 0 {
-            return Err(RpcError::General("payload_hex must have even length".into()));
-        }
-
-        let mut payload = vec![0u8; request.payload_hex.len() / 2];
-        hex_decode(request.payload_hex.as_bytes(), &mut payload).map_err(|_| RpcError::General("Invalid payload_hex".into()))?;
-
-        // Sanity check: FLASH_V1 magic prefix
-        if payload.len() < 8 || &payload[..8] != b"FLASH_V1" {
-            return Err(RpcError::General("payload missing FLASH_V1 magic prefix".into()));
-        }
-
-        // Build transaction exactly as FlashTransaction::to_transaction does:
-        // empty inputs/outputs, native subnetwork, payload carries everything.
-        let tx = sahyadri_consensus_core::tx::Transaction::new(
-            0,
-            vec![],
-            vec![],
-            0,
-            sahyadri_consensus_core::subnets::SubnetworkId::from_bytes([0u8; 20]),
-            0,
-            payload,
-        );
-
-        let tx_id = tx.id();
-
-        let session = self.consensus_manager.consensus().session().await;
-
-        match self
-            .mining_manager
-            .clone()
-            .validate_and_insert_transaction(&session, tx, Priority::High, Orphan::Forbidden, RbfPolicy::Forbidden)
-            .await
-        {
-            Ok(_) => Ok(SubmitAccountTransactionResponse { transaction_id: tx_id.to_string(), error: None }),
-            Err(e) => Ok(SubmitAccountTransactionResponse { transaction_id: tx_id.to_string(), error: Some(e.to_string()) }),
-        }
-    }
-
-    async fn submit_salher_transaction_call(
-        &self,
-        request: SubmitSalherTransactionRequest,
-    ) -> RpcResult<SubmitSalherTransactionResponse> {
+        request: SubmitFlashTransactionRequest,
+    ) -> RpcResult<SubmitFlashTransactionResponse> {
         // 1. Decode hex → bytes
-        let mut flash_bytes = vec![0u8; request.salher_hex.len() / 2];
-        hex_decode(request.salher_hex.as_bytes(), &mut flash_bytes).map_err(|_| RpcError::General("Invalid SALHER tx hex".into()))?;
+        let mut flash_bytes = vec![0u8; request.flash_hex.len() / 2];
+        hex_decode(request.flash_hex.as_bytes(), &mut flash_bytes).map_err(|_| RpcError::General("Invalid Flash transaction hex".into()))?;
 
-        // 2. Wrap the exact SALHER_TX payload bytes in a Transaction envelope.
+        // 2. Wrap the canonical FLASH_TX payload bytes in a Transaction envelope.
         let tx = sahyadri_consensus_core::tx::Transaction::new(
             0,
             vec![],
@@ -465,9 +419,11 @@ impl RpcCoreService {
             flash_bytes,
         );
 
-        // 3. Enforce SALHER_TX payload format (legacy FLASH_V1 and FLASH_STARK rejected)
-        if sahyadri_consensus_core::tx::SalherTransaction::from_transaction(&tx).is_none() {
-            return Err(RpcError::General("Invalid or legacy payload: node only accepts SALHER_TX".into()));
+        // New RPC submissions accept only the canonical FLASH_TX wire marker.
+        if !sahyadri_consensus_core::tx::FlashTransaction::is_flash_tx(&tx)
+            || sahyadri_consensus_core::tx::FlashTransaction::from_transaction(&tx).is_none()
+        {
+            return Err(RpcError::General("Invalid or legacy payload: node only accepts the canonical signatureless Flash transaction".into()));
         }
 
         let tx_id = tx.id();
@@ -480,8 +436,8 @@ impl RpcCoreService {
             .validate_and_insert_transaction(&session, tx, Priority::High, Orphan::Forbidden, RbfPolicy::Forbidden)
             .await
         {
-            Ok(_) => Ok(SubmitSalherTransactionResponse { transaction_id: tx_id.to_string(), error: None }),
-            Err(e) => Ok(SubmitSalherTransactionResponse { transaction_id: tx_id.to_string(), error: Some(e.to_string()) }),
+            Ok(_) => Ok(SubmitFlashTransactionResponse { transaction_id: tx_id.to_string(), error: None }),
+            Err(e) => Ok(SubmitFlashTransactionResponse { transaction_id: tx_id.to_string(), error: Some(e.to_string()) }),
         }
     }
 
@@ -522,24 +478,24 @@ impl RpcCoreService {
             .map(|a| a.prefix.to_string())
             .unwrap_or_else(|_| "csm".to_string());
         let mut net_id_bytes = [0u8; 4];
-        <salher::hash_suite::Shake256Suite as salher::hash_suite::HashSuite>::xof(
-            &salher::hash_suite::Shake256Suite,
-            b"SALHER_NET_ID",
+        <saras::hash_suite::Shake256Suite as saras::hash_suite::HashSuite>::xof(
+            &saras::hash_suite::Shake256Suite,
+            b"SARAS_NET_ID",
             &[sender_prefix.as_bytes()],
             &mut net_id_bytes,
         );
         let net_id = u32::from_le_bytes(net_id_bytes);
-        let Ok(payload) = salher::epoch::SalherEpochPayload::from_bytes(&proof_bytes, true) else {
+        let Ok(payload) = saras::epoch::SarasEpochPayload::from_bytes(&proof_bytes, true) else {
             return Ok(SubmitDidCreateResponse {
                 transaction_id: String::new(),
-                error: Some("Malformed SALHER epoch payload".into()),
+                error: Some("Malformed SARAS epoch payload".into()),
             });
         };
-        let genesis = salher::epoch::AccountEpochState::genesis();
-        if salher::epoch::verify_epoch(
-            &salher::hash_suite::Shake256Suite,
+        let genesis = saras::epoch::AccountEpochState::genesis();
+        if saras::epoch::verify_epoch(
+            &saras::hash_suite::Shake256Suite,
             net_id,
-            salher::params::ActionDomain::DidUpdate,
+            saras::params::ActionDomain::DidUpdate,
             &sender_addr32,
             &genesis,
             &challenge,
@@ -549,7 +505,7 @@ impl RpcCoreService {
         {
             return Ok(SubmitDidCreateResponse {
                 transaction_id: String::new(),
-                error: Some("SALHER proof verification failed — DID create rejected".into()),
+                error: Some("SARAS proof verification failed — DID create rejected".into()),
             });
         }
 
@@ -1124,13 +1080,6 @@ NOTE: This error usually indicates an RPC conversion error between the node and 
         Ok(GetMempoolEntriesByAddressesResponse::new(mempool_entries))
     }
 
-    async fn submit_account_transaction(
-        &self,
-        request: SubmitAccountTransactionRequest,
-    ) -> RpcResult<SubmitAccountTransactionResponse> {
-        self.submit_account_transaction_call(request).await
-    }
-
     async fn get_account_proof(&self, address: RpcAddress, block_hash: Option<RpcHash>) -> RpcResult<GetAccountProofResponse> {
         self.get_account_proof_call(None, GetAccountProofRequest::new(address, block_hash)).await
     }
@@ -1177,24 +1126,16 @@ NOTE: This error usually indicates an RPC conversion error between the node and 
         }
     }
 
-    async fn submit_account_transaction_call(
-        &self,
-        _connection: Option<&DynRpcConnection>,
-        request: SubmitAccountTransactionRequest,
-    ) -> RpcResult<SubmitAccountTransactionResponse> {
-        self.submit_account_transaction(request).await
+    async fn submit_flash_transaction(&self, request: SubmitFlashTransactionRequest) -> RpcResult<SubmitFlashTransactionResponse> {
+        self.submit_flash_transaction_call(request).await
     }
 
-    async fn submit_salher_transaction(&self, request: SubmitSalherTransactionRequest) -> RpcResult<SubmitSalherTransactionResponse> {
-        self.submit_salher_transaction_call(request).await
-    }
-
-    async fn submit_salher_transaction_call(
+    async fn submit_flash_transaction_call(
         &self,
         _connection: Option<&DynRpcConnection>,
-        request: SubmitSalherTransactionRequest,
-    ) -> RpcResult<SubmitSalherTransactionResponse> {
-        self.submit_salher_transaction(request).await
+        request: SubmitFlashTransactionRequest,
+    ) -> RpcResult<SubmitFlashTransactionResponse> {
+        self.submit_flash_transaction(request).await
     }
 
     async fn submit_did_create_call(
@@ -2353,7 +2294,7 @@ impl AsyncService for RpcCoreService {
 }
 
 impl RpcCoreService {
-    /// Verifies DID ownership with a canonical SALHER authorization payload
+    /// Verifies DID ownership with a canonical SARAS authorization payload
     /// bound to the DID identifier and relay timestamp challenge.
     fn verify_did_proof(&self, did: &str, proof: &[u8], timestamp: u64) -> bool {
         if proof.is_empty() {
@@ -2370,7 +2311,7 @@ impl RpcCoreService {
             Some(d) if d.active => d,
             _ => return false,
         };
-        // Verify the SALHER Web5 relay authorization against doc.csm_address.
+        // Verify the SARAS Web5 relay authorization against doc.csm_address.
         let Ok(addr) = sahyadri_addresses::Address::try_from(doc.csm_address.as_str()) else {
             return false;
         };
@@ -2386,21 +2327,21 @@ impl RpcCoreService {
         sha3::Digest::update(&mut h, &timestamp.to_le_bytes());
         let challenge: [u8; 32] = sha3::Digest::finalize(h).into();
         let mut net_id_bytes = [0u8; 4];
-        <salher::hash_suite::Shake256Suite as salher::hash_suite::HashSuite>::xof(
-            &salher::hash_suite::Shake256Suite,
-            b"SALHER_NET_ID",
+        <saras::hash_suite::Shake256Suite as saras::hash_suite::HashSuite>::xof(
+            &saras::hash_suite::Shake256Suite,
+            b"SARAS_NET_ID",
             &[b"csm"],
             &mut net_id_bytes,
         );
         let net_id = u32::from_le_bytes(net_id_bytes);
-        let Ok(payload) = salher::epoch::SalherEpochPayload::from_bytes(proof, true) else {
+        let Ok(payload) = saras::epoch::SarasEpochPayload::from_bytes(proof, true) else {
             return false;
         };
-        let genesis = salher::epoch::AccountEpochState::genesis();
-        salher::epoch::verify_epoch(
-            &salher::hash_suite::Shake256Suite,
+        let genesis = saras::epoch::AccountEpochState::genesis();
+        saras::epoch::verify_epoch(
+            &saras::hash_suite::Shake256Suite,
             net_id,
-            salher::params::ActionDomain::DidUpdate,
+            saras::params::ActionDomain::DidUpdate,
             &sender_addr32,
             &genesis,
             &challenge,

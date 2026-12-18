@@ -3833,50 +3833,34 @@ impl Deserializer for UnsubscribeResponse {
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, BorshSerialize, BorshDeserialize)]
-pub struct SubmitAccountTransactionRequest {
-    /// Hex-encoded FLASH_V1 payload built by sahyadri-sdk buildFlashTransactionHex().
-    /// Format: hex(magic || version || pk_len || pubkey || rc_len || recipient ||
-    ///              amount || fee || expiry || salt || sig_len || signature)
-    pub payload_hex: String,
+pub struct SubmitFlashTransactionRequest {
+    /// Hex-encoded canonical SARAS Flash transaction payload beginning with "FLASH_TX".
+    pub flash_hex: String,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, BorshSerialize, BorshDeserialize)]
-pub struct SubmitAccountTransactionResponse {
-    /// The transaction ID of the submitted transaction
-    pub transaction_id: String,
-    /// Error message if something went wrong
-    pub error: Option<String>,
-}
-
-#[derive(Clone, Debug, Serialize, Deserialize, BorshSerialize, BorshDeserialize)]
-pub struct SubmitSalherTransactionRequest {
-    /// Hex-encoded FLASH_STARK transaction payload. Bytes are the Transaction.payload and start with "FLASH_STARK".
-    pub salher_hex: String,
-}
-
-#[derive(Clone, Debug, Serialize, Deserialize, BorshSerialize, BorshDeserialize)]
-pub struct SubmitSalherTransactionResponse {
+pub struct SubmitFlashTransactionResponse {
     pub transaction_id: String,
     pub error: Option<String>,
 }
 
-impl Serializer for SubmitSalherTransactionRequest {
+impl Serializer for SubmitFlashTransactionRequest {
     fn serialize<W: std::io::Write>(&self, writer: &mut W) -> std::io::Result<()> {
         store!(u16, &1, writer)?;
-        store!(String, &self.salher_hex, writer)?;
+        store!(String, &self.flash_hex, writer)?;
         Ok(())
     }
 }
 
-impl Deserializer for SubmitSalherTransactionRequest {
+impl Deserializer for SubmitFlashTransactionRequest {
     fn deserialize<R: std::io::Read>(reader: &mut R) -> std::io::Result<Self> {
         let _version = load!(u16, reader)?;
-        let salher_hex = load!(String, reader)?;
-        Ok(Self { salher_hex })
+        let flash_hex = load!(String, reader)?;
+        Ok(Self { flash_hex })
     }
 }
 
-impl Serializer for SubmitSalherTransactionResponse {
+impl Serializer for SubmitFlashTransactionResponse {
     fn serialize<W: std::io::Write>(&self, writer: &mut W) -> std::io::Result<()> {
         store!(u16, &1, writer)?;
         store!(String, &self.transaction_id, writer)?;
@@ -3885,7 +3869,7 @@ impl Serializer for SubmitSalherTransactionResponse {
     }
 }
 
-impl Deserializer for SubmitSalherTransactionResponse {
+impl Deserializer for SubmitFlashTransactionResponse {
     fn deserialize<R: std::io::Read>(reader: &mut R) -> std::io::Result<Self> {
         let _version = load!(u16, reader)?;
         let transaction_id = load!(String, reader)?;
@@ -3894,40 +3878,8 @@ impl Deserializer for SubmitSalherTransactionResponse {
     }
 }
 // --- SERIALIZER FOR REQUEST ---
-impl Serializer for SubmitAccountTransactionRequest {
-    fn serialize<W: std::io::Write>(&self, writer: &mut W) -> std::io::Result<()> {
-        store!(u16, &1, writer)?; // Version 1
-        store!(String, &self.payload_hex, writer)?;
-        Ok(())
-    }
-}
-
-impl Deserializer for SubmitAccountTransactionRequest {
-    fn deserialize<R: std::io::Read>(reader: &mut R) -> std::io::Result<Self> {
-        let _version = load!(u16, reader)?;
-        let payload_hex = load!(String, reader)?;
-        Ok(Self { payload_hex })
-    }
-}
 
 // --- SERIALIZER FOR RESPONSE ---
-impl Serializer for SubmitAccountTransactionResponse {
-    fn serialize<W: std::io::Write>(&self, writer: &mut W) -> std::io::Result<()> {
-        store!(u16, &1, writer)?; // Version 1
-        store!(String, &self.transaction_id, writer)?;
-        store!(Option<String>, &self.error, writer)?;
-        Ok(())
-    }
-}
-
-impl Deserializer for SubmitAccountTransactionResponse {
-    fn deserialize<R: std::io::Read>(reader: &mut R) -> std::io::Result<Self> {
-        let _version = load!(u16, reader)?;
-        let transaction_id = load!(String, reader)?;
-        let error = load!(Option<String>, reader)?;
-        Ok(Self { transaction_id, error })
-    }
-}
 
 // ============================================================
 // DID Operations

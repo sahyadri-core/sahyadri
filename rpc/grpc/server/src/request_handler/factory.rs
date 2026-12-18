@@ -98,8 +98,7 @@ impl Factory {
                 NotifyVirtualChainChanged,
                 StopNotifyingRegistryChanged,
                 StopNotifyingPruningPointRegistryUnitSetOverride,
-                SubmitAccountTransaction,
-                SubmitSalherTransaction,
+                SubmitFlashTransaction,
                 SubmitDidCreate,
                 SubmitDidUpdate,
                 SubmitDidDeactivate,
@@ -182,7 +181,7 @@ impl Factory {
                         Some(Payload::SubmitDidCreateRequest(ref req)) => {
                             match sahyadri_rpc_core::SubmitDidCreateRequest::try_from(req) {
                                 Ok(rpc_req) => match server_ctx.core_service.submit_did_create(rpc_req).await {
-                                    Ok(res) => SubmitDidCreateResponseMessage::from(res).into(),
+                                    Ok(res) => SubmitDidCreateResponseMessage::from(Ok(res)).into(),
                                     Err(e) => SubmitDidCreateResponseMessage::from(e).into(),
                                 },
                                 Err(e) => SubmitDidCreateResponseMessage::from(e).into(),
@@ -202,7 +201,7 @@ impl Factory {
                         Some(Payload::SubmitDidUpdateRequest(ref req)) => {
                             match sahyadri_rpc_core::SubmitDidUpdateRequest::try_from(req) {
                                 Ok(rpc_req) => match server_ctx.core_service.submit_did_update(rpc_req).await {
-                                    Ok(res) => SubmitDidUpdateResponseMessage::from(res).into(),
+                                    Ok(res) => SubmitDidUpdateResponseMessage::from(Ok(res)).into(),
                                     Err(e) => SubmitDidUpdateResponseMessage::from(e).into(),
                                 },
                                 Err(e) => SubmitDidUpdateResponseMessage::from(e).into(),
@@ -222,7 +221,7 @@ impl Factory {
                         Some(Payload::SubmitDidDeactivateRequest(ref req)) => {
                             match sahyadri_rpc_core::SubmitDidDeactivateRequest::try_from(req) {
                                 Ok(rpc_req) => match server_ctx.core_service.submit_did_deactivate(rpc_req).await {
-                                    Ok(res) => SubmitDidDeactivateResponseMessage::from(res).into(),
+                                    Ok(res) => SubmitDidDeactivateResponseMessage::from(Ok(res)).into(),
                                     Err(e) => SubmitDidDeactivateResponseMessage::from(e).into(),
                                 },
                                 Err(e) => SubmitDidDeactivateResponseMessage::from(e).into(),
@@ -235,7 +234,6 @@ impl Factory {
                 })
             });
 
-        // SubmitAccountTransactionResponseMessage -> SahyadridResponse impl
 
         // Methods with special properties
         let network_bps = network_bps as usize;

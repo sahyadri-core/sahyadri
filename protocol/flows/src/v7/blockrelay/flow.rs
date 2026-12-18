@@ -252,12 +252,24 @@ impl HandleRelayInvsFlow {
             ))
             .await?;
         let msg = dequeue_with_timeout!(self.msg_route, Payload::Block)?;
+        let pof_receipt = msg.pof_receipt.clone();
         let block: Block = Versioned(header_format, msg).try_into()?;
         if block.hash() != requested_hash {
-            Err(ProtocolError::OtherOwned(format!("requested block hash {} but got block {}", requested_hash, block.hash())))
-        } else {
-            Ok(Some((block, request_scope)))
+            return Err(ProtocolError::OtherOwned(format!("requested block hash {} but got block {}", requested_hash, block.hash())));
         }
+        if !pof_receipt.is_empty() {
+            let session = self.ctx.consensus().unguarded_session();
+            if pof_receipt.starts_with(b"DHET") {
+                session.async_verify_peer_dhara_epoch_terminal(pof_receipt).await.map_err(|e| {
+                    ProtocolError::OtherOwned(format!("invalid DHARA DHET epoch terminal on block {}: {}", block.hash(), e))
+                })?;
+            } else {
+                session.async_verify_peer_pose_receipt(block.hash(), pof_receipt).await.map_err(|e| {
+                    ProtocolError::OtherOwned(format!("invalid DHARA PoF receipt for block {}: {}", block.hash(), e))
+                })?;
+            }
+        }
+        Ok(Some((block, request_scope)))
     }
 
     /// Process the orphan block. Returns `Some(BlockProcessingBatch)` if the block has no missing roots, where

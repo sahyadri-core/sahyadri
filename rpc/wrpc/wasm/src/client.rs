@@ -1075,7 +1075,6 @@ build_wrpc_wasm_bindgen_interface!(
         /// Get REGISTRY_UNIT Return Addresses.
         /// Submits an account-based transaction (CSM transfer).
         /// Returned information: Transaction ID.
-        SubmitAccountTransaction,
         /// Creates a new DID (Decentralized Identifier) on Sahyadri.
         /// Returned information: Transaction ID.
         SubmitDidCreate,

@@ -46,7 +46,17 @@ impl HandleRelayBlockRequests {
 
             for hash in hashes {
                 let block = session.async_get_block(hash).await?;
-                self.router.enqueue(make_response!(Payload::Block, (self.header_format, &block).into(), request_id)).await?;
+                let mut pof_receipt = session.async_get_pose_receipt(hash).await.unwrap_or_default();
+                if pof_receipt.is_empty()
+                    && std::env::var("SAHYADRI_DHARA_EPOCH_RELAY")
+                        .map(|v| v == "1" || v.eq_ignore_ascii_case("true"))
+                        .unwrap_or(false)
+                {
+                    if let Some(dhet) = session.async_get_latest_dhara_epoch_terminal().await {
+                        pof_receipt = dhet;
+                    }
+                }
+                self.router.enqueue(make_response!(Payload::Block, (self.header_format, &block, pof_receipt).into(), request_id)).await?;
                 debug!("relayed block with hash {} to peer {}", hash, self.router);
             }
         }

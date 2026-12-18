@@ -1859,61 +1859,6 @@ try_from!(args: GetRegistryUnitReturnAddressResponse, IGetRegistryUnitReturnAddr
 // ACCOUNT TRANSACTION TYPES
 // ============================================
 
-declare! {
-    ISubmitAccountTransactionRequest,
-    r#"
-    /**
-     * Submit an account-based transaction (CSM transfer) to the node.
-     *
-     * @category Node RPC
-     * @category Account
-     */
-    export interface ISubmitAccountTransactionRequest {
-        /** The sender's address */
-        sender : string;
-        /** The receiver's address */
-        receiver : string;
-        /** Amount in Sompi units (1 CSM = 100,000,000 Sompi) */
-        amount : number;
-        /** The nonce for this account */
-        nonce : number;
-        /** The signature of the transaction (hex string) */
-        signature : string;
-    }
-    "#,
-}
-
-try_from!(args: ISubmitAccountTransactionRequest, SubmitAccountTransactionRequest, {
-    Ok(from_value(args.into())?)
-});
-
-declare! {
-    ISubmitAccountTransactionResponse,
-    r#"
-    /**
-     * Response for account transaction submission.
-     *
-     * @category Node RPC
-     * @category Account
-     */
-    export interface ISubmitAccountTransactionResponse {
-        /** The transaction ID of the submitted transaction */
-        transaction_id : string;
-        /** Error message if something went wrong */
-        error? : string;
-    }
-    "#,
-}
-
-try_from!(args: SubmitAccountTransactionResponse, ISubmitAccountTransactionResponse, {
-    let response = ISubmitAccountTransactionResponse::default();
-    response.set("transaction_id", &args.transaction_id.into())?;
-    if let Some(ref error) = args.error {
-        response.set("error", &error.into())?;
-    }
-    Ok(response)
-});
-
 // ============================================
 // DID CREATE TYPES
 // ============================================

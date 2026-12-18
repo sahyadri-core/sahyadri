@@ -146,8 +146,7 @@ pub enum RpcApiOps {
     DownloadSyncWaveChunk = 165,
     /// Get Virtual Chain from Block V2
     GetVirtualChainFromBlockV2 = 152,
-    SubmitAccountTransaction,
-    SubmitSalherTransaction,
+    SubmitFlashTransaction = 154,
     SubmitDidCreate,
     SubmitDidUpdate,
     SubmitDidDeactivate,
