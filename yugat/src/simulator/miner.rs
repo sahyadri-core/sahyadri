@@ -147,7 +147,6 @@ impl Miner {
         // TODO(simulator):
         //   1. For each sender in `owned_script_keys`, fetch its AccountState
         //      via `consensus.account_store().get(&spk)`.
-        //   2. Construct a FlashTransaction (see consensus_core::tx::FlashTransaction)
         //      with pubkey/recipient/amount/fee/expiry/salt/signature.
         //   3. Push `flash_tx.to_transaction()` into `txs`.
         //

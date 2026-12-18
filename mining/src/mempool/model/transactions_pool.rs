@@ -123,7 +123,7 @@ impl TransactionsPool {
         // account_changes.rs). Only enforce the full-population invariant for
         // legacy input-based transactions.
         let payload = &transaction.mtx.tx.payload;
-        let is_account_model = (payload.len() >= 8 && &payload[..8] == b"FLASH_V1")
+        let is_account_model = sahyadri_consensus_core::tx::FlashTransaction::is_flash_tx(&transaction.mtx.tx)
             || (payload.len() >= 4 && (&payload[..4] == b"DCRT" || &payload[..4] == b"DUPD" || &payload[..4] == b"DDEC"));
 
         if !is_account_model {

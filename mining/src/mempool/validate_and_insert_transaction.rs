@@ -23,6 +23,7 @@ impl Mempool {
         mut transaction: MutableTransaction,
         rbf_policy: RbfPolicy,
     ) -> RuleResult<TransactionPreValidation> {
+
         self.validate_transaction_unacceptance(&transaction)?;
         // Populate mass and estimated_size in the beginning, it will be used in multiple places throughout the validation and insertion.
         transaction.calculated_non_contextual_masses = Some(consensus.calculate_transaction_non_contextual_masses(&transaction.tx));
@@ -52,6 +53,7 @@ impl Mempool {
             return Err(RuleError::RejectDuplicate(transaction_id));
         }
 
+
         self.validate_transaction_unacceptance(&transaction)?;
 
         match validation_result {
@@ -75,15 +77,7 @@ impl Mempool {
         // Check double spends and try to remove them if the RBF policy requires it
         let removed_transaction = self.execute_replace_by_fee(&transaction, rbf_policy)?;
 
-        // fix: flash txs bypass the UTXO-based anti-spam
-        // because (a) they have no UTXO entries so sender_address is always empty —
-        // all flash txs from ALL users would share one global 50-cap bucket, and
-        // (b) they are economically protected: MIN_FLASH_FEE=1000 kana + ML-DSA-65
-        // signature per tx. 10K flash txs cost >=10M kana = 0.1 CSM in fees,
-        // self-limiting for spam. Chain-level protection remains: template
-        // builder filters flash txs exceeding cumulative balance, block verify
-        // rejects if unchanged.
-        let is_flash_tx = (transaction.tx.payload.len() >= 9 && &transaction.tx.payload[..9] == b"SALHER_TX") || (transaction.tx.payload.len() >= 8 && &transaction.tx.payload[..8] == b"FLASH_V1");
+        let is_flash_tx = sahyadri_consensus_core::tx::FlashTransaction::is_flash_tx(&transaction.tx);
 
         if !is_flash_tx {
             // =====================================================================
@@ -108,9 +102,6 @@ impl Mempool {
                 sender_address = faster_hex::hex_string(&full_script);
             }
 
-            // For DID operations (DCRT/DUPD/DDEC), there are no UTXO entries.
-            // Derive the sender from the payload so each DID gets its own
-            // bucket instead of all DID ops sharing one empty-string bucket.
             if sender_address.is_empty() && transaction.tx.payload.len() >= 4 {
                 let prefix = &transaction.tx.payload[..4];
                 if prefix == b"DCRT" || prefix == b"DUPD" || prefix == b"DDEC" {

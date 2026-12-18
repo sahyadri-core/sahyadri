@@ -15,14 +15,14 @@ use crate::mempool::{
     errors::{RuleError, RuleResult},
     model::tx::DoubleSpend,
 };
-use sahyadri_consensus_core::tx::{FlashTransaction, MutableTransaction, RegistryRef, SalherTransaction, TransactionId};
+use sahyadri_consensus_core::tx::{MutableTransaction, RegistryRef, FlashTransaction, TransactionId};
 use sahyadri_hashes::Hash;
 
 pub(crate) struct MempoolAccountSet {
     /// flash_id → mempool tx id (replay + RBF owner lookup)
     flash_owners: HashMap<Hash, TransactionId>,
-    /// (sender_addr, salher state_index) → mempool tx id (one-time ratchet conflict guard)
-    salher_index_owners: HashMap<(Vec<u8>, u64), TransactionId>,
+    /// (sender_addr, saras state_index) → mempool tx id (one-time ratchet conflict guard)
+    saras_index_owners: HashMap<(Vec<u8>, u64), TransactionId>,
     /// sender key/address → total pending debit across DAG/mempool
     pending_debits: HashMap<Vec<u8>, u64>,
     /// tx_id → (sender key/address, debit, optional (sender_addr, state_index))
@@ -33,21 +33,17 @@ impl MempoolAccountSet {
     pub(crate) fn new() -> Self {
         Self {
             flash_owners: HashMap::new(),
-            salher_index_owners: HashMap::new(),
+            saras_index_owners: HashMap::new(),
             pending_debits: HashMap::new(),
             tx_debits: HashMap::new(),
         }
     }
 
     fn extract_flash_debit(tx: &MutableTransaction) -> Option<(Vec<u8>, u64, Hash, Option<(Vec<u8>, u64)>)> {
-        if let Some(flash) = FlashTransaction::from_transaction(&tx.tx) {
-            let debit = flash.amount.checked_add(flash.fee)?;
-            return Some((flash.pubkey.clone(), debit, flash.flash_id(), None));
-        }
-        if let Some(salher_tx) = SalherTransaction::from_transaction(&tx.tx) {
-            let debit = salher_tx.amount.checked_add(salher_tx.fee)?;
-            let sender_vec = salher_tx.sender_addr.to_vec();
-            let slot = Some((sender_vec.clone(), salher_tx.state_index));
+        if let Some(flash_tx) = FlashTransaction::from_transaction(&tx.tx) {
+            let debit = flash_tx.amount.checked_add(flash_tx.fee)?;
+            let sender_vec = flash_tx.sender_addr.to_vec();
+            let slot = Some((sender_vec.clone(), flash_tx.state_index));
             return Some((sender_vec, debit, tx.id(), slot));
         }
         None
@@ -63,14 +59,14 @@ impl MempoolAccountSet {
                 return Err(RuleError::RejectDuplicate(*existing));
             }
             if let Some(ref s) = slot {
-                if let Some(existing) = self.salher_index_owners.get(s) {
+                if let Some(existing) = self.saras_index_owners.get(s) {
                     return Err(RuleError::RejectDuplicate(*existing));
                 }
             }
 
             self.flash_owners.insert(flash_id, tx_id);
             if let Some(s) = slot.clone() {
-                self.salher_index_owners.insert(s, tx_id);
+                self.saras_index_owners.insert(s, tx_id);
             }
             let entry = self.pending_debits.entry(pubkey.clone()).or_insert(0);
             *entry = entry.saturating_add(debit);
@@ -90,7 +86,7 @@ impl MempoolAccountSet {
                 }
             }
             if let Some(s) = slot {
-                self.salher_index_owners.remove(&s);
+                self.saras_index_owners.remove(&s);
             }
             self.flash_owners.retain(|_, owner| *owner != tx_id);
         }
@@ -108,7 +104,7 @@ impl MempoolAccountSet {
                 return Err(RuleError::RejectDuplicate(*owner));
             }
             if let Some(ref s) = slot {
-                if let Some(owner) = self.salher_index_owners.get(s) {
+                if let Some(owner) = self.saras_index_owners.get(s) {
                     return Err(RuleError::RejectDuplicate(*owner));
                 }
             }
@@ -132,7 +128,7 @@ impl MempoolAccountSet {
                 return vec![DoubleSpend::new(outpoint, *owner)];
             }
             if let Some(ref s) = slot {
-                if let Some(owner) = self.salher_index_owners.get(s) {
+                if let Some(owner) = self.saras_index_owners.get(s) {
                     let outpoint = RegistryRef::new(flash_id, s.1 as u32);
                     return vec![DoubleSpend::new(outpoint, *owner)];
                 }
@@ -144,12 +140,12 @@ impl MempoolAccountSet {
 
 
 #[cfg(test)]
-mod salher_mempool_tests {
+mod saras_mempool_tests {
     use super::*;
-    use sahyadri_consensus_core::tx::SalherTransaction;
+    use sahyadri_consensus_core::tx::FlashTransaction;
 
-    fn sample_salher_mtx(sender: [u8; 32], recipient: [u8; 32], amount: u64, fee: u64, state_index: u64) -> MutableTransaction {
-        let stx = SalherTransaction {
+    fn sample_saras_mtx(sender: [u8; 32], recipient: [u8; 32], amount: u64, fee: u64, state_index: u64) -> MutableTransaction {
+        let stx = FlashTransaction {
             version: 1,
             sender_addr: sender,
             recipient,
@@ -163,14 +159,14 @@ mod salher_mempool_tests {
     }
 
     #[test]
-    fn test_salher_mempool_replay_slot_conflict_and_debit_tracking() {
+    fn test_saras_mempool_replay_slot_conflict_and_debit_tracking() {
         let mut set = MempoolAccountSet::new();
         let sender = [0x11u8; 32];
         let recipient_a = [0x22u8; 32];
         let recipient_b = [0x33u8; 32];
 
-        let tx0 = sample_salher_mtx(sender, recipient_a, 1_000, 10, 0);
-        set.add_transaction(&tx0).expect("first SALHER tx at state_index=0 should be accepted");
+        let tx0 = sample_saras_mtx(sender, recipient_a, 1_000, 10, 0);
+        set.add_transaction(&tx0).expect("first SARAS tx at state_index=0 should be accepted");
         assert_eq!(set.pending_debit_for(&sender), 1_010);
 
         // Exact replay of tx0 must be rejected
@@ -178,12 +174,12 @@ mod salher_mempool_tests {
         assert!(matches!(set.add_transaction(&tx0), Err(RuleError::RejectDuplicate(_))));
 
         // Conflicting spend using the same (sender, state_index=0) to another recipient must be rejected
-        let tx0_conflict = sample_salher_mtx(sender, recipient_b, 900, 20, 0);
+        let tx0_conflict = sample_saras_mtx(sender, recipient_b, 900, 20, 0);
         assert!(matches!(set.check_double_spends(&tx0_conflict), Err(RuleError::RejectDuplicate(_))));
         assert!(matches!(set.add_transaction(&tx0_conflict), Err(RuleError::RejectDuplicate(_))));
 
         // Sequential spend at state_index=1 in same mempool window is allowed & accumulates debit
-        let tx1 = sample_salher_mtx(sender, recipient_b, 500, 10, 1);
+        let tx1 = sample_saras_mtx(sender, recipient_b, 500, 10, 1);
         set.add_transaction(&tx1).expect("next ratchet index=1 should be accepted");
         assert_eq!(set.pending_debit_for(&sender), 1_520);
 
