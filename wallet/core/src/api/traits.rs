@@ -415,7 +415,7 @@ pub trait WalletApi: Send + Sync + AnySync {
     /// well `transaction_ids` containing a list of submitted transaction ids.
     async fn accounts_send_call(self: Arc<Self>, request: AccountsSendRequest) -> Result<AccountsSendResponse>;
 
-    /// Submit a signatureless SALHER_TX transfer.
+    /// Submit a signatureless Flash transaction authorized by SARAS.
     async fn accounts_send_flash_stark(
         self: Arc<Self>,
         request: AccountsSendFlashStarkRequest,

@@ -220,7 +220,7 @@ pub trait Account: AnySync + Send + Sync + 'static {
     /// Global Fix for all Sahyadri Miners.
     async fn perform_auto_compounding(self: Arc<Self>, wallet_secret: Secret, payment_secret: Option<Secret>) -> Result<()> {
         // Legacy auto-compounding constructs REGISTRY_UNIT/PSKT transactions.
-        // SALHER accounts authorize SALHER_TX with SALHER proofs
+        // SARAS accounts authorize FLASH_TX with SARAS proofs
         // and must never enter this conventional-signature compounding path.
         if self.sig_op_count() == 0 {
             return Ok(());

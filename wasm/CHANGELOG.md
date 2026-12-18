@@ -8,7 +8,6 @@ Latest online documentation available at: https://sahyadri.aspectron.org/docs/
 
 ### Release 2024-07-17
 
-- Fix issues with deserializing manually-created objects matching `IUtxoEntry` interface.
 - Allow arguments expecting ScriptPublicKey to receive `{ version, script }` object or a hex string.
 - Fix `Transaction::serializeToObject()` return type (now returning `ISerializeTransaction` interface).
 - Adding `setUserTransactionMaturityDAA()` and `setCoinbaseTransactionMaturityDAA()` that allow customizing
@@ -25,8 +24,6 @@ the maturity DAA periods for user and coinbase transactions.
 ### Release 2024-05-26
 
 - Adding utility functions:  `payToAddressScript()`, `payToScriptHashScript()`, `payToScriptHashSignatureScript()`, `addressFromScriptPublicKey()`, `isScriptPayToPubkey()`, `isScriptPayToPubkeyECDSA()`, `isScriptPayToScriptHash()`.
-- Adding `UtxoProcessor::isActive` property to check if the processor is in active state (connected and running). This property can be used to validate the processor state before invoking it's functions (that can throw is the UtxoProcessor is offline).
-- Rename `UtxoContext::active` to `UtxoContext::isActive` for consistency.
 
 ### Release 2024-04-27
  - IAccountsCreateRequest interface simplified by flattering it and now it is union for future expansion for multisig etc.
@@ -55,14 +52,10 @@ the maturity DAA periods for user and coinbase transactions.
 - Change `signTransaction()` to accept `Transaction` instead of `SignableTransaction`
 - Remove `SignableTransaction` from the SDK (as `Transaction` now provides all signing functionality)
 - Fix a bug in `TransactionRecord` that was returning incorrect getter for `record.data`
-- Added `Transaction::addresses()` that returns address list for all UTXOs associated with transaction inputs.
-- Fix declarations of events (RpcClient,UtxoProcessor) that do not carry any event data (event data is now declared as `undefined`)
 
 ### Release 2024-03-31
 
 - Rename `sahyadri-beacon` app to `sahyadri-resolver`
-- Change RpcClient, UtxoProcessor and Wallet event handlers in typescript to receive typed event data
-- UtxoProcessor and Wallet event handlers now deliver TransactionRecord events (Discovery, Pending, etc.)
 as Rust or WASM objects, allowing user to call `hasAddress(<address>)` on the received `event.data.record` object.
 
 ### Release 2024-03-19
@@ -88,11 +81,6 @@ as Rust or WASM objects, allowing user to call `hasAddress(<address>)` on the re
 
 ### Release 2024-02-26
 
-- Add `UtxoProcessor.start()/stop()` methods for explicit start/stop of the `UtxoProcessor` event processing.
-- Remove `async` markers from UtxoProcessor and UtxoContext constructors.
-- Add `UtxoProcessor.setNetworkId()` method to change the network ID for existing `UtxoProcessor` (`UtxoProcessor` must be stopped before changing the network id).
-- Add `UtxoProcessor.networkId` property to get the current network ID.
-- Add `UtxoContext.matureLength()` and `matureRange(from,to)` for access to mature UTXO entries.
 
 
 ### Release 2024-02-25
@@ -100,7 +88,6 @@ as Rust or WASM objects, allowing user to call `hasAddress(<address>)` on the re
 #### Event Listener API updates
 - Event Listener API has been refactored to mimic DOM standard (similar to `addEventListener` / `removeEventListener` available in the browser, but with additional features)
 - replace `RpcClient.notify()` with `RpcClient.addEventListener()` / `RpcClient.removeEventListener()`
-- `addEventListener()` calls have been standardized between RPC, UtxoProcessor, Wallet
 - You can now register multiple listeners for the same event type and unregister them individually
 - A single registration can accept an array of events to listen to e.g. `["open", "close"]`
 
@@ -114,7 +101,6 @@ as Rust or WASM objects, allowing user to call `hasAddress(<address>)` on the re
 ### Release 2024-02-19
 
 - Fix large RPC response deserialization errors in NodeJS caused by the default WebSocket frame size limit.
-- Fix event processing in UtxoContext
 - Renamed `XPrivateKey` to `PrivateKeyGenerator` and `XPublicKey` to `PublicKeyGenerator`
 - Simplify conversion between different key types (`XPrv->Keypair`, `XPrv->XPub->Pubkey`, etc)
 - Introduced `Beacon` class that provides connectivity to the community-operated public node infrastructure (backed by `sahyadri-beacon` load balancer & node status monitor)

@@ -8,7 +8,7 @@
 //! - SHA3-256 payload commitment
 //!
 //! This module backs up the original BIP39 entropy and optional BIP39
-//! passphrase. It does not split the derived SALHER secret or STARK proof.
+//! passphrase. It does not split the derived SARAS secret or STARK proof.
 
 use argon2::{Algorithm, Argon2, Params, Version};
 use base64::Engine;
@@ -57,11 +57,11 @@ const PAYLOAD_COMMITMENT_DOMAIN: &[u8] = b"SAHYADRI/SAQB2/PAYLOAD-COMMITMENT/V1"
 
 const SHARE_KEY_DOMAIN: &[u8] = b"SAHYADRI/SAQB2/SHARE-KEY/V1";
 
-const SALHER_ACCOUNT_HKDF_SALT: &[u8] = b"SAHYADRI/SALHER/HKDF-SHA512/V1";
-const SALHER_HKDF_SALT: &[u8] = b"SAHYADRI/SALHER/HKDF-SHA512";
+const SARAS_ACCOUNT_HKDF_SALT: &[u8] = b"SAHYADRI/SARAS/HKDF-SHA512/V1";
+const SARAS_HKDF_SALT: &[u8] = b"SAHYADRI/SARAS/HKDF-SHA512";
 
-const SALHER_ACCOUNT_HKDF_INFO: &[u8] = b"SAHYADRI/SALHER/ACCOUNT-KEY/V1";
-const SALHER_HKDF_INFO: &[u8] = b"SAHYADRI/SALHER/MASTER-SECRET";
+const SARAS_ACCOUNT_HKDF_INFO: &[u8] = b"SAHYADRI/SARAS/ACCOUNT-KEY/V1";
+const SARAS_HKDF_INFO: &[u8] = b"SAHYADRI/SARAS/MASTER-SECRET";
 
 const BIP39_ROUNDS: u32 = 2048;
 
@@ -210,21 +210,21 @@ fn normalize_bip39_passphrase(value: Option<&str>) -> ShamirBackupResult<Zeroizi
     Ok(Zeroizing::new(normalized))
 }
 
-/// Derive the current SDK-compatible account-zero SALHER secret.
+/// Derive the current SDK-compatible account-zero SARAS secret.
 ///
 /// BIP39:
 /// PBKDF2-HMAC-SHA512(mnemonic, "mnemonic" || NFKD(passphrase), 2048, 64)
 ///
-/// SALHER:
+/// SARAS:
 /// HKDF-SHA512 with the versioned Sahyadri salt and info labels.
 /// Account index is currently fixed at zero, matching the SDK default.
 
-/// Derive the account-zero SALHER secret from a standard BIP39 mnemonic.
+/// Derive the account-zero SARAS secret from a standard BIP39 mnemonic.
 ///
 /// Uses the same PBKDF2-HMAC-SHA512 and domain-separated HKDF-SHA512
 /// profile as SAQB2 and the TypeScript SDK.
-/// Derive the account-zero 32-byte SALHER master secret from a standard BIP39 mnemonic.
-pub fn derive_salher_secret_from_mnemonic(phrase: &str, bip39_passphrase: Option<&str>) -> ShamirBackupResult<Zeroizing<[u8; 32]>> {
+/// Derive the account-zero 32-byte SARAS master secret from a standard BIP39 mnemonic.
+pub fn derive_saras_secret_from_mnemonic(phrase: &str, bip39_passphrase: Option<&str>) -> ShamirBackupResult<Zeroizing<[u8; 32]>> {
     let mnemonic = normalize_and_validate_mnemonic(phrase)?;
     let normalized_passphrase = normalize_bip39_passphrase(bip39_passphrase)?;
 
@@ -234,9 +234,9 @@ pub fn derive_salher_secret_from_mnemonic(phrase: &str, bip39_passphrase: Option
     pbkdf2::<Hmac<Sha512>>(mnemonic.phrase().as_bytes(), salt.as_bytes(), BIP39_ROUNDS, &mut *bip39_seed)
         .map_err(|_| ShamirBackupError::KeyDerivation)?;
 
-    let hk = Hkdf::<Sha512>::new(Some(SALHER_HKDF_SALT), &bip39_seed[..]);
-    let mut info = Vec::with_capacity(SALHER_HKDF_INFO.len() + 4);
-    info.extend_from_slice(SALHER_HKDF_INFO);
+    let hk = Hkdf::<Sha512>::new(Some(SARAS_HKDF_SALT), &bip39_seed[..]);
+    let mut info = Vec::with_capacity(SARAS_HKDF_INFO.len() + 4);
+    info.extend_from_slice(SARAS_HKDF_INFO);
     info.extend_from_slice(&0u32.to_be_bytes());
 
     let mut secret = Zeroizing::new([0u8; 32]);
@@ -246,24 +246,24 @@ pub fn derive_salher_secret_from_mnemonic(phrase: &str, bip39_passphrase: Option
     Ok(secret)
 }
 
-pub fn derive_salher_account_key_from_mnemonic(phrase: &str, bip39_passphrase: Option<&str>) -> ShamirBackupResult<Zeroizing<[u8; 64]>> {
+pub fn derive_saras_account_key_from_mnemonic(phrase: &str, bip39_passphrase: Option<&str>) -> ShamirBackupResult<Zeroizing<[u8; 64]>> {
     let mnemonic = normalize_and_validate_mnemonic(phrase)?;
     let normalized_passphrase = normalize_bip39_passphrase(bip39_passphrase)?;
 
-    derive_salher_secret(&mnemonic, normalized_passphrase.as_str())
+    derive_saras_secret(&mnemonic, normalized_passphrase.as_str())
 }
 
-fn derive_salher_secret(mnemonic: &Mnemonic, bip39_passphrase: &str) -> ShamirBackupResult<Zeroizing<[u8; 64]>> {
+fn derive_saras_secret(mnemonic: &Mnemonic, bip39_passphrase: &str) -> ShamirBackupResult<Zeroizing<[u8; 64]>> {
     let salt = Zeroizing::new(format!("mnemonic{}", bip39_passphrase));
     let mut bip39_seed = Zeroizing::new([0u8; 64]);
 
     pbkdf2::<Hmac<Sha512>>(mnemonic.phrase().as_bytes(), salt.as_bytes(), BIP39_ROUNDS, &mut *bip39_seed)
         .map_err(|_| ShamirBackupError::KeyDerivation)?;
 
-    let hk = Hkdf::<Sha512>::new(Some(SALHER_ACCOUNT_HKDF_SALT), &bip39_seed[..]);
+    let hk = Hkdf::<Sha512>::new(Some(SARAS_ACCOUNT_HKDF_SALT), &bip39_seed[..]);
 
-    let mut info = Vec::with_capacity(SALHER_ACCOUNT_HKDF_INFO.len() + 4);
-    info.extend_from_slice(SALHER_ACCOUNT_HKDF_INFO);
+    let mut info = Vec::with_capacity(SARAS_ACCOUNT_HKDF_INFO.len() + 4);
+    info.extend_from_slice(SARAS_ACCOUNT_HKDF_INFO);
     info.extend_from_slice(&0u32.to_be_bytes());
 
     let mut secret = Zeroizing::new([0u8; 64]);
@@ -678,7 +678,7 @@ fn assert_same_backup_set(first: &ParsedShare, other: &ParsedShare) -> ShamirBac
 /// Create encrypted SAQB2 shares from a 12-word or 24-word BIP39 mnemonic.
 ///
 /// `expected_address` is the independently known raw 32-byte CSM address.
-/// The mnemonic must derive that address using the active SALHER account-zero
+/// The mnemonic must derive that address using the active SARAS account-zero
 /// BIP39/HKDF profile.
 pub fn create_shamir_backup_shares(
     mnemonic_phrase: &str,
@@ -697,8 +697,8 @@ pub fn create_shamir_backup_shares(
 
     let backup_password = normalize_backup_password(options.backup_passphrase)?;
 
-    let salher_ms = derive_salher_secret_from_mnemonic(mnemonic.phrase(), Some(bip39_passphrase.as_str()))?;
-    let derived_address = { let h = salher::hash_suite::Shake256Suite; salher::epoch::keygen_epoch(&h, &salher::MasterSecret(*salher_ms)).address };
+    let saras_ms = derive_saras_secret_from_mnemonic(mnemonic.phrase(), Some(bip39_passphrase.as_str()))?;
+    let derived_address = { let h = saras::hash_suite::Shake256Suite; saras::epoch::keygen_epoch(&h, &saras::MasterSecret(*saras_ms)).address };
 
     if !equal_bytes(&derived_address, options.expected_address) {
         return Err(ShamirBackupError::AddressMismatch);
@@ -771,7 +771,7 @@ pub fn create_shamir_backup_shares(
     Ok(result)
 }
 
-/// Restore the original mnemonic and SALHER secret from exactly threshold shares.
+/// Restore the original mnemonic and SARAS secret from exactly threshold shares.
 ///
 /// The expected CSM address must be supplied independently; the address
 /// carried in the share headers is not trusted as the only source of truth.
@@ -878,10 +878,10 @@ pub fn restore_shamir_backup_shares(
 
     let mnemonic = Mnemonic::from_entropy(entropy.to_vec(), Language::English).map_err(|_| ShamirBackupError::InvalidMnemonic)?;
 
-    let secret_key = derive_salher_secret(&mnemonic, &bip39_passphrase)?;
+    let secret_key = derive_saras_secret(&mnemonic, &bip39_passphrase)?;
 
-    let salher_ms = derive_salher_secret_from_mnemonic(mnemonic.phrase(), Some(bip39_passphrase.as_str()))?;
-    let derived_address = { let h = salher::hash_suite::Shake256Suite; salher::epoch::keygen_epoch(&h, &salher::MasterSecret(*salher_ms)).address };
+    let saras_ms = derive_saras_secret_from_mnemonic(mnemonic.phrase(), Some(bip39_passphrase.as_str()))?;
+    let derived_address = { let h = saras::hash_suite::Shake256Suite; saras::epoch::keygen_epoch(&h, &saras::MasterSecret(*saras_ms)).address };
 
     if !equal_bytes(&derived_address, expected_address) || !equal_bytes(&derived_address, &first.raw_address) {
         return Err(ShamirBackupError::AddressMismatch);
@@ -928,11 +928,11 @@ mod tests {
     }
 
     #[test]
-    fn shamir_restore_matches_wallet_salher_address() {
+    fn shamir_restore_matches_wallet_saras_address() {
         let phrase = "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about";
         let passphrase = "TREZOR";
-        let ms = derive_salher_secret_from_mnemonic(phrase, Some(passphrase)).expect("SALHER master secret derivation must succeed");
-        let id = salher::epoch::keygen_epoch(&salher::hash_suite::Shake256Suite, &salher::MasterSecret(*ms));
+        let ms = derive_saras_secret_from_mnemonic(phrase, Some(passphrase)).expect("SARAS master secret derivation must succeed");
+        let id = saras::epoch::keygen_epoch(&saras::hash_suite::Shake256Suite, &saras::MasterSecret(*ms));
 
         let shares = create_shamir_backup_shares(
             phrase,
@@ -944,12 +944,12 @@ mod tests {
                 total_shares: 3,
             },
         )
-        .expect("Shamir share creation must accept derived SALHER address");
+        .expect("Shamir share creation must accept derived SARAS address");
 
         let recovered = restore_shamir_backup_shares(&shares[..2], "correct horse battery staple", &id.address)
-            .expect("Shamir restore must reconstruct matching SALHER address");
-        let recovered_ms = derive_salher_secret_from_mnemonic(&recovered.mnemonic, Some(&recovered.bip39_passphrase))
-            .expect("Recovered mnemonic must derive identical SALHER master secret");
+            .expect("Shamir restore must reconstruct matching SARAS address");
+        let recovered_ms = derive_saras_secret_from_mnemonic(&recovered.mnemonic, Some(&recovered.bip39_passphrase))
+            .expect("Recovered mnemonic must derive identical SARAS master secret");
         assert_eq!(*ms, *recovered_ms);
         assert_eq!(recovered.address, id.address);
     }
@@ -971,10 +971,10 @@ mod tests {
 
         let passphrase = "TREZOR";
 
-        let secret = derive_salher_secret(&mnemonic, passphrase).unwrap();
+        let secret = derive_saras_secret(&mnemonic, passphrase).unwrap();
 
-        let salher_ms = derive_salher_secret_from_mnemonic(phrase, Some(passphrase)).unwrap();
-        let expected_address = { let h = salher::hash_suite::Shake256Suite; salher::epoch::keygen_epoch(&h, &salher::MasterSecret(*salher_ms)).address };
+        let saras_ms = derive_saras_secret_from_mnemonic(phrase, Some(passphrase)).unwrap();
+        let expected_address = { let h = saras::hash_suite::Shake256Suite; saras::epoch::keygen_epoch(&h, &saras::MasterSecret(*saras_ms)).address };
 
         let shares = create_shamir_backup_shares(
             phrase,

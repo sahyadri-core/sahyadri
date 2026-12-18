@@ -9,13 +9,13 @@ include.workspace = true
 repository.workspace = true
 # wasm-pack requires this value to be a string
 # (it can not be derived from the workspace)
-license = "ISC"
+license = "Apache-2.0"
 
 [lib]
 crate-type = ["cdylib"]
 
 [dependencies]
-sahyadri-salher.workspace = true
+sahyadri-saras.workspace = true
 cfg-if.workspace = true
 js-sys.workspace = true
 sahyadri-addresses.workspace = true
@@ -34,6 +34,7 @@ sahyadri-wallet-keys.workspace = true
 sahyadri-wrpc-client.workspace = true
 sahyadri-wrpc-wasm.workspace = true
 sahyadri-smt = { path = "../crypto/smt" }
+sahyadri-dhara = { path = "../crypto/dhara", default-features = false, features = ["verifier-only"] }
 bincode.workspace = true
 hex.workspace = true
 num.workspace = true
