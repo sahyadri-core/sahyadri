@@ -4,14 +4,14 @@
 // linear combination with challenges from a strong sampling set C.
 
 use crate::field::{Fp, Fp2};
-use crate::ring::RingElem;
+use crate::ring::{RingElem, RingElemK};
 
 pub struct CcsEvalClaim {
     pub commitment: Vec<RingElem>,   // c
     pub public_input: Vec<Fp>,       // flattened x (pre-pack)
     pub point: Vec<Fp2>,             // r
-    pub y: RingElem,                 // flattened-witness eval, embedded in R_K
-    pub y_rel: Vec<RingElem>,        // {y_j} relation evals, one per CCS matrix
+    pub y: RingElemK,                // flattened-witness eval, in R_K
+    pub y_rel: Vec<RingElemK>,       // {y_j} relation evals, one per CCS matrix, in R_K
     pub witness: Vec<RingElem>,      // z, packed ring vector (prover-only)
 }
 
@@ -36,8 +36,8 @@ pub fn rlc_reduce(
 
     let mut c = vec![RingElem::ZERO; kappa];
     let mut x = vec![Fp::ZERO; n_in];
-    let mut y = RingElem::ZERO;
-    let mut y_rel = vec![RingElem::ZERO; t];
+    let mut y = RingElemK::ZERO;
+    let mut y_rel = vec![RingElemK::ZERO; t];
     let mut z = vec![RingElem::ZERO; m];
 
     for (claim, &rho) in claims.iter().zip(challenges.iter()) {
@@ -52,9 +52,10 @@ pub fn rlc_reduce(
         for i in 0..n_in {
             x[i] = x[i].add(rho.constant_term().mul(claim.public_input[i]));
         }
-        y = y.add(&rho.mul(&claim.y));
+        let rho_k = RingElemK::from_ring_elem(&rho);
+        y = y.add(&rho_k.mul(&claim.y));
         for j in 0..t {
-            y_rel[j] = y_rel[j].add(&rho.mul(&claim.y_rel[j]));
+            y_rel[j] = y_rel[j].add(&rho_k.mul(&claim.y_rel[j]));
         }
         for i in 0..m {
             z[i] = z[i].add(&rho.mul(&claim.witness[i]));

@@ -1,16 +1,14 @@
-// decomp_reduce.rs
-// Pi_DEC (Section 7.5): reduces one CCS-eval claim at norm bound B = b^k
-// into k claims at norm bound b, via signed base-b decomposition.
-// y / y_rel recombination now wired against the claim's own structure.
-
+use rayon::prelude::*;
 use crate::ccs_reduce::CcsStructure;
 use crate::commit::AjtaiParams;
 use crate::embed::{pack_f, trans_f, unpack_f};
-use crate::field::Fp;
-use crate::ring::RingElem;
+use crate::field::{Fp, Fp2};
+use crate::ring::{RingElem, RingElemK, D};
 use crate::rlc_reduce::CcsEvalClaim;
+use crate::sparse::{SparseCcs, SparseMatrix};
+use crate::sumcheck::{Mle, SumCheckInstance, Term};
 
-pub fn split_b(z: &[Fp], b: u64, k: usize) -> Vec<Vec<Fp>> {
+pub fn split_b(z: &[Fp], b: u64, k: usize) -> Result<Vec<Vec<Fp>>, &'static str> {
     let mut digits: Vec<Vec<Fp>> = vec![vec![Fp::ZERO; z.len()]; k];
     let half = b / 2;
     for (idx, &val) in z.iter().enumerate() {
@@ -25,73 +23,278 @@ pub fn split_b(z: &[Fp], b: u64, k: usize) -> Vec<Vec<Fp>> {
             digit[idx] = Fp::from_signed(d);
             v = (v - d) / (b as i128);
         }
-        debug_assert_eq!(v, 0, "value did not fully decompose — B too small for b^k");
+        if v != 0 {
+            return Err("coordinate did not fully decompose: norm bound B too small for b^k");
+        }
     }
-    digits
+    Ok(digits)
 }
 
-/// Computes h_i = Emb(Trans(Pad)) * z_i  and  h_{i,j} = Emb(Trans(M_j)) * z_i,
-/// then returns their constant-term evaluations, which is what the claim's
-/// y / y_rel fields carry (Definition 21). Structure holds the matrices
-/// needed to recompute these — without it, y/y_rel cannot be derived from
-/// a bare witness, which is why the earlier stub left them as zero.
+fn mat_vec_ring(matrix: &[Vec<Fp>], z_ring: &[RingElem]) -> Vec<RingElem> {
+    let m = matrix.len();
+    let mut h = vec![RingElem::ZERO; m];
+    for i in 0..m {
+        if matrix[i].iter().all(|v| *v == Fp::ZERO) {
+            continue;
+        }
+        let row_trans = trans_f(&matrix[i]);
+        let row_ring = pack_f(&row_trans);
+        debug_assert_eq!(row_ring.len(), z_ring.len());
+        let mut acc = RingElem::ZERO;
+        for j in 0..row_ring.len() {
+            if row_ring[j] == RingElem::ZERO {
+                continue;
+            }
+            acc = acc.add(&row_ring[j].mul(&z_ring[j]));
+        }
+        h[i] = acc;
+    }
+    h
+}
+
 fn eval_h_and_h_rel(
     structure: &CcsStructure,
     pad: &[Vec<Fp>],
     z_ring: &[RingElem],
-    r: &[crate::field::Fp2],
-) -> (RingElem, Vec<RingElem>) {
-    let z_flat = unpack_f(z_ring);
-
-    // h = Emb(Trans(Pad)) * z, evaluated via constant-term matrix-vector
-    // product (Theorem 9), then multilinear-evaluated at r (Theorem 10).
-    let pad_mz: Vec<Fp> = pad
-        .iter()
-        .map(|row| row.iter().zip(z_flat.iter()).map(|(a, b)| a.mul(*b)).fold(Fp::ZERO, Fp::add))
-        .collect();
-    let pad_trans = trans_f(&pad_mz);
-    let h = mle_eval_ring_vec(&pack_f(&pad_trans), r);
+    r: &[Fp2],
+) -> (RingElemK, Vec<RingElemK>) {
+    let h_vec = mat_vec_ring(pad, z_ring);
+    let h = mle_eval_ring_vec(&h_vec, r);
 
     let mut h_rel = Vec::with_capacity(structure.matrices.len());
     for m in &structure.matrices {
-        let mz: Vec<Fp> = m
-            .iter()
-            .map(|row| row.iter().zip(z_flat.iter()).map(|(a, b)| a.mul(*b)).fold(Fp::ZERO, Fp::add))
-            .collect();
-        let m_trans = trans_f(&mz);
-        h_rel.push(mle_eval_ring_vec(&pack_f(&m_trans), r));
+        let hj_vec = mat_vec_ring(m, z_ring);
+        h_rel.push(mle_eval_ring_vec(&hj_vec, r));
     }
 
     (h, h_rel)
 }
 
-/// Multilinear-evaluates a ring vector at point r by evaluating each of
-/// its d coefficient slots as a field MLE and re-embedding the results.
-/// This is Theorem 10's construction: cf(y)_l = cf(h)_l~(r) for each l.
-fn mle_eval_ring_vec(v: &[RingElem], r: &[crate::field::Fp2]) -> RingElem {
-    use crate::ring::D;
-    use crate::sumcheck::Mle;
-    let mut out_coeffs_fp2 = [crate::field::Fp2::ZERO; D];
+fn mle_eval_ring_vec(v: &[RingElem], r: &[Fp2]) -> RingElemK {
+    let mut coeffs = [Fp2::ZERO; D];
     for l in 0..D {
-        let col: Vec<crate::field::Fp2> = v
-            .iter()
-            .map(|elem| crate::field::Fp2::from_base(elem.coeffs[l]))
-            .collect();
-        let padded_len = col.len().next_power_of_two();
-        let mut padded = col;
-        padded.resize(padded_len, crate::field::Fp2::ZERO);
-        let mle = Mle::new(padded);
-        out_coeffs_fp2[l] = mle.evaluate(r);
+        let mut padded: Vec<Fp2> = v.iter().map(|elem| Fp2::from_base(elem.coeffs[l])).collect();
+        let padded_len = padded.len().next_power_of_two();
+        padded.resize(padded_len, Fp2::ZERO);
+        coeffs[l] = Mle::new(padded).evaluate(r);
     }
-    // Result lives in R_K (coefficients in the extension field); since
-    // RingElem is currently defined over Fp, this packs the constant-term
-    // projection only. A full R_K-valued ring type is needed if downstream
-    // code needs the full y, not just ct(y) — flagged below.
-    let mut coeffs = [Fp::ZERO; D];
+    RingElemK { coeffs }
+}
+
+fn sumcheck_is_lsb() -> bool {
+    let mut inst = SumCheckInstance {
+        ell: 2,
+        terms: vec![Term {
+            coeff: Fp2::ONE,
+            factors: vec![Mle::new(vec![Fp2::ZERO, Fp2::ONE, Fp2::ZERO, Fp2::ZERO])],
+        }],
+    };
+    inst.fold_round(Fp2::ONE);
+    inst.fold_round(Fp2::ZERO);
+    inst.terms[0].factors[0].vals[0] == Fp2::ONE
+}
+
+pub fn eq_evals_with_order(r: &[Fp2], is_lsb: bool) -> Vec<Fp2> {
+    let mut eq = Vec::with_capacity(1usize << r.len());
+    eq.push(Fp2::ONE);
+
+    if is_lsb {
+        for &ri in r.iter() {
+            let one_minus = Fp2::ONE.sub(ri);
+            let prev_len = eq.len();
+            eq.resize(prev_len * 2, Fp2::ZERO);
+            for i in (0..prev_len).rev() {
+                let v = eq[i];
+                eq[i] = v.mul(one_minus);
+                eq[i + prev_len] = v.mul(ri);
+            }
+        }
+    } else {
+        for &ri in r.iter().rev() {
+            let one_minus = Fp2::ONE.sub(ri);
+            let prev_len = eq.len();
+            eq.resize(prev_len * 2, Fp2::ZERO);
+            for i in (0..prev_len).rev() {
+                let v = eq[i];
+                eq[i] = v.mul(one_minus);
+                eq[i + prev_len] = v.mul(ri);
+            }
+        }
+    }
+    eq
+}
+
+pub fn eq_evals(r: &[Fp2]) -> Vec<Fp2> {
+    let probe = Mle::new(vec![Fp2::ZERO, Fp2::ONE, Fp2::ZERO, Fp2::ZERO]);
+    let is_lsb = probe.evaluate(&[Fp2::ONE, Fp2::ZERO]) == Fp2::ONE;
+    eq_evals_with_order(r, is_lsb)
+}
+
+pub fn eq_evals_for_sumcheck(r: &[Fp2]) -> Vec<Fp2> {
+    eq_evals_with_order(r, sumcheck_is_lsb())
+}
+
+pub fn eq_point_eval(a: &[Fp2], b: &[Fp2]) -> Fp2 {
+    assert_eq!(a.len(), b.len());
+    let mut prod = Fp2::ONE;
+    for (&ai, &bi) in a.iter().zip(b.iter()) {
+        let term = ai
+            .mul(bi)
+            .add(Fp2::ONE.sub(ai).mul(Fp2::ONE.sub(bi)));
+        prod = prod.mul(term);
+    }
+    prod
+}
+
+fn collapse_weights_to_ring(w: &[Fp2], n_r: usize) -> Vec<(RingElem, RingElem)> {
+    let mut out = Vec::with_capacity(n_r);
+    let mut buf0 = [Fp::ZERO; D];
+    let mut buf1 = [Fp::ZERO; D];
+    for b in 0..n_r {
+        let base = b * D;
+        let mut any0 = false;
+        let mut any1 = false;
+        for o in 0..D {
+            let v = w[base + o];
+            buf0[o] = v.c0;
+            buf1[o] = v.c1;
+            if v.c0 != Fp::ZERO {
+                any0 = true;
+            }
+            if v.c1 != Fp::ZERO {
+                any1 = true;
+            }
+        }
+        let r0 = if any0 {
+            pack_f(&trans_f(&buf0))[0]
+        } else {
+            RingElem::ZERO
+        };
+        let r1 = if any1 {
+            pack_f(&trans_f(&buf1))[0]
+        } else {
+            RingElem::ZERO
+        };
+        out.push((r0, r1));
+    }
+    out
+}
+
+fn collapse_sparse_matrix(
+    mat: &SparseMatrix,
+    n_f: usize,
+    eq_vals: &[Fp2],
+    w: &mut [Fp2],
+) -> Vec<(RingElem, RingElem)> {
+    w.fill(Fp2::ZERO);
+    let rows = mat.rows.min(eq_vals.len());
+    for r in 0..rows {
+        let er = eq_vals[r];
+        if er == Fp2::ZERO {
+            continue;
+        }
+        for idx in mat.row_ptr[r]..mat.row_ptr[r + 1] {
+            let c = mat.col_idx[idx];
+            let v = mat.vals[idx];
+            w[c].c0 = w[c].c0.add(er.c0.mul(v));
+            w[c].c1 = w[c].c1.add(er.c1.mul(v));
+        }
+    }
+    collapse_weights_to_ring(w, n_f / D)
+}
+
+fn dot_collapsed(v: &[(RingElem, RingElem)], z_ring: &[RingElem]) -> RingElemK {
+    let mut acc0 = RingElem::ZERO;
+    let mut acc1 = RingElem::ZERO;
+    for (vb, zb) in v.iter().zip(z_ring.iter()) {
+        if *zb == RingElem::ZERO {
+            continue;
+        }
+        if vb.0 != RingElem::ZERO {
+            acc0 = acc0.add(&vb.0.mul(zb));
+        }
+        if vb.1 != RingElem::ZERO {
+            acc1 = acc1.add(&vb.1.mul(zb));
+        }
+    }
+    let mut coeffs = [Fp2::ZERO; D];
     for l in 0..D {
-        coeffs[l] = out_coeffs_fp2[l].c0; // constant-term-field component only
+        coeffs[l] = Fp2 {
+            c0: acc0.coeffs[l],
+            c1: acc1.coeffs[l],
+        };
     }
-    RingElem { coeffs }
+    RingElemK { coeffs }
+}
+
+pub struct CollapsedSparseCcs {
+    pub v_pad: Vec<(RingElem, RingElem)>,
+    pub v_mats: Vec<Vec<(RingElem, RingElem)>>,
+}
+
+impl CollapsedSparseCcs {
+    pub fn build(ccs: &SparseCcs, n_f: usize, eq_vals: &[Fp2]) -> Self {
+        let n_r = n_f / D;
+        let build_pad = || {
+            let mut w = vec![Fp2::ZERO; n_f];
+            let limit = n_f.min(eq_vals.len());
+            w[..limit].copy_from_slice(&eq_vals[..limit]);
+            collapse_weights_to_ring(&w, n_r)
+        };
+        #[cfg(not(target_arch = "wasm32"))]
+        let (v_pad, v_mats) = rayon::join(build_pad, || {
+            ccs.matrices
+                .par_iter()
+                .map(|mat| {
+                    let mut w = vec![Fp2::ZERO; n_f];
+                    collapse_sparse_matrix(mat, n_f, eq_vals, &mut w)
+                })
+                .collect()
+        });
+        #[cfg(target_arch = "wasm32")]
+        let (v_pad, v_mats) = (
+            build_pad(),
+            ccs.matrices
+                .iter()
+                .map(|mat| {
+                    let mut w = vec![Fp2::ZERO; n_f];
+                    collapse_sparse_matrix(mat, n_f, eq_vals, &mut w)
+                })
+                .collect(),
+        );
+        Self { v_pad, v_mats }
+    }
+
+    pub fn eval(&self, z_ring: &[RingElem]) -> (RingElemK, Vec<RingElemK>) {
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            rayon::join(
+                || dot_collapsed(&self.v_pad, z_ring),
+                || {
+                    self.v_mats
+                        .par_iter()
+                        .map(|vm| dot_collapsed(vm, z_ring))
+                        .collect()
+                },
+            )
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            (
+                dot_collapsed(&self.v_pad, z_ring),
+                self.v_mats.iter().map(|vm| dot_collapsed(vm, z_ring)).collect(),
+            )
+        }
+    }
+}
+
+pub fn eval_h_and_h_rel_sparse(
+    ccs: &SparseCcs,
+    n_f: usize,
+    z_ring: &[RingElem],
+    eq_vals: &[Fp2],
+) -> (RingElemK, Vec<RingElemK>) {
+    CollapsedSparseCcs::build(ccs, n_f, eq_vals).eval(z_ring)
 }
 
 pub struct DecompOutput {
@@ -105,15 +308,15 @@ pub fn decomp_reduce_prove(
     b: u64,
     k: usize,
     ajtai: &AjtaiParams,
-) -> DecompOutput {
+) -> Result<DecompOutput, &'static str> {
     let z_flat = unpack_f(&input.witness);
-    let digit_vecs = split_b(&z_flat, b, k);
+    let digit_vecs = split_b(&z_flat, b, k)?;
 
     let x_flat = &input.public_input;
     let x_digit_vecs = if x_flat.is_empty() {
         vec![vec![]; k]
     } else {
-        split_b(x_flat, b, k)
+        split_b(x_flat, b, k)?
     };
 
     let mut claims = Vec::with_capacity(k);
@@ -130,7 +333,56 @@ pub fn decomp_reduce_prove(
             witness: zi_packed,
         });
     }
-    DecompOutput { claims }
+    Ok(DecompOutput { claims })
+}
+
+pub fn decomp_reduce_prove_collapsed(
+    input: &CcsEvalClaim,
+    collapsed: &CollapsedSparseCcs,
+    b: u64,
+    k: usize,
+    ajtai: &AjtaiParams,
+) -> Result<DecompOutput, &'static str> {
+    let z_flat = unpack_f(&input.witness);
+    let digit_vecs = split_b(&z_flat, b, k)?;
+
+    let x_flat = &input.public_input;
+    let x_digit_vecs = if x_flat.is_empty() {
+        vec![vec![]; k]
+    } else {
+        split_b(x_flat, b, k)?
+    };
+
+    let claims: Vec<CcsEvalClaim> = (0..k)
+        .into_par_iter()
+        .map(|i| {
+            let zi_packed = pack_f(&digit_vecs[i]);
+            let ci = ajtai.commit(&zi_packed);
+            let (yi, yi_rel) = collapsed.eval(&zi_packed);
+            CcsEvalClaim {
+                commitment: ci,
+                public_input: x_digit_vecs[i].clone(),
+                point: input.point.clone(),
+                y: yi,
+                y_rel: yi_rel,
+                witness: zi_packed,
+            }
+        })
+        .collect();
+    Ok(DecompOutput { claims })
+}
+
+pub fn decomp_reduce_prove_sparse(
+    input: &CcsEvalClaim,
+    ccs: &SparseCcs,
+    n_f: usize,
+    b: u64,
+    k: usize,
+    ajtai: &AjtaiParams,
+) -> Result<DecompOutput, &'static str> {
+    let eq_vals = eq_evals(&input.point);
+    let collapsed = CollapsedSparseCcs::build(ccs, n_f, &eq_vals);
+    decomp_reduce_prove_collapsed(input, &collapsed, b, k, ajtai)
 }
 
 pub fn decomp_reduce_verify(
@@ -144,8 +396,8 @@ pub fn decomp_reduce_verify(
     let kappa = original.commitment.len();
     let t = original.y_rel.len();
     let mut recombined_c = vec![RingElem::ZERO; kappa];
-    let mut recombined_y = RingElem::ZERO;
-    let mut recombined_y_rel = vec![RingElem::ZERO; t];
+    let mut recombined_y = RingElemK::ZERO;
+    let mut recombined_y_rel = vec![RingElemK::ZERO; t];
     let mut b_pow = RingElem::from_const(Fp::ONE);
     let b_elem = RingElem::from_const(Fp::new(b));
 
@@ -153,9 +405,10 @@ pub fn decomp_reduce_verify(
         for i in 0..kappa {
             recombined_c[i] = recombined_c[i].add(&b_pow.mul(&part.commitment[i]));
         }
-        recombined_y = recombined_y.add(&b_pow.mul(&part.y));
+        let b_pow_k = RingElemK::from_ring_elem(&b_pow);
+        recombined_y = recombined_y.add(&b_pow_k.mul(&part.y));
         for j in 0..t {
-            recombined_y_rel[j] = recombined_y_rel[j].add(&b_pow.mul(&part.y_rel[j]));
+            recombined_y_rel[j] = recombined_y_rel[j].add(&b_pow_k.mul(&part.y_rel[j]));
         }
         b_pow = b_pow.mul(&b_elem);
     }
@@ -174,4 +427,89 @@ pub fn decomp_reduce_verify(
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_collapsed_sparse_matches_dense_eval() {
+        let n_f = D;
+        let m = 64;
+        let r = vec![
+            Fp2 { c0: Fp::new(3), c1: Fp::new(5) },
+            Fp2 { c0: Fp::new(7), c1: Fp::new(11) },
+            Fp2 { c0: Fp::new(13), c1: Fp::new(17) },
+            Fp2 { c0: Fp::new(19), c1: Fp::new(23) },
+            Fp2 { c0: Fp::new(29), c1: Fp::new(31) },
+            Fp2 { c0: Fp::new(37), c1: Fp::new(41) },
+        ];
+
+        let triplets = vec![
+            (0, 0, Fp::new(2)),
+            (0, 5, Fp::new(9)),
+            (3, 17, Fp::new(4)),
+            (15, 53, Fp::new(11)),
+            (63, 1, Fp::new(7)),
+        ];
+
+        let mut dense_m = vec![vec![Fp::ZERO; n_f]; m];
+        for &(row, col, val) in &triplets {
+            dense_m[row][col] = val;
+        }
+        let pad: Vec<Vec<Fp>> = (0..m)
+            .map(|i| {
+                let mut row = vec![Fp::ZERO; n_f];
+                if i < n_f {
+                    row[i] = Fp::ONE;
+                }
+                row
+            })
+            .collect();
+
+        let dense_struct = CcsStructure {
+            matrices: vec![dense_m],
+        };
+        let sparse_ccs = SparseCcs {
+            m,
+            n: n_f,
+            matrices: vec![SparseMatrix::from_triplets(m, n_f, &triplets)],
+            coeffs: vec![Fp::ONE],
+            multisets: vec![vec![0]],
+        };
+
+        let z_flat: Vec<Fp> = (0..n_f).map(|i| Fp::new((i * 13 + 7) as u64)).collect();
+        let z_ring = pack_f(&z_flat);
+
+        let (y_dense, y_rel_dense) = eval_h_and_h_rel(&dense_struct, &pad, &z_ring, &r);
+        let eq_vals = eq_evals(&r);
+        let (y_sparse, y_rel_sparse) =
+            eval_h_and_h_rel_sparse(&sparse_ccs, n_f, &z_ring, &eq_vals);
+
+        assert_eq!(y_dense, y_sparse);
+        assert_eq!(y_rel_dense, y_rel_sparse);
+    }
+
+    #[test]
+    fn test_split_b_full_goldilocks_range() {
+        let vals = vec![
+            Fp::ZERO,
+            Fp::ONE,
+            Fp::new(crate::field::P - 1),
+            Fp::new(crate::field::P / 2),
+            Fp::new(crate::field::P / 2 + 1),
+            Fp::new(0x1234_5678_9ABC_DEF0),
+        ];
+        let digits = split_b(&vals, 4, 32).expect("b=4, k=32 must cover all Fp");
+        for (idx, &orig) in vals.iter().enumerate() {
+            let mut acc = Fp::ZERO;
+            let mut b_pow = Fp::ONE;
+            for d in &digits {
+                acc = acc.add(b_pow.mul(d[idx]));
+                b_pow = b_pow.mul(Fp::new(4));
+            }
+            assert_eq!(acc, orig);
+        }
+    }
 }

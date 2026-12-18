@@ -1,10 +1,8 @@
 
 /// The CCS structure: the matrices defining the state-transition relation
 /// (Definition 19). f(.), the combining polynomial, is left as an
-/// application-specific closure field rather than hardcoded, since
-/// Sahyadri's actual PoSE statement (Ashwa block + state root transition)
-/// still needs to be compiled into this shape — that mapping does not
-/// exist yet and is a separate, not-yet-started piece of work.
+/// application-specific closure field rather than hardcoded. The actual
+/// PoF statement is built in pof::circuit and engine.rs.
 pub struct CcsStructure {
     pub matrices: Vec<Vec<Vec<crate::field::Fp>>>, // M_1..M_t, each m x nL
 }

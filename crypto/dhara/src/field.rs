@@ -161,3 +161,169 @@ impl Fp2 {
         })
     }
 }
+
+
+#[cfg(test)]
+mod fp2_tests {
+    use super::*;
+
+    #[test]
+    fn test_fp2_add_sub_roundtrip() {
+        let vals = [0u64, 1, 2, 7, 12345, P - 1];
+        for &a0 in &vals {
+            for &a1 in &vals {
+                for &b0 in &vals {
+                    for &b1 in &vals {
+                        let a = Fp2 { c0: Fp::new(a0), c1: Fp::new(a1) };
+                        let b = Fp2 { c0: Fp::new(b0), c1: Fp::new(b1) };
+                        let sum = a.add(b);
+                        let back = sum.sub(b);
+                        assert_eq!(back, a, "fp2 add/sub roundtrip failed: a=({a0},{a1}), b=({b0},{b1})");
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn test_fp2_mul_distributes_and_identity() {
+        let vals = [0u64, 1, 2, 7, 12345, P - 1];
+        for &a0 in &vals {
+            for &a1 in &vals {
+                let a = Fp2 { c0: Fp::new(a0), c1: Fp::new(a1) };
+                assert_eq!(a.mul(Fp2::ONE), a, "fp2 identity failed for a=({a0},{a1})");
+                for &b0 in &vals {
+                    for &b1 in &vals {
+                        let b = Fp2 { c0: Fp::new(b0), c1: Fp::new(b1) };
+                        for &c0 in &vals {
+                            for &c1 in &vals {
+                                let c = Fp2 { c0: Fp::new(c0), c1: Fp::new(c1) };
+                                let lhs = a.add(b).mul(c);
+                                let rhs = a.mul(c).add(b.mul(c));
+                                assert_eq!(lhs, rhs, "fp2 distributivity failed: a=({a0},{a1}), b=({b0},{b1}), c=({c0},{c1})");
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn test_fp2_mul_against_manual_reference() {
+        // (a0 + a1*u)(b0 + b1*u) with u^2 = 7 (NON_RESIDUE):
+        // c0 = a0*b0 + 7*a1*b1, c1 = a0*b1 + a1*b0
+        let vals = [0u64, 1, 2, 7, 12345, P - 1, P / 2];
+        for &a0 in &vals {
+            for &a1 in &vals {
+                for &b0 in &vals {
+                    for &b1 in &vals {
+                        let a = Fp2 { c0: Fp::new(a0), c1: Fp::new(a1) };
+                        let b = Fp2 { c0: Fp::new(b0), c1: Fp::new(b1) };
+                        let got = a.mul(b);
+
+                        let nr = 7u128;
+                        let p = P as u128;
+                        let expected_c0 = ((a0 as u128 * b0 as u128 % p) + (nr * (a1 as u128 * b1 as u128 % p) % p)) % p;
+                        let expected_c1 = ((a0 as u128 * b1 as u128 % p) + (a1 as u128 * b0 as u128 % p)) % p;
+
+                        assert_eq!(got.c0.0 as u128, expected_c0, "fp2 mul c0 mismatch: a=({a0},{a1}), b=({b0},{b1})");
+                        assert_eq!(got.c1.0 as u128, expected_c1, "fp2 mul c1 mismatch: a=({a0},{a1}), b=({b0},{b1})");
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn test_fp2_inverse_correctness() {
+        let vals = [(1u64, 0u64), (0, 1), (1, 1), (7, 3), (12345, 54321), (P - 1, 2)];
+        for &(c0, c1) in &vals {
+            let a = Fp2 { c0: Fp::new(c0), c1: Fp::new(c1) };
+            let inv = a.inv().expect("nonzero fp2 should be invertible");
+            let prod = a.mul(inv);
+            assert_eq!(prod, Fp2::ONE, "fp2 inverse failed for a=({c0},{c1})");
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_add_sub_roundtrip() {
+        for a in [0u64, 1, P - 1, P / 2, 12345, u32::MAX as u64, u64::MAX / 2] {
+            for b in [0u64, 1, P - 1, 999999, 7, P - 2] {
+                let fa = Fp::new(a);
+                let fb = Fp::new(b);
+                let sum = fa.add(fb);
+                let back = sum.sub(fb);
+                assert_eq!(back, fa, "add/sub roundtrip failed for a={a}, b={b}");
+            }
+        }
+    }
+
+    #[test]
+    fn test_mul_distributes_over_add() {
+        // (a + b) * c == a*c + b*c, for many value combinations.
+        let vals: Vec<u64> = vec![0, 1, 2, 7, 12345, P - 1, P - 2, P / 2, u32::MAX as u64];
+        for &a in &vals {
+            for &b in &vals {
+                for &c in &vals {
+                    let fa = Fp::new(a);
+                    let fb = Fp::new(b);
+                    let fc = Fp::new(c);
+                    let lhs = fa.add(fb).mul(fc);
+                    let rhs = fa.mul(fc).add(fb.mul(fc));
+                    assert_eq!(lhs, rhs, "distributivity failed: a={a}, b={b}, c={c}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn test_mul_associative_and_identity() {
+        let vals: Vec<u64> = vec![0, 1, 2, 7, 12345, P - 1, P - 2, P / 2];
+        for &a in &vals {
+            let fa = Fp::new(a);
+            assert_eq!(fa.mul(Fp::ONE), fa, "identity failed for a={a}");
+            for &b in &vals {
+                for &c in &vals {
+                    let fb = Fp::new(b);
+                    let fc = Fp::new(c);
+                    let lhs = fa.mul(fb).mul(fc);
+                    let rhs = fa.mul(fb.mul(fc));
+                    assert_eq!(lhs, rhs, "associativity failed: a={a}, b={b}, c={c}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn test_known_products_against_u128_reference() {
+        // Cross-check reduce128 against plain u128 modular arithmetic
+        // for random-ish large values, including near-P edge cases.
+        let vals: Vec<u64> = vec![
+            P - 1, P - 2, 1, 2, u32::MAX as u64, u64::MAX, u64::MAX - 1,
+            0xFFFFFFFF00000000, 0x123456789ABCDEF0, 3037000500,
+        ];
+        for &a in &vals {
+            for &b in &vals {
+                let expected = ((a as u128 % P as u128) * (b as u128 % P as u128)) % P as u128;
+                let got = Fp::new(a).mul(Fp::new(b));
+                assert_eq!(got.0 as u128, expected, "mul mismatch for a={a}, b={b}: got {}, expected {}", got.0, expected);
+            }
+        }
+    }
+
+    #[test]
+    fn test_inverse_correctness() {
+        for a in [1u64, 2, 7, 12345, P - 1, P / 2] {
+            let fa = Fp::new(a);
+            let inv = fa.inv().expect("nonzero should be invertible");
+            assert_eq!(fa.mul(inv), Fp::ONE, "inverse failed for a={a}");
+        }
+        assert!(Fp::ZERO.inv().is_none());
+    }
+}

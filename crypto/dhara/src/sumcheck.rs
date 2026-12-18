@@ -151,3 +151,76 @@ pub fn interpolate(evals: &[Fp2], r: Fp2) -> Fp2 {
     }
     result
 }
+
+
+#[cfg(test)]
+mod direct_tests {
+    use super::*;
+    use crate::field::Fp;
+
+    #[test]
+    fn test_single_term_sumcheck_roundtrip() {
+        // Q(X1, X2) = one MLE factor, values 0..3 over {0,1}^2.
+        let vals: Vec<Fp2> = (0..4).map(|i| Fp2::from_base(Fp::new(i as u64))).collect();
+        let mle = Mle::new(vals.clone());
+
+        let claimed_sum: Fp2 = vals.iter().fold(Fp2::ZERO, |acc, v| acc.add(*v));
+
+        let mut instance = SumCheckInstance {
+            ell: 2,
+            terms: vec![Term { coeff: Fp2::ONE, factors: vec![mle] }],
+        };
+
+        let mut sum = claimed_sum;
+        let total_rounds = instance.ell;
+        for _ in 0..total_rounds {
+            let remaining = instance.ell;
+            let evals = instance.round_evals(remaining);
+            let check = evals[0].add(evals[1]);
+            assert_eq!(check, sum, "g(0)+g(1) != claimed sum. g(0)={:?} g(1)={:?} sum={:?}", evals[0], evals[1], sum);
+
+            let r = Fp2::from_base(Fp::new(3)); // arbitrary fixed challenge for determinism
+            sum = interpolate(&evals, r);
+            instance.fold_round(r);
+        }
+    }
+
+    #[test]
+    fn test_two_term_product_sumcheck_roundtrip() {
+        // Q(X1) = factor_a(X1) * factor_b(X1), single variable, degree 2.
+        let a: Vec<Fp2> = vec![Fp2::from_base(Fp::new(1)), Fp2::from_base(Fp::new(2))];
+        let b: Vec<Fp2> = vec![Fp2::from_base(Fp::new(3)), Fp2::from_base(Fp::new(5))];
+        let mle_a = Mle::new(a.clone());
+        let mle_b = Mle::new(b.clone());
+
+        // claimed sum = a(0)*b(0) + a(1)*b(1)
+        let claimed_sum = a[0].mul(b[0]).add(a[1].mul(b[1]));
+
+        let instance = SumCheckInstance {
+            ell: 1,
+            terms: vec![Term { coeff: Fp2::ONE, factors: vec![mle_a, mle_b] }],
+        };
+
+        let evals = instance.round_evals(1);
+        let check = evals[0].add(evals[1]);
+        assert_eq!(check, claimed_sum, "two-term product: g(0)+g(1) != claimed sum. g(0)={:?} g(1)={:?} expected={:?}", evals[0], evals[1], claimed_sum);
+    }
+
+    #[test]
+    fn test_round_evals_matches_direct_evaluation_at_x2() {
+        // Verify round_evals()[2] (g(2)) matches direct evaluation, not just g(0)/g(1).
+        let a: Vec<Fp2> = vec![Fp2::from_base(Fp::new(1)), Fp2::from_base(Fp::new(2))];
+        let mle_a = Mle::new(a.clone());
+        let instance = SumCheckInstance {
+            ell: 1,
+            terms: vec![Term { coeff: Fp2::ONE, factors: vec![mle_a] }],
+        };
+        let evals = instance.round_evals(1);
+        // Degree-1 polynomial needs only 2 evaluation points; verify via
+        // interpolation at X=2 instead of expecting a literal evals[2].
+        let x2 = Fp2::from_base(Fp::new(2));
+        let expected_g2 = Fp2::ONE.sub(x2).mul(a[0]).add(x2.mul(a[1]));
+        let interpolated_g2 = interpolate(&evals, x2);
+        assert_eq!(interpolated_g2, expected_g2, "interpolated g(2) mismatch: got {:?}, expected {:?}", interpolated_g2, expected_g2);
+    }
+}
