@@ -17,7 +17,7 @@ This repository contains the full-node software, designed for maximum throughput
 - **Web5 Native** — Built-in support for W3C Decentralized Identifiers (DIDs) and DWN synchronization
 - **Account + Crest Model** — Balance-based state with a Sparse Merkle Tree commitment in every block header
 - **State Proofs** — Inclusion and exclusion proofs against the committed root, verifiable in under 1 ms
-- **Recursive Proof Aggregation** — N transaction STARK proofs → 1 constant-size root proof (631 KB at N=2, 735 KB at N=8), verifiable in 35 ms
+- **Proof of Folding (PoF)** — DHARA lattice-folding IVC accumulates the entire chain into one O(1)-size, O(1)-verify terminal proof, independent of chain length
 - **SyncWave Bootstrap** — Fresh nodes catch up to the network in seconds, not hours
 - **Post-Quantum** — SARAS-256-W16 signatureless hash-evolving authorization + DHARA Proof of Folding (Module-SIS IVC) + SahyadriX PoW
 - **Sovereign Supply** — 21,000,000 CSM hard cap, no premine, fair launch
@@ -184,32 +184,27 @@ Response contains an inclusion or exclusion proof. Verification is O(depth) hash
 
 Full documentation: [docs.sahyadri.io/state-proofs](https://docs.sahyadri.io/state-proofs)
 
-## Recursive STARK Aggregation
+## DHARA — Proof of Folding (PoF)
 
-Every block's transaction proofs are recursively aggregated into a single root STARK proof. Light clients verify one proof instead of N transaction proofs.
+Sahyadri folds the entire chain's state transitions into one constant-size accumulator instead of aggregating per-block proofs. DHARA (post-quantum lattice folding over Module-SIS, Goldilocks field) runs a two-tier design:
 
-**Measured on local testnet:**
+- **F_block** — a fast per-block circuit that folds every block's state transition into the running accumulator with near-zero consensus overhead
+- **F_epoch** — a full Poseidon2-bound accumulator-digest circuit sealed every `EPOCH_LEN` blocks by a fully async background worker (mining/consensus never stalls on it)
 
-| Batch | Root Proof Size | Aggregation Time | Verify |
-|---|---|---|---|
-| N = 2 | 631 KB | ~22 s | 35 ms |
-| N = 8 | 735 KB | 31 s | 35 ms |
+**Measured on local testnet (kappa=16, NIST Category 5 Module-SIS commitment-binding parameters):**
 
-- Proof size is **constant** — does not grow with N
-- **Mining-aware proving** — aggregation runs on a configurable CPU thread budget; PoW hashrate preserved at 89–99%
-- Tampered child proofs are rejected at aggregation time
+| Metric | Value |
+|---|---|
+| Epoch fold-prove time (steady state) | <!-- TODO: fill latest kappa=16 number --> |
+| Terminal proof (DHET) size | <!-- TODO: fill latest kappa=16 number --> (constant, O(1) from epoch 2 onward) |
+| Cold-sync verify time | <!-- TODO: fill latest kappa=16 number --> |
 
-**Stack integration:**
-
-- Background worker thread triggered by block commit
-- Root proofs persisted in RocksDB
-- RPC `get_block_proof(block_hash)` (gRPC + wRPC)
-- P2P broadcast — event-driven, no polling
-- 4/4 propagations confirmed on a 2-node testnet
+- Terminal proof size and verify time are **O(1)** — independent of total chain length, confirmed across multiple epochs at steady state
+- Module-SIS commitment-binding hardness formally evaluated against the official `malb/lattice-estimator`; see [sahyadri-core/sahyadri-dhara](https://github.com/sahyadri-core/sahyadri-dhara) for the full security certificate. Full IVC/folding protocol soundness proof is in progress — not yet independently reviewed.
 
 **Post-quantum:** SARAS-256-W16 (tweaked SHAKE256) + DHARA Proof of Folding (Goldilocks Module-SIS) + Poseidon2-W8 SMT.
 
-Full documentation: [docs.sahyadri.io/proof-aggregation](https://docs.sahyadri.io/proof-aggregation)
+Full documentation: [docs.sahyadri.io/proof-of-folding](https://docs.sahyadri.io/proof-of-folding)
 
 ## wRPC & Integration
 

@@ -104,13 +104,13 @@ pub struct CreateDidRequest {
     /// Controller's CSM blockchain address (owner)
     pub csm_address: String,
 
-    /// Dilithium3 public key in hex format
+    /// SARAS account/DID public commitment in hex format
     pub public_key_hex: String,
 
     /// Full DID document JSON-LD content
     pub document: String,
 
-    /// Dilithium3 signature proving ownership of csm_address
+    /// SARAS authorization witness proving ownership of csm_address
     pub signature: Vec<u8>,
 
     /// Optional initial services to register
@@ -239,9 +239,9 @@ impl<S: DidStore + DidStoreReader> CrestOperations<S> {
     /// let request = CreateDidRequest {
     ///     did: "did:sahyadri:WxyzAbc123".to_string(),
     ///     csm_address: "sahyadri:qrp8jXhK7LmNoPqRsTuVwXyZ".to_string(),
-    ///     public_key_hex: "dilithium3_pubkey_hex...".to_string(),
+    ///     public_key_hex: "saras_account_commitment_hex...".to_string(),
     ///     document: r#"{"@context": ["https://w3id.org/did/v1"]}"#.to_string(),
-    ///     signature: dilithium_signature_bytes.to_vec(),
+    ///     signature: saras_auth_witness_bytes.to_vec(),
     ///     services: None,
     ///     authentication_methods: None,
     /// };
@@ -297,7 +297,7 @@ impl<S: DidStore + DidStoreReader> CrestOperations<S> {
         crest_doc.validate().map_err(|e| CrestOpError::Validation(e.to_string()))?;
 
         // Step 6: Verify signature (proves ownership of csm_address)
-        // TODO: Implement actual Dilithium3 signature verification
+        // TODO: Implement actual SARAS signature verification
         // self.verify_creation_signature(&request)?;
         if request.signature.is_empty() {
             return Err(CrestOpError::InvalidSignature("Signature cannot be empty".to_string()));
@@ -585,14 +585,14 @@ impl<S: DidStore + DidStoreReader> CrestOperations<S> {
 
     /// Verify signature for DID creation
     ///
-    /// Checks that `signature` is valid for `csm_address` using Dilithium3
+    /// Checks that `signature` is valid for `csm_address` using SARAS
     #[allow(dead_code)]
     fn verify_creation_signature(&self, _request: &CreateDidRequest) -> CrestOpResult<()> {
-        // TODO: Implement when Dilithium3 verify is wired up
+        // TODO: Implement SARAS-256-W16 authorization verification
         // Expected flow:
-        // 1. Get public key bytes from request.public_key_hex
+        // 1. Decode SARAS authorization witness from request.signature
         // 2. Construct message: "DID_CREATE" + did + csm_address + timestamp
-        // 3. Verify SARAS-256-W16 authorization witness
+        // 3. Call saras::epoch::verify_slot against the DID's active epoch_root
         // 4. Return Ok(()) if valid, Err if invalid
 
         // Placeholder: Assume valid for now
