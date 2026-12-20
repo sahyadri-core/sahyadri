@@ -27,3 +27,4 @@ perf.data*
 target_bisect/
 *.bak*
 .backup-*/
+.backup-*/
