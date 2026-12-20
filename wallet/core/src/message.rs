@@ -1,8 +1,6 @@
 //!
-//! Message signing and verification functions.
+//! Legacy message signing stubs (Dilithium removed; use SARAS-256-W16).
 //!
-
-use sahyadri_dilithium::{DilithiumError, SIG_SIZE, generate_keypair_from_seed, sign_bytes, verify_signature_bytes};
 
 /// A personal message (text) that can be signed.
 #[derive(Clone)]
@@ -16,29 +14,15 @@ impl AsRef<[u8]> for PersonalMessage<'_> {
 
 #[derive(Clone)]
 pub struct SignMessageOptions {
-    /// The auxiliary randomness exists only to mitigate specific kinds of power analysis
-    /// side-channel attacks. Providing it definitely improves security, but omitting it
-    /// should not be considered dangerous, as most legacy signature schemes don't provide
-    /// mitigations against such attacks. To read more about the relevant discussions that
-    /// arose in adding this randomness please see: <https://github.com/sipa/bips/issues/195>
     pub no_aux_rand: bool,
 }
 
-/// Sign a message with the given private key
-pub fn sign_message(msg: &PersonalMessage, privkey: &[u8; 32], _options: &SignMessageOptions) -> Result<Vec<u8>, DilithiumError> {
-    let kp = generate_keypair_from_seed(privkey);
-    let sig = sign_bytes(msg.0.as_bytes(), &kp)?;
-    Ok(sig.as_bytes().to_vec())
+/// Legacy Dilithium message signing has been removed.
+pub fn sign_message(_msg: &PersonalMessage, _privkey: &[u8; 32], _options: &SignMessageOptions) -> Result<Vec<u8>, String> {
+    Err("Legacy Dilithium message signing is removed; use SARAS-256-W16".to_string())
 }
 
-/// Verifies signed message.
-///
-/// Verify a Dilithium3 signature against a message.
-///
-/// Returns `Ok(true)` if valid, `Ok(false)` if invalid.
-pub fn verify_message(msg: &PersonalMessage, signature: &[u8], pubkey: &[u8]) -> Result<bool, String> {
-    if signature.len() != SIG_SIZE {
-        return Err(format!("Invalid Dilithium signature size: {} (expected {})", signature.len(), SIG_SIZE));
-    }
-    Ok(verify_signature_bytes(msg.0, signature, pubkey))
+/// Legacy Dilithium message verification has been removed.
+pub fn verify_message(_msg: &PersonalMessage, _signature: &[u8], _pubkey: &[u8]) -> Result<bool, String> {
+    Err("Legacy Dilithium message verification is removed; use SARAS-256-W16".to_string())
 }

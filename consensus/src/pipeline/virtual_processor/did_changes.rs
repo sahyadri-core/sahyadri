@@ -145,7 +145,7 @@ fn rd_proof(p: &[u8], o: &mut usize) -> Option<Vec<u8>> {
 
 /// Parse pure signatureless DID operations (`DCRT_STARK`, `DUPD_STARK`, `DDEC_STARK`).
 /// Legacy Dilithium `DCRT`/`DUPD`/`DDEC` payloads are ignored/deactivated.
-pub fn parse_did_op(payload: &[u8], _legacy_sig_size: usize) -> Option<DidOp> {
+pub fn parse_did_op(payload: &[u8]) -> Option<DidOp> {
     if payload.len() < 10 {
         return None;
     }
@@ -451,7 +451,6 @@ pub fn compute_block_did_changes(
     ops: &[DidOp],
     daa_score: u64,
     prefix: Prefix,
-    _legacy_verify: &dyn Fn(&[u8], &[u8], &[u8]) -> bool,
 ) -> Result<(H256, Vec<DidDocument>), DidError> {
     const MAX_DID_OPS_PER_BLOCK: usize = 100;
     let ops: &[DidOp] = if ops.len() > MAX_DID_OPS_PER_BLOCK { &ops[..MAX_DID_OPS_PER_BLOCK] } else { ops };
@@ -658,7 +657,6 @@ mod tests {
 
         let mut smt = SmtMem::default();
         let mut states = MemDidStates(HashMap::new());
-        let noop_legacy = |_: &[u8], _: &[u8], _: &[u8]| false;
 
         let doc1 = r#"{"service":"https://sahyadri.io"}"#;
         let ch1 = did_stark_challenge_hash("did:create", &did, &csm_address, doc1, 1, 100);
@@ -671,7 +669,7 @@ mod tests {
             auth_proof: p1.to_bytes(),
         };
 
-        let (root1, changed1) = compute_block_did_changes(sahyadri_smt::EMPTY, &mut smt, &states, &account_states, &mut account_changes, &[op1], 10, prefix, &noop_legacy).unwrap();
+        let (root1, changed1) = compute_block_did_changes(sahyadri_smt::EMPTY, &mut smt, &states, &account_states, &mut account_changes, &[op1], 10, prefix).unwrap();
         assert_eq!(changed1.len(), 1);
         assert_eq!(changed1[0].version, 1);
         assert!(changed1[0].active);
@@ -689,7 +687,7 @@ mod tests {
             auth_proof: p2.to_bytes(),
         };
 
-        let (root2, changed2) = compute_block_did_changes(root1, &mut smt, &states, &account_states, &mut account_changes, &[op2], 20, prefix, &noop_legacy).unwrap();
+        let (root2, changed2) = compute_block_did_changes(root1, &mut smt, &states, &account_states, &mut account_changes, &[op2], 20, prefix).unwrap();
         assert_eq!(changed2.len(), 1);
         assert_eq!(changed2[0].version, 2);
         assert_eq!(changed2[0].document, doc2);
@@ -702,13 +700,13 @@ mod tests {
         let ch3 = did_stark_challenge_hash("did:deactivate", &did, &csm_address, "", 3, 300);
         let (bad_p, _) = saras::epoch::authorize_epoch(&hasher, &bad_id, &bad_sk, net_id, saras::params::ActionDomain::DidUpdate, 0, 2, false, &ch3, 50_000).unwrap();
         let bad_op = DidOp::Deactivate { did: did.clone(), timestamp: 300, auth_proof: bad_p.to_bytes() };
-        let (root_bad, changed_bad) = compute_block_did_changes(root2, &mut smt, &states, &account_states, &mut account_changes, &[bad_op], 30, prefix, &noop_legacy).unwrap();
+        let (root_bad, changed_bad) = compute_block_did_changes(root2, &mut smt, &states, &account_states, &mut account_changes, &[bad_op], 30, prefix).unwrap();
         assert_eq!(root_bad, root2);
         assert!(changed_bad.is_empty());
 
         let (p3, _) = saras::epoch::authorize_epoch(&hasher, &id, &sk, net_id, saras::params::ActionDomain::DidUpdate, 0, 2, true, &ch3, 50_000).unwrap();
         let op3 = DidOp::Deactivate { did: did.clone(), timestamp: 300, auth_proof: p3.to_bytes() };
-        let (_root3, changed3) = compute_block_did_changes(root2, &mut smt, &states, &account_states, &mut account_changes, &[op3], 31, prefix, &noop_legacy).unwrap();
+        let (_root3, changed3) = compute_block_did_changes(root2, &mut smt, &states, &account_states, &mut account_changes, &[op3], 31, prefix).unwrap();
         assert_eq!(changed3.len(), 1);
         assert!(!changed3[0].active);
         assert_eq!(changed3[0].version, 3);

@@ -302,8 +302,9 @@ async fn double_search_disqualified_test() {
 }
 
 fn new_miner_data() -> MinerData {
-    let kp = sahyadri_dilithium::generate_keypair().unwrap();
-    let pk_hash = sha2::Sha256::digest(kp.public_key());
+    static CTR: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+    let id = CTR.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let pk_hash = sha2::Sha256::digest(id.to_le_bytes());
     let script: ScriptVec = std::iter::once(0x14u8).chain(pk_hash[0..20].iter().copied()).chain(std::iter::once(0xac)).collect();
     MinerData::new(ScriptPublicKey::new(0, script), vec![])
 }

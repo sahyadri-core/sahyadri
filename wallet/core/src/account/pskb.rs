@@ -13,7 +13,6 @@ use sahyadri_consensus_client::RegistryUnit as ClientREGISTRY_UNIT;
 use sahyadri_consensus_core::hashing::sighash::{SigHashReusedValuesUnsync, calc_signature_hash};
 use sahyadri_consensus_core::tx::VerifiableTransaction;
 use sahyadri_consensus_core::tx::{RegistryUnit, TransactionInput};
-use sahyadri_dilithium::{generate_keypair_from_seed, sign_bytes};
 use sahyadri_txscript::extract_script_pub_key_address;
 use sahyadri_txscript::opcodes::codes::OpData65;
 use sahyadri_txscript::script_builder::ScriptBuilder;
@@ -67,8 +66,8 @@ impl PSKBSigner {
         let keys = self.inner.keys.lock()?;
         match keys.get(for_address) {
             Some(private_key) => {
-                let kp = generate_keypair_from_seed(private_key);
-                Ok(kp.public_key().to_vec())
+                let _ = private_key;
+                Err(Error::custom("Legacy Dilithium PSKB signing is removed; use SARAS-256-W16"))
             }
             None => Err(Error::from("PSKBSigner address coverage error")),
         }
@@ -78,9 +77,8 @@ impl PSKBSigner {
         let keys = self.inner.keys.lock()?;
         match keys.get(for_address) {
             Some(private_key) => {
-                let kp = generate_keypair_from_seed(private_key);
-                let sig = sign_bytes(message, &kp).map_err(|e| Error::custom(format!("Dilithium sign failed: {e}")))?;
-                Ok(sig.as_bytes().to_vec())
+                let _ = (private_key, message);
+                Err(Error::custom("Legacy Dilithium PSKB signing is removed; use SARAS-256-W16"))
             }
             None => Err(Error::from("PSKBSigner address coverage error")),
         }

@@ -172,20 +172,22 @@ async fn daemon_registry_units_propagation_test() {
     .await;
 
     // Mining key and address
-    let miner_kp = sahyadri_dilithium::generate_keypair().expect("generate miner keypair");
+    let mut miner_seed = [0u8; 32];
+    rand::RngCore::fill_bytes(&mut rand::thread_rng(), &mut miner_seed);
     let miner_address = Address::new(
         sahyadrid1.network.into(),
-        sahyadri_addresses::Version::PubKeyDilithium,
-        &sha2::Sha256::digest(miner_kp.public_key())[0..20],
+        sahyadri_addresses::Version::SignaturelessStark,
+        &sha2::Sha256::digest(miner_seed)[0..32],
     );
     let _miner_spk = pay_to_address_script(&miner_address);
 
     // User key and address
-    let user_kp = sahyadri_dilithium::generate_keypair().expect("generate user keypair");
+    let mut user_seed = [0u8; 32];
+    rand::RngCore::fill_bytes(&mut rand::thread_rng(), &mut user_seed);
     let user_address = Address::new(
         sahyadrid1.network.into(),
-        sahyadri_addresses::Version::PubKeyDilithium,
-        &sha2::Sha256::digest(user_kp.public_key())[0..20],
+        sahyadri_addresses::Version::SignaturelessStark,
+        &sha2::Sha256::digest(user_seed)[0..32],
     );
 
     // Some dummy non-monitored address

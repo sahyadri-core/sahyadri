@@ -52,8 +52,7 @@ impl PubkeyDerivationManager {
         hmac.update(&index.to_be_bytes());
         let result = hmac.finalize().into_bytes();
         let child_seed: [u8; 32] = result[..32].try_into().map_err(|_| "seed derivation failed".to_string())?;
-        let kp = sahyadri_dilithium::generate_keypair_from_seed(&child_seed);
-        let pk_hash = sha2::Sha256::digest(kp.public_key());
+        let pk_hash = sha2::Sha256::digest(&child_seed);
         let key = DilithiumPkHash(pk_hash.into());
         Ok(key)
     }
@@ -97,8 +96,7 @@ impl PubkeyDerivationManager {
 
 impl From<&PubkeyDerivationManager> for ExtendedPublicKey<DilithiumPkHash> {
     fn from(inner: &PubkeyDerivationManager) -> ExtendedPublicKey<DilithiumPkHash> {
-        let kp = sahyadri_dilithium::generate_keypair_from_seed(&inner.seed.to_bytes());
-        let hash = Sha256::digest(kp.public_key());
+        let hash = Sha256::digest(inner.seed.to_bytes());
         let mut pk_bytes = [0u8; 32];
         pk_bytes.copy_from_slice(&hash);
         ExtendedPublicKey { public_key: DilithiumPkHash(pk_bytes), attrs: inner.attrs().clone() }
@@ -234,8 +232,7 @@ impl WalletDerivationManager {
         let result = hmac.finalize().into_bytes();
         let child_seed: [u8; 32] = result[..32].try_into().map_err(|_| "seed conversion failed".to_string())?;
         let chain_code: [u8; 32] = result[32..].try_into().map_err(|_| "chain code conversion failed".to_string())?;
-        let kp = sahyadri_dilithium::generate_keypair_from_seed(&child_seed);
-        let pk_hash = sha2::Sha256::digest(kp.public_key());
+        let pk_hash = sha2::Sha256::digest(&child_seed);
         let key = DilithiumPkHash(pk_hash.into());
 
         let depth = attrs.depth.checked_add(1).ok_or(sahyadri_bip32::Error::Depth)?;
@@ -335,8 +332,7 @@ impl WalletDerivationManagerTrait for WalletDerivationManager {
         let attrs = xprv_key.attrs();
         let (account_seed, attrs) =
             Self::create_extended_key(xprv_key.private_key().clone(), attrs.clone(), is_multisig, account_index)?;
-        let kp = sahyadri_dilithium::generate_keypair_from_seed(&account_seed.to_bytes());
-        let hash = Sha256::digest(kp.public_key());
+        let hash = Sha256::digest(account_seed.to_bytes());
         let mut pk_bytes = [0u8; 32];
         pk_bytes.copy_from_slice(&hash);
         let extended_public_key = ExtendedPublicKey { public_key: DilithiumPkHash(pk_bytes), attrs: attrs.clone() };

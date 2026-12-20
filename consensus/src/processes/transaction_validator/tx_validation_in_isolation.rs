@@ -223,7 +223,7 @@ fn verify_did_create_signature(tx: &Transaction) -> TxResult<()> {
     // The current parent-root AccountState ratchet is unavailable in this
     // stateless admission phase. Validate wire shape here; the block transition
     // performs the authoritative SARAS proof and slot verification.
-    let op = parse_did_op(&tx.payload, 0)
+    let op = parse_did_op(&tx.payload)
         .ok_or_else(|| TxRuleError::Message("DCRT_STARK payload parse failed".to_string()))?;
     match op {
         DidOp::Create { did, csm_address, auth_proof, .. } => {
@@ -313,6 +313,6 @@ fn validate_flash_payload(tx: &Transaction) -> TxResult<()> {
 // ═══════════════════════════════════════════════════════════════
 pub fn validate_flash_payloads_batch(transactions: &[&Transaction]) -> Vec<TxResult<()>> {
     // Use Rayon's par_iter for automatic work distribution across cores
-    // Each core uses AVX2 internally via dilithium-rs compilation
+    // Each core runs 4-way AVX2 Keccak-f[1600] via sahyadri-saras
     VERIFY_POOL.install(|| transactions.par_iter().map(|tx| validate_flash_payload(tx)).collect())
 }

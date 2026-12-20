@@ -564,16 +564,10 @@ impl<'a, T: VerifiableTransaction, Reused: SigHashReusedValues> TxScriptEngine<'
                 match self.sig_cache.get(&sig_cache_key) {
                     Some(valid) => Ok(valid),
                     None => {
-                        let sig = sahyadri_dilithium::DilithiumSignature::from_slice(sig_bytes);
-                        let valid = sahyadri_dilithium::DilithiumKeyPair::verify(
-                            pk_bytes,
-                            &sig,
-                            &msg_bytes,
-                            b"",
-                            sahyadri_dilithium::SAHYADRI_MODE,
-                        );
-                        self.sig_cache.insert(sig_cache_key, valid);
-                        Ok(valid)
+                        let _ = (pk_bytes, sig_bytes, msg_bytes, sig_cache_key);
+                        return Err(TxScriptError::InvalidSignature(
+                            "Legacy Dilithium signatures are disabled; use SARAS-256-W16".into(),
+                        ));
                     }
                 }
             }

@@ -5,7 +5,7 @@ use sahyadri_consensus_client::{Transaction, sign_with_multiple_v3};
 use sahyadri_consensus_core::hashing::wasm::SighashType;
 use sahyadri_consensus_core::sign::sign_input;
 use sahyadri_consensus_core::tx::PopulatedTransaction;
-use sahyadri_consensus_core::{hashing::sighash_type::SIG_HASH_ALL, sign::verify};
+use sahyadri_consensus_core::{sign::verify};
 use sahyadri_hashes::Hash;
 use sahyadri_wallet_keys::privatekey::PrivateKey;
 use sahyadri_wasm_core::types::HexString;
@@ -79,8 +79,7 @@ pub fn create_input_signature(
     let (cctx, registry_units) = tx.tx_and_registry_units()?;
     let populated_transaction = PopulatedTransaction::new(&cctx, registry_units);
 
-    let keypair = sahyadri_dilithium::generate_keypair_from_seed(&private_key.seed_bytes());
-    let signature = sign_input(&populated_transaction, input_index.into(), &keypair, sighash_type.unwrap_or(SighashType::All).into());
+    let signature = sign_input(&populated_transaction, input_index.into(), private_key.seed_bytes(), sighash_type.unwrap_or(SighashType::All).into());
     Ok(signature.to_hex().into())
 }
 
@@ -92,10 +91,6 @@ pub fn sign_script_hash(script_hash: JsValue, privkey: &PrivateKey) -> Result<St
     Ok(result.to_hex())
 }
 
-fn sign_hash(sig_hash: Hash, privkey: &[u8; 32]) -> Result<Vec<u8>> {
-    let kp = sahyadri_dilithium::generate_keypair_from_seed(privkey);
-    let sig = sahyadri_dilithium::sign_bytes(&sig_hash.as_bytes(), &kp)
-        .map_err(|e| Error::Custom(format!("Dilithium signing failed: {e}")))?;
-    let signature = std::iter::once(65u8).chain(sig.as_bytes().iter().cloned()).chain([SIG_HASH_ALL.to_u8()]).collect();
-    Ok(signature)
+fn sign_hash(_sig_hash: Hash, _privkey: &[u8; 32]) -> Result<Vec<u8>> {
+    Err(Error::Custom("Legacy Dilithium signing is removed; use SARAS-256-W16".to_string()))
 }

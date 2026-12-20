@@ -23,7 +23,6 @@ indexmap.workspace = true
 itertools.workspace = true
 sahyadri-addresses.workspace = true
 sahyadri-consensus-core.workspace = true
-sahyadri-dilithium.workspace = true
 sha2.workspace = true
 sahyadri-consensus-notify.workspace = true
 sahyadri-consensusmanager.workspace = true

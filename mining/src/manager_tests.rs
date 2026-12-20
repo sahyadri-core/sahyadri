@@ -1274,9 +1274,10 @@ mod tests {
     }
 
     fn get_miner_data(prefix: Prefix) -> MinerData {
-        let kp = sahyadri_dilithium::generate_keypair().unwrap();
-        let pk_hash = sha2::Sha256::digest(kp.public_key());
-        let address = Address::new(prefix, Version::PubKeyDilithium, &pk_hash[0..20]);
+        static CTR: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+        let id = CTR.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let addr_bytes = sha2::Sha256::digest(id.to_le_bytes());
+        let address = Address::new(prefix, Version::SignaturelessStark, &addr_bytes[0..32]);
         let script = pay_to_address_script(&address);
         MinerData::new(script, vec![])
     }

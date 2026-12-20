@@ -5,7 +5,6 @@
 use crate::imports::*;
 use crate::keypair::Keypair;
 use js_sys::{Array, Uint8Array};
-use sahyadri_dilithium::generate_keypair_from_seed;
 use sha2::{Digest, Sha256};
 
 /// Data structure that envelops a Private Key (32-byte seed for Dilithium key derivation).
@@ -58,16 +57,14 @@ impl PrivateKey {
 
     #[wasm_bindgen(js_name = toPublicKey)]
     pub fn to_public_key(&self) -> Result<PublicKey, JsError> {
-        let kp = generate_keypair_from_seed(&self.inner);
-        Ok(PublicKey::from(kp.public_key().to_vec()))
+        Ok(PublicKey::from(Sha256::digest(self.inner).to_vec()))
     }
 
     /// Get the [`Address`] derived from this PrivateKey's Dilithium public key.
     #[wasm_bindgen(js_name = toAddress)]
     pub fn to_address(&self, network: &NetworkTypeT) -> Result<Address> {
-        let kp = generate_keypair_from_seed(&self.inner);
-        let payload = &Sha256::digest(kp.public_key())[..20];
-        let address = Address::new(network.try_into()?, AddressVersion::PubKeyDilithium, payload);
+        let payload = Sha256::digest(self.inner);
+        let address = Address::new(network.try_into()?, AddressVersion::SignaturelessStark, &payload[..32]);
         Ok(address)
     }
 }

@@ -1,6 +1,5 @@
 [workspace]
 resolver = "2"
-exclude = ["vendor/sahyadri-binary-primitives"]
 members = [
     "components/proof_prover",
     "daemon",
@@ -29,12 +28,8 @@ members = [
     "crypto/addresses",
     "crypto/merkle",
     "crypto/smt",
-    "crypto/dilithium",
     "crypto/dhara",
     "crypto/saras",
-    "crates/sahyadri-fri-binius",
-    "crates/sahyadri-ivc-core",
-    "crates/sahyadri-ivc-prover",
     "notify",
     "indexes/core",
     "rpc/macros",
@@ -133,7 +128,6 @@ sahyadri-txscript = { version = "1.1.0", path = "crypto/txscript" }
 sahyadri-txscript-errors = { version = "1.1.0", path = "crypto/txscript/errors" }
 sahyadri-utils = { version = "1.1.0", path = "utils" }
 sahyadri-utils-tower = { version = "1.1.0", path = "utils/tower" }
-sahyadri-dilithium = { version = "1.1.0", path = "crypto/dilithium" }
 sahyadri-wallet = { version = "1.1.0", path = "wallet/native" }
 sahyadri-wallet-cli-wasm = { version = "1.1.0", path = "wallet/wasm" }
 sahyadri-wallet-keys = { version = "1.1.0", path = "wallet/keys" }
@@ -241,7 +235,6 @@ ripemd = { version = "0.1.3", default-features = false }
 rlimit = "0.10.1"
 rocksdb = "0.24.0"
 rv = "0.16.4"
-dilithium-rs = "0.2.0"
 separator = "0.4.1"
 seqlock = "0.2.0"
 serde = { version = "1.0.190", features = ["derive", "rc"] }
@@ -399,6 +392,3 @@ opt-level = 2
 [workspace.lints.clippy]
 empty_docs = "allow"
 uninlined_format_args = "allow"
-
-[patch.crates-io]
-p3-binary-field = { path = "vendor/sahyadri-binary-primitives/vendor/p3-binary-field" }

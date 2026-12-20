@@ -592,7 +592,7 @@ impl<S: DidStore + DidStoreReader> CrestOperations<S> {
         // Expected flow:
         // 1. Get public key bytes from request.public_key_hex
         // 2. Construct message: "DID_CREATE" + did + csm_address + timestamp
-        // 3. Call sahyadri_dilithium::verify(signature, message, pubkey)
+        // 3. Verify SARAS-256-W16 authorization witness
         // 4. Return Ok(()) if valid, Err if invalid
 
         // Placeholder: Assume valid for now

@@ -2379,30 +2379,6 @@ fn decode_stark_proof_bytes(proof_hex: &str) -> Option<Vec<u8>> {
     Some(out)
 }
 
-#[allow(dead_code)]
-fn did_sig_bytes(sig: &str) -> Option<Vec<u8>> {
-    let want = sahyadri_dilithium::SIG_SIZE;
-    let raw = sig.as_bytes();
-    if raw.len() == want {
-        return Some(raw.to_vec());
-    }
-    if raw.len() != want * 2 {
-        return None;
-    }
-    let nib = |c: u8| -> Option<u8> {
-        match c {
-            b'0'..=b'9' => Some(c - b'0'),
-            b'a'..=b'f' => Some(c - b'a' + 10),
-            b'A'..=b'F' => Some(c - b'A' + 10),
-            _ => None,
-        }
-    };
-    let mut out = Vec::with_capacity(want);
-    for pair in raw.chunks(2) {
-        out.push((nib(pair[0])? << 4) | nib(pair[1])?);
-    }
-    Some(out)
-}
 
 /// Escapes a string for embedding inside a JSON string literal.
 fn json_escape(s: &str) -> String {

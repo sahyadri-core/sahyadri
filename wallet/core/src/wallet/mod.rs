@@ -942,8 +942,8 @@ impl Wallet {
             .ok_or(Error::custom("Sectet key is required"))?;
 
         let public_key = {
-            let kp = sahyadri_dilithium::generate_keypair_from_seed(&secret_key.0);
-            sahyadri_wallet_keys::prelude::PublicKey::from(kp.public_key().to_vec())
+            use sahyadri_bip32::PrivateKey as _;
+            sahyadri_wallet_keys::prelude::PublicKey::from(secret_key.public_key().0.to_vec())
         };
         let prv_key_data_id = prv_key_data.id;
         let account: Arc<dyn Account> =
