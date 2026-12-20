@@ -73,12 +73,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "allocator-api2"
-version = "0.2.21"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "683d7910e743518b0e34f1186f92494becacb047c7b6bf616c96772180fef923"
-
-[[package]]
 name = "android-tzdata"
 version = "0.1.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1362,20 +1356,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "dilithium-rs"
-version = "0.2.0"
-dependencies = [
- "criterion",
- "getrandom 0.2.15",
- "rand 0.8.5",
- "serde",
- "sha2",
- "sha3",
- "subtle",
- "zeroize",
-]
-
-[[package]]
 name = "dirs"
 version = "5.0.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1617,12 +1597,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3f9eec918d3f24069decb9af1554cad7c880e2da24a9afd88aca000531ab82c1"
 
 [[package]]
-name = "foldhash"
-version = "0.2.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "77ce24cb58228fbb8aa041425bb1050850ac19177686ea6e0f41a70416f56fdb"
-
-[[package]]
 name = "form_urlencoded"
 version = "1.2.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1749,7 +1723,6 @@ dependencies = [
  "sahyadri-addresses",
  "sahyadri-consensus-core",
  "sahyadri-core",
- "sahyadri-dilithium",
  "sahyadri-grpc-client",
  "sahyadri-notify",
  "sahyadri-rpc-core",
@@ -1919,17 +1892,6 @@ name = "hashbrown"
 version = "0.15.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "9229cfe53dfd69f0609a49f65461bd93001ea1ef889cd5529dd176593f5338a1"
-
-[[package]]
-name = "hashbrown"
-version = "0.17.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "ed5909b6e89a2db4456e54cd5f673791d7eca6732202bbf2a9cc504fe2f9b84a"
-dependencies = [
- "allocator-api2",
- "equivalent",
- "foldhash",
-]
 
 [[package]]
 name = "heapless"
@@ -2376,15 +2338,6 @@ name = "itertools"
 version = "0.13.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "413ee7dfc52ee1a4949ceeb7dbc8a33f2d6c088194d9f922fb8318faf1f01186"
-dependencies = [
- "either",
-]
-
-[[package]]
-name = "itertools"
-version = "0.15.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "8b4baf93f58d4425749ca49a51c50ebab072c5df6994d08fed93541c331481dc"
 dependencies = [
  "either",
 ]
@@ -2970,7 +2923,7 @@ version = "0.4.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "35bd024e8b2ff75562e5f34e7f4905839deb4b22955ef5e73d2fea1b9813cb23"
 dependencies = [
- "num-bigint 0.4.6",
+ "num-bigint",
  "num-complex",
  "num-integer",
  "num-iter",
@@ -2983,16 +2936,6 @@ name = "num-bigint"
 version = "0.4.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "a5e44f723f1133c9deac646763579fdb3ac745e418f2a7af9cd0c431da1f20b9"
-dependencies = [
- "num-integer",
- "num-traits",
-]
-
-[[package]]
-name = "num-bigint"
-version = "0.5.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "93e7820bc0a80a0238e650327316f929ba18d5be054b647490a3a6a339f3e7c0"
 dependencies = [
  "num-integer",
  "num-traits",
@@ -3039,7 +2982,7 @@ version = "0.4.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f83d14da390562dca69fc84082e73e548e1ad308d24accdedd2720017cb37824"
 dependencies = [
- "num-bigint 0.4.6",
+ "num-bigint",
  "num-integer",
  "num-traits",
 ]
@@ -3148,265 +3091,6 @@ checksum = "5ffd2b0a5634335b135d5728d84c5e0fd726954b87111f7506a61c502280d982"
 dependencies = [
  "libc",
  "windows-sys 0.59.0",
-]
-
-[[package]]
-name = "p3-air"
-version = "0.8.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "be7a317aa82ba3d758229db6dd1e2baa75f9aa6f1179d98b3b1e0c2c6b930d59"
-dependencies = [
- "p3-field",
- "p3-matrix",
- "serde",
- "thiserror 2.0.18",
- "tracing",
-]
-
-[[package]]
-name = "p3-binary-field"
-version = "0.8.0"
-dependencies = [
- "num-bigint 0.5.1",
- "p3-challenger",
- "p3-field",
- "p3-maybe-rayon",
- "p3-symmetric",
- "rand 0.10.3",
- "serde",
- "tracing",
-]
-
-[[package]]
-name = "p3-bus"
-version = "0.8.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a0eb51f53a7148ab3f84f65121a7182202b8b9c7840733e77ddd1d65cf096cd2"
-dependencies = [
- "hashbrown 0.17.1",
- "num-bigint 0.5.1",
- "p3-air",
- "p3-challenger",
- "p3-field",
- "p3-lookup",
- "p3-multilinear-util",
- "p3-security",
- "p3-sumcheck",
- "p3-util",
- "serde",
- "thiserror 2.0.18",
-]
-
-[[package]]
-name = "p3-challenger"
-version = "0.8.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "92cccaed1c107ad279e76dfd10aa71cff1c1898eb282f406288ad556e65e5a8f"
-dependencies = [
- "p3-field",
- "p3-keccak",
- "p3-maybe-rayon",
- "p3-symmetric",
- "p3-util",
- "thiserror 2.0.18",
- "tracing",
-]
-
-[[package]]
-name = "p3-commit"
-version = "0.8.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "7e53fe56a74c49a5511a68d0953527b8efc7e68d729bf773be5d1f34998b81e7"
-dependencies = [
- "itertools 0.15.0",
- "p3-dft",
- "p3-field",
- "p3-matrix",
- "p3-util",
- "serde",
- "thiserror 2.0.18",
-]
-
-[[package]]
-name = "p3-dft"
-version = "0.8.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "03c2282e0a50da4b65c508fdcf4b12ce9db65aa0efa9b521a361b8565815d2b8"
-dependencies = [
- "itertools 0.15.0",
- "p3-field",
- "p3-matrix",
- "p3-maybe-rayon",
- "p3-util",
- "spin",
- "tracing",
-]
-
-[[package]]
-name = "p3-field"
-version = "0.8.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b7cc6ecaf9cd198bb7d3b07eedf0c1524ca8fff07cffe8928785e302f45156cf"
-dependencies = [
- "itertools 0.15.0",
- "num-bigint 0.5.1",
- "p3-maybe-rayon",
- "p3-util",
- "paste",
- "rand 0.10.3",
- "serde",
- "tracing",
-]
-
-[[package]]
-name = "p3-keccak"
-version = "0.8.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "649a30fbdf0592023f0964563afc118a22c09eb7c214f87f7fd6ea9080930748"
-dependencies = [
- "p3-symmetric",
- "p3-util",
- "tiny-keccak",
-]
-
-[[package]]
-name = "p3-lookup"
-version = "0.8.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "171ef0dbef4d758389569ab7a226236b8a4c529a0b19719ae15da878f7c06716"
-dependencies = [
- "hashbrown 0.17.1",
- "itertools 0.15.0",
- "num-bigint 0.5.1",
- "p3-air",
- "p3-field",
- "p3-matrix",
- "p3-maybe-rayon",
- "serde",
- "thiserror 2.0.18",
- "tracing",
-]
-
-[[package]]
-name = "p3-matrix"
-version = "0.8.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "35016a778f1da67e06a56b26320cdb72fd000045576a92bbf942289cb8be12bb"
-dependencies = [
- "itertools 0.15.0",
- "p3-field",
- "p3-maybe-rayon",
- "p3-util",
- "rand 0.10.3",
- "serde",
- "tracing",
-]
-
-[[package]]
-name = "p3-maybe-rayon"
-version = "0.8.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "fe1d83295d958b3d098e11b7868ac35c866c9c0432ce5266b90f7844dad513de"
-dependencies = [
- "rayon",
-]
-
-[[package]]
-name = "p3-multilinear-util"
-version = "0.8.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "63ae4486768daec9d5f1af277b3514d839409fb90887a617e4ba721e597a17df"
-dependencies = [
- "itertools 0.15.0",
- "p3-field",
- "p3-matrix",
- "p3-maybe-rayon",
- "p3-util",
- "rand 0.10.3",
- "serde",
-]
-
-[[package]]
-name = "p3-poseidon2b"
-version = "0.1.0"
-dependencies = [
- "p3-air",
- "p3-binary-field",
- "p3-field",
- "p3-matrix",
-]
-
-[[package]]
-name = "p3-security"
-version = "0.8.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "9c20542aa9e2a1249996d4cb0a461a236a58d2cf61fae712cec63c04b3765c03"
-dependencies = [
- "libm",
- "p3-air",
- "p3-commit",
- "p3-field",
- "serde",
- "thiserror 2.0.18",
-]
-
-[[package]]
-name = "p3-sumcheck"
-version = "0.8.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "afcc26cd496671e2d01c89d18a637bad0a4ef2e3b8e56f0b23cb34cf3e943c4b"
-dependencies = [
- "itertools 0.15.0",
- "p3-binary-field",
- "p3-challenger",
- "p3-commit",
- "p3-field",
- "p3-matrix",
- "p3-maybe-rayon",
- "p3-multilinear-util",
- "p3-security",
- "p3-util",
- "p3-zk-codes",
- "rand 0.10.3",
- "serde",
- "thiserror 2.0.18",
- "tracing",
-]
-
-[[package]]
-name = "p3-symmetric"
-version = "0.8.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "cb7b7cc37b4f9592c57bfceabc737de757267b23ae956b2e648d24461f93fb42"
-dependencies = [
- "itertools 0.15.0",
- "p3-field",
- "p3-util",
- "serde",
- "thiserror 2.0.18",
-]
-
-[[package]]
-name = "p3-util"
-version = "0.8.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b2deb6b0e30be32c696ab3cd443cc6f10b2ffce0faa31d37bd59e58789dd6df1"
-dependencies = [
- "p3-maybe-rayon",
- "serde",
-]
-
-[[package]]
-name = "p3-zk-codes"
-version = "0.8.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "7758e0589b60e7289fc1750e7ff444ac21201ae79e7143bc6dca64e29047a542"
-dependencies = [
- "p3-dft",
- "p3-field",
- "p3-matrix",
- "p3-util",
- "rand 0.10.3",
 ]
 
 [[package]]
@@ -4322,7 +4006,6 @@ dependencies = [
  "rand_core 0.6.4",
  "ripemd",
  "sahyadri-consensus-core",
- "sahyadri-dilithium",
  "sahyadri-utils",
  "serde",
  "sha2",
@@ -4426,7 +4109,6 @@ dependencies = [
  "sahyadri-core",
  "sahyadri-database",
  "sahyadri-dhara",
- "sahyadri-dilithium",
  "sahyadri-hashes",
  "sahyadri-math",
  "sahyadri-merkle",
@@ -4460,7 +4142,6 @@ dependencies = [
  "rand 0.8.5",
  "sahyadri-addresses",
  "sahyadri-consensus-core",
- "sahyadri-dilithium",
  "sahyadri-hashes",
  "sahyadri-math",
  "sahyadri-txscript",
@@ -4495,7 +4176,6 @@ dependencies = [
  "rand 0.8.5",
  "sahyadri-addresses",
  "sahyadri-core",
- "sahyadri-dilithium",
  "sahyadri-hashes",
  "sahyadri-math",
  "sahyadri-merkle",
@@ -4549,7 +4229,6 @@ dependencies = [
  "sahyadri-addresses",
  "sahyadri-consensus-client",
  "sahyadri-consensus-core",
- "sahyadri-dilithium",
  "sahyadri-hashes",
  "sahyadri-txscript",
  "sahyadri-utils",
@@ -4651,38 +4330,6 @@ dependencies = [
  "blake3",
  "rayon",
  "sha3",
-]
-
-[[package]]
-name = "sahyadri-dilithium"
-version = "1.1.0"
-dependencies = [
- "dilithium-rs",
- "hex",
- "num_cpus",
- "rayon",
- "serde",
- "sha2",
- "thiserror 1.0.64",
-]
-
-[[package]]
-name = "sahyadri-fri-binius"
-version = "0.1.0"
-dependencies = [
- "blake3",
- "p3-air",
- "p3-binary-field",
- "p3-bus",
- "p3-commit",
- "p3-field",
- "p3-matrix",
- "p3-maybe-rayon",
- "p3-poseidon2b",
- "p3-symmetric",
- "p3-util",
- "serde",
- "thiserror 1.0.64",
 ]
 
 [[package]]
@@ -4837,29 +4484,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "sahyadri-ivc-core"
-version = "0.1.0"
-dependencies = [
- "blake3",
- "p3-binary-field",
- "p3-field",
- "sahyadri-fri-binius",
- "serde",
- "thiserror 1.0.64",
-]
-
-[[package]]
-name = "sahyadri-ivc-prover"
-version = "0.1.0"
-dependencies = [
- "p3-binary-field",
- "p3-field",
- "sahyadri-fri-binius",
- "sahyadri-ivc-core",
- "thiserror 1.0.64",
-]
-
-[[package]]
 name = "sahyadri-math"
 version = "1.1.0"
 dependencies = [
@@ -4918,7 +4542,6 @@ dependencies = [
  "sahyadri-consensus-core",
  "sahyadri-consensusmanager",
  "sahyadri-core",
- "sahyadri-dilithium",
  "sahyadri-hashes",
  "sahyadri-mining-errors",
  "sahyadri-muhash",
@@ -5177,7 +4800,6 @@ dependencies = [
  "sahyadri-consensus-notify",
  "sahyadri-consensusmanager",
  "sahyadri-core",
- "sahyadri-dilithium",
  "sahyadri-hashes",
  "sahyadri-index-core",
  "sahyadri-math",
@@ -5231,7 +4853,7 @@ dependencies = [
  "faster-hex 0.1.1",
  "futures-util",
  "hex",
- "num-bigint 0.4.6",
+ "num-bigint",
  "num-traits",
  "once_cell",
  "parking_lot",
@@ -5294,7 +4916,6 @@ dependencies = [
  "sahyadri-consensusmanager",
  "sahyadri-core",
  "sahyadri-database",
- "sahyadri-dilithium",
  "sahyadri-grpc-client",
  "sahyadri-grpc-core",
  "sahyadri-grpc-server",
@@ -5337,7 +4958,6 @@ dependencies = [
  "rand 0.8.5",
  "sahyadri-addresses",
  "sahyadri-consensus-core",
- "sahyadri-dilithium",
  "sahyadri-hashes",
  "sahyadri-txscript-errors",
  "sahyadri-utils",
@@ -5357,7 +4977,6 @@ dependencies = [
 name = "sahyadri-txscript-errors"
 version = "1.1.0"
 dependencies = [
- "sahyadri-dilithium",
  "thiserror 1.0.64",
 ]
 
@@ -5484,7 +5103,6 @@ dependencies = [
  "sahyadri-consensus-core",
  "sahyadri-consensus-wasm",
  "sahyadri-core",
- "sahyadri-dilithium",
  "sahyadri-hashes",
  "sahyadri-metrics-core",
  "sahyadri-notify",
@@ -5540,7 +5158,6 @@ dependencies = [
  "sahyadri-addresses",
  "sahyadri-bip32",
  "sahyadri-consensus-core",
- "sahyadri-dilithium",
  "sahyadri-txscript",
  "sahyadri-txscript-errors",
  "sahyadri-utils",
@@ -6198,15 +5815,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "spin"
-version = "0.12.3"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "0134f9043ed38b087ac4f7d4af44c79e2c9e5094421fe3164f435ce585953b10"
-dependencies = [
- "lock_api",
-]
-
-[[package]]
 name = "stable_deref_trait"
 version = "1.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -6466,15 +6074,6 @@ checksum = "c431b87111666e491a90baa837f914fb45cd5dc3c268591b0220ff5057f2085f"
 dependencies = [
  "num-conv",
  "time-core",
-]
-
-[[package]]
-name = "tiny-keccak"
-version = "2.0.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "2c9d3793400a45f954c52e73d068316d76b6f4e36977e3fcebb13a2721e80237"
-dependencies = [
- "crunchy",
 ]
 
 [[package]]
@@ -7947,7 +7546,6 @@ dependencies = [
  "sahyadri-consensus-notify",
  "sahyadri-core",
  "sahyadri-database",
- "sahyadri-dilithium",
  "sahyadri-hashes",
  "sahyadri-perf-monitor",
  "sahyadri-testing-integration",

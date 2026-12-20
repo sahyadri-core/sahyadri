@@ -26,9 +26,6 @@ pub enum Error {
     InvalidRegistryRef(String),
 
     #[error(transparent)]
-    Dilithium(#[from] sahyadri_dilithium::DilithiumError),
-
-    #[error(transparent)]
     Sign(#[from] sahyadri_consensus_core::sign::Error),
 
     #[error(transparent)]

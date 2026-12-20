@@ -23,7 +23,6 @@ pbkdf2.workspace = true
 rand_core.workspace = true
 rand.workspace = true
 ripemd.workspace = true
-sahyadri-dilithium.workspace = true
 serde.workspace = true
 sha2.workspace = true
 subtle.workspace = true

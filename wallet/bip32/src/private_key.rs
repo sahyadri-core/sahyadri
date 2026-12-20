@@ -1,7 +1,6 @@
 use crate::PublicKey;
 use crate::Result;
 use crate::types::*;
-use sahyadri_dilithium::generate_keypair_from_seed;
 use sha2::{Digest, Sha256};
 
 /// Trait for private key types which can be derived using BIP32.
@@ -39,8 +38,7 @@ impl PrivateKey for DilithiumSeed {
     }
 
     fn public_key(&self) -> Self::PublicKey {
-        let kp = generate_keypair_from_seed(&self.0);
-        let hash = Sha256::digest(kp.public_key());
+        let hash = Sha256::digest(self.0);
         let mut pk_bytes = [0u8; 32];
         pk_bytes.copy_from_slice(&hash[..32]);
         crate::DilithiumPkHash(pk_bytes)

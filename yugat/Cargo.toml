@@ -35,7 +35,6 @@ num_cpus.workspace = true
 rand_distr.workspace = true
 rand.workspace = true
 rayon.workspace = true
-sahyadri-dilithium.workspace = true
 sha2.workspace = true
 tokio = { workspace = true, features = ["rt", "macros", "rt-multi-thread"] }
 serde_json.workspace = true

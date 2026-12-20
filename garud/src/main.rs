@@ -16,7 +16,6 @@ use sahyadri_consensus_core::{
     tx::{MutableTransaction, RegistryRef, RegistryUnit, Transaction, TransactionInput, TransactionOutput},
 };
 use sahyadri_core::{info, sahyadrid_env::version, time::unix_now, warn};
-use sahyadri_dilithium::{DilithiumKeyPair, generate_keypair, generate_keypair_from_seed};
 use sahyadri_grpc_client::{ClientPool, GrpcClient};
 use sahyadri_notify::subscription::context::SubscriptionContext;
 use sahyadri_rpc_core::{RpcRegistryUnit, api::rpc::RpcApi, notify::mode::NotificationMode};
@@ -27,7 +26,7 @@ use tokio::time::{Instant, MissedTickBehavior, interval};
 const DEFAULT_SEND_AMOUNT: u64 = 10 * KANA_PER_SAHYADRI;
 const FEE_RATE: u64 = 10;
 const MILLIS_PER_TICK: u64 = 10;
-const ADDRESS_VERSION: Version = Version::PubKeyDilithium;
+const ADDRESS_VERSION: Version = Version::SignaturelessStark;
 
 struct Stats {
     num_txs: usize,
@@ -198,23 +197,24 @@ async fn main() {
 
     let mut pending: HashMap<RegistryRef, Instant> = HashMap::new();
 
-    let dilithium_keypair = if let Some(private_key_hex) = args.private_key {
+    let key_seed: [u8; 32] = if let Some(private_key_hex) = args.private_key {
         let mut seed = [0u8; 32];
         faster_hex::hex_decode(private_key_hex.as_bytes(), &mut seed).unwrap();
-        generate_keypair_from_seed(&seed)
+        seed
     } else {
-        let kp = generate_keypair().expect("Failed to generate Dilithium keypair");
-        let pk_hash = Sha256::digest(kp.public_key());
-        let sahyadri_addr = Address::new(address_prefix, ADDRESS_VERSION, &pk_hash[0..20]);
+        let mut seed = [0u8; 32];
+        rand::thread_rng().fill_bytes(&mut seed);
+        let pk_hash = Sha256::digest(seed);
+        let sahyadri_addr = Address::new(address_prefix, ADDRESS_VERSION, &pk_hash[0..32]);
         info!(
-            "Generated Dilithium keypair and address {}. Send some funds to this address and rerun garud with `--private-key <seed-hex>`",
+            "Generated seed and address {}. Send some funds to this address and rerun garud with `--private-key <seed-hex>`",
             String::from(&sahyadri_addr),
         );
         return;
     };
 
-    let pk_hash = Sha256::digest(dilithium_keypair.public_key());
-    let sahyadri_addr = Address::new(address_prefix, ADDRESS_VERSION, &pk_hash[0..20]);
+    let pk_hash = Sha256::digest(key_seed);
+    let sahyadri_addr = Address::new(address_prefix, ADDRESS_VERSION, &pk_hash[0..32]);
 
     let sahyadri_to_addr =
         args.addr.as_ref().map_or_else(|| sahyadri_addr.clone(), |addr_str| Address::try_from(addr_str.clone()).unwrap());
@@ -231,7 +231,7 @@ async fn main() {
         \tpubkey: {}\n\
         \tfrom address: {}",
         args.network,
-        sahyadri_dilithium::pubkey_to_hex(&dilithium_keypair),
+        faster_hex::hex_string(&pk_hash),
         String::from(&sahyadri_addr)
     );
     if args.addr.is_some() {
@@ -349,7 +349,7 @@ async fn main() {
             sahyadri_to_addr.clone(),
             &mut registry_units,
             &mut pending,
-            dilithium_keypair.clone(),
+            key_seed,
             stats.clone(),
             maximize_inputs,
             &mut next_available_registry_unit_index,
@@ -464,7 +464,7 @@ async fn maybe_send_tx(
     sahyadri_addr: Address,
     registry_units: &mut [(RegistryRef, RegistryUnit)],
     pending: &mut HashMap<RegistryRef, Instant>,
-    dilithium_keypair: DilithiumKeyPair,
+    key_seed: [u8; 32],
     stats: Arc<Mutex<Stats>>,
     maximize_inputs: bool,
     next_available_registry_unit_index: &mut usize,
@@ -510,7 +510,7 @@ async fn maybe_send_tx(
         .map(|registry_unit_option| {
             if let Some((selected_registry_units, selected_amount)) = registry_unit_option {
                 let tx = generate_tx(
-                    dilithium_keypair.clone(),
+                    key_seed,
                     &selected_registry_units,
                     selected_amount,
                     num_outs,
@@ -560,7 +560,7 @@ fn estimated_mass(num_registry_units: usize, num_outs: u64) -> u64 {
 }
 
 fn generate_tx(
-    dilithium_keypair: DilithiumKeyPair,
+    key_seed: [u8; 32],
     registry_units: &[(RegistryRef, RegistryUnit)],
     send_amount: u64,
     num_outs: u64,
@@ -581,7 +581,7 @@ fn generate_tx(
     let unsigned_tx = Transaction::new_non_finalized(TX_VERSION, inputs, outputs, 0, SUBNETWORK_ID_NATIVE, 0, data);
     let signed_tx = sign(
         MutableTransaction::with_entries(unsigned_tx, registry_units.iter().map(|(_, entry)| entry.clone()).collect_vec()),
-        &dilithium_keypair,
+        &key_seed,
     );
     signed_tx.tx
 }

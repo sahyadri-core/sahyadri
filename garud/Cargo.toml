@@ -18,7 +18,6 @@ sahyadri-notify.workspace = true
 sahyadri-rpc-core.workspace = true
 sahyadri-txscript.workspace = true
 sahyadri-utils.workspace = true
-sahyadri-dilithium.workspace = true
 sha2.workspace = true
 async-channel.workspace = true
 clap.workspace = true

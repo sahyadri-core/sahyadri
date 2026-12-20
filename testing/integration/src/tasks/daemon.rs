@@ -7,7 +7,6 @@ use clap::Parser;
 use sahyadri_addresses::Address;
 use sahyadri_consensus_core::network::NetworkType;
 use sahyadri_core::{trace, warn};
-use sahyadri_dilithium;
 use sahyadri_utils::{fd_budget, triggers::SingleTrigger};
 use sahyadrid_lib::args::Args;
 use sha2::Digest;
@@ -100,11 +99,10 @@ impl DaemonArgs {
     pub fn prealloc_address(&self) -> Address {
         let mut seed = [0u8; 32];
         faster_hex::hex_decode(self.private_key.as_bytes(), &mut seed).unwrap();
-        let kp = sahyadri_dilithium::generate_keypair_from_seed(&seed);
         Address::new(
             NetworkType::Simnet.into(),
-            sahyadri_addresses::Version::PubKeyDilithium,
-            &sha2::Sha256::digest(kp.public_key())[0..20],
+            sahyadri_addresses::Version::SignaturelessStark,
+            &sha2::Sha256::digest(seed)[0..32],
         )
     }
 

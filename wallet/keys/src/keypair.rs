@@ -1,58 +1,54 @@
 //!
 //! [`keypair`](mod@self) module encapsulates [`Keypair`] and [`PrivateKey`].
-//! The [`Keypair`] provides access to the secret and public keys (Dilithium3).
 //!
 
 use crate::imports::*;
-use sahyadri_dilithium::{DilithiumKeyPair, generate_keypair, generate_keypair_from_seed};
 use sha2::{Digest, Sha256};
 
-/// Data structure that contains a Dilithium keypair.
+/// Seed-backed key container (legacy Dilithium removed; use SARAS-256-W16 for signing).
 /// @category Wallet SDK
 #[derive(Clone, CastFromJs)]
 #[wasm_bindgen(inspectable)]
 pub struct Keypair {
-    inner: DilithiumKeyPair,
+    seed: [u8; 32],
 }
 
 #[wasm_bindgen]
 impl Keypair {
-    fn new(inner: DilithiumKeyPair) -> Self {
-        Self { inner }
+    fn new(seed: [u8; 32]) -> Self {
+        Self { seed }
     }
 
-    /// Get the [`PublicKey`] of this [`Keypair`].
+    /// Get the derived 32-byte commitment of this [`Keypair`].
     #[wasm_bindgen(getter = publicKey)]
     pub fn get_public_key(&self) -> String {
-        self.inner.public_key().to_vec().to_hex()
+        Sha256::digest(self.seed).to_vec().to_hex()
     }
 
     /// Get the [`PrivateKey`] seed of this [`Keypair`].
     #[wasm_bindgen(getter = privateKey)]
     pub fn get_private_key(&self) -> String {
-        self.inner.private_key()[..32].to_vec().to_hex()
+        self.seed.to_vec().to_hex()
     }
 
-    /// Get the [`Address`] of this Keypair's Dilithium public key.
+    /// Get the [`Address`] of this [`Keypair`].
     #[wasm_bindgen(js_name = toAddress)]
     pub fn to_address(&self, network: &NetworkTypeT) -> Result<Address> {
-        let payload = &Sha256::digest(self.inner.public_key())[..20];
-        let address = Address::new(network.try_into()?, AddressVersion::PubKeyDilithium, payload);
+        let payload = Sha256::digest(self.seed);
+        let address = Address::new(network.try_into()?, AddressVersion::SignaturelessStark, &payload[..32]);
         Ok(address)
     }
 
-    /// Create a new random [`Keypair`].
+    /// Legacy Dilithium keypair generation has been removed.
     #[wasm_bindgen]
     pub fn random() -> Result<Keypair, JsError> {
-        let kp = generate_keypair().map_err(|e| JsError::new(&e.to_string()))?;
-        Ok(Keypair::new(kp))
+        Err(JsError::new("Legacy Dilithium keypair generation is removed; use SARAS-256-W16"))
     }
 
     /// Create a new [`Keypair`] from a [`PrivateKey`] seed.
     #[wasm_bindgen(js_name = "fromPrivateKey")]
     pub fn from_private_key(secret_key: &PrivateKey) -> Result<Keypair, JsError> {
-        let kp = generate_keypair_from_seed(secret_key.seed_bytes());
-        Ok(Keypair::new(kp))
+        Ok(Keypair::new(*secret_key.seed_bytes()))
     }
 }
 

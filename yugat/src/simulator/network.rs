@@ -1,3 +1,4 @@
+use sha2::Digest;
 use async_channel::unbounded;
 use sahyadri_consensus_core::mining_rules::MiningRules;
 use sahyadri_consensus_notify::root::ConsensusNotificationRoot;
@@ -88,7 +89,7 @@ impl SahyadriNetworkSimulator {
                 Arc::new(MiningRules::default()),
             ));
             let handles = consensus.run_processors();
-            let kp = sahyadri_dilithium::generate_keypair().unwrap();
+            let kp: [u8; 32] = sha2::Sha256::digest(i.to_le_bytes()).into();
             let miner_process = Box::new(Miner::new(
                 i,
                 self.bps,

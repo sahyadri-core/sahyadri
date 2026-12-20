@@ -38,11 +38,12 @@ impl MinerGroupTask {
         let submitter = BlockSubmitterTask::build(client_manager.clone(), submitter_pool_size, stopper).await;
 
         // Mining key and address
-        let kp = sahyadri_dilithium::generate_keypair().expect("generate dilithium keypair");
+        let mut pay_seed = [0u8; 32];
+        rand::RngCore::fill_bytes(&mut rand::thread_rng(), &mut pay_seed);
         let pay_address = Address::new(
             network.network_type().into(),
-            sahyadri_addresses::Version::PubKeyDilithium,
-            &sha2::Sha256::digest(kp.public_key())[0..20],
+            sahyadri_addresses::Version::SignaturelessStark,
+            &sha2::Sha256::digest(pay_seed)[0..32],
         );
         debug!("Generated address {}", pay_address);
 

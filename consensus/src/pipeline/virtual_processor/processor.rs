@@ -59,21 +59,10 @@ use crate::{
 };
 use sahyadri_addresses::Prefix;
 use sahyadri_consensus_core::{blockhash::ORIGIN, network::NetworkType};
-use sahyadri_dilithium::SIG_SIZE;
 // ═══════════════════════════════════════════════════════
 // PARALLEL VERIFICATION (Rayon + AVX2 for High TPS)
 // ═══════════════════════════════════════════════════════
-use num_cpus;
-use std::sync::LazyLock;
 
-/// Global thread pool for parallel Dilithium3 signature verification
-static VERIFY_POOL: LazyLock<rayon::ThreadPool> = LazyLock::new(|| {
-    rayon::ThreadPoolBuilder::new()
-        .num_threads((num_cpus::get() - 1).max(1))
-        .thread_name(|idx| format!("sahyadri-sigverify-{idx}"))
-        .build()
-        .expect("Failed to create Sahyadri verification thread pool")
-});
 use sahyadri_consensus_core::{
     ChainPath,
     acceptance_data::AcceptanceData,
@@ -98,7 +87,6 @@ use sahyadri_consensus_notify::{
 use sahyadri_consensusmanager::SessionLock;
 use sahyadri_core::{info, time::unix_now, trace};
 use sahyadri_database::prelude::{StoreResultExt, StoreResultUnitExt};
-use sahyadri_dilithium::{DilithiumKeyPair, DilithiumSignature, SAHYADRI_MODE};
 
 // 32-byte (64 hex chars) signatureless Poseidon2 treasury address payload (csm1s22yj9pjl0wzkfhhs0e9wtasp0zlxljq9wwgjx2ldzg4v0zdv2xjkyahwq5g0)
 pub(super) const SAHYADRI_TREASURY_PUBKEY_HEX: &str = "94491432fbdc2b26f783f2572fb00bc5f37e402b9c89195f6891563c4d628d2b";
@@ -2075,21 +2063,8 @@ pub fn dhara_pose_last_receipt(
                     let did_ops: Vec<_> = txs
                         .iter()
                         .skip(1)
-                        .filter_map(|tx| crate::pipeline::virtual_processor::did_changes::parse_did_op(&tx.payload, SIG_SIZE))
+                        .filter_map(|tx| crate::pipeline::virtual_processor::did_changes::parse_did_op(&tx.payload))
                         .collect();
-
-                    // Dilithium verify closure
-                    let did_verify = |pk: &[u8], sig: &[u8], msg: &[u8]| -> bool {
-                        log::debug!("DID_DBG verify: pk_len={} sig_len={} msg_len={}", pk.len(), sig.len(), msg.len());
-                        if sig.len() != SIG_SIZE {
-                            log::debug!("DID_DBG verify: sig_len mismatch: {} != {}", sig.len(), SIG_SIZE);
-                            return false;
-                        }
-                        let s = DilithiumSignature::from_slice(sig);
-                        let result = VERIFY_POOL.install(|| DilithiumKeyPair::verify(pk, &s, msg, b"", SAHYADRI_MODE));
-                        log::debug!("DID_DBG verify result: {}", result);
-                        result
-                    };
 
                     match crate::pipeline::virtual_processor::account_changes::compute_block_account_changes_with_saras_flash_context(
                         parent_root,
@@ -2112,7 +2087,6 @@ pub fn dhara_pose_last_receipt(
                                 &did_ops,
                                 daa,
                                 self.network_prefix,
-                                &did_verify,
                             ) {
                                 Ok((final_root, did_docs)) => {
                                     // Defence in depth: the commit replay must reproduce the exact
@@ -3123,17 +3097,8 @@ pub fn dhara_pose_last_receipt(
         let template_did_ops: Vec<_> = txs
             .iter()
             .skip(1)
-            .filter_map(|tx| crate::pipeline::virtual_processor::did_changes::parse_did_op(&tx.payload, SIG_SIZE))
+            .filter_map(|tx| crate::pipeline::virtual_processor::did_changes::parse_did_op(&tx.payload))
             .collect();
-
-        // Dilithium verify closure (for DID ops)
-        let template_did_verify = |pk: &[u8], sig: &[u8], msg: &[u8]| -> bool {
-            if sig.len() != SIG_SIZE {
-                return false;
-            }
-            let s = DilithiumSignature::from_slice(sig);
-            VERIFY_POOL.install(|| DilithiumKeyPair::verify(pk, &s, msg, b"", SAHYADRI_MODE))
-        };
 
         // Apply DID ops on top of accounts root
         let account_commitment_h256 = match crate::pipeline::virtual_processor::did_changes::compute_block_did_changes(
@@ -3145,7 +3110,6 @@ pub fn dhara_pose_last_receipt(
             &template_did_ops,
             virtual_state.daa_score,
             self.network_prefix,
-            &template_did_verify,
         ) {
             Ok((final_root, _did_docs)) => {
                 // Build path = in-memory only — persist to mem pool

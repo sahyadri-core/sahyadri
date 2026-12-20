@@ -185,11 +185,10 @@ async fn registry_changed_subscriptions_client(address_cycle_seconds: u64, addre
     let mut seed = [0u8; 32];
     rand::thread_rng().fill_bytes(&mut seed);
     let seed_hex: String = seed.iter().map(|b| format!("{:02x}", b)).collect();
-    let prealloc_kp = sahyadri_dilithium::generate_keypair_from_seed(&seed);
     let prealloc_address = Address::new(
         NetworkType::Simnet.into(),
-        sahyadri_addresses::Version::PubKeyDilithium,
-        &sha2::Sha256::digest(prealloc_kp.public_key())[..20],
+        sahyadri_addresses::Version::SignaturelessStark,
+        &sha2::Sha256::digest(seed)[..32],
     );
     let spk = pay_to_address_script(&prealloc_address);
 

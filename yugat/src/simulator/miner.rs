@@ -51,7 +51,7 @@ pub struct Miner {
 
     // Miner data
     miner_data: MinerData,
-    _keypair: sahyadri_dilithium::DilithiumKeyPair,
+    _keypair: [u8; 32],
 
     /// Script public keys this miner controls. Populated from coinbase
     /// outputs seen in processed blocks. In the account model there is no
@@ -82,14 +82,14 @@ impl Miner {
         id: u64,
         bps: f64,
         hashrate: f64,
-        keypair: sahyadri_dilithium::DilithiumKeyPair,
+        keypair: [u8; 32],
         consensus: Arc<Consensus>,
         params: &Params,
         target_txs_per_block: u64,
         target_blocks: Option<u64>,
         long_payload: bool,
     ) -> Self {
-        let pk_hash = sha2::Sha256::digest(keypair.public_key());
+        let pk_hash = sha2::Sha256::digest(keypair);
         let script_pub_key_script =
             std::iter::once(0x14u8).chain(pk_hash[0..20].iter().copied()).chain(std::iter::once(0xac)).collect_vec();
         let script_pub_key_script_vec = ScriptVec::from_slice(&script_pub_key_script);

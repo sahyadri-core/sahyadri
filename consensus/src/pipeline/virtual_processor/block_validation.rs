@@ -213,17 +213,8 @@ impl VirtualStateProcessor {
         let did_ops: Vec<_> = txs_for_effects
             .iter()
             .skip(1)
-            .filter_map(|tx| crate::pipeline::virtual_processor::did_changes::parse_did_op(&tx.payload, sahyadri_dilithium::SIG_SIZE))
+            .filter_map(|tx| crate::pipeline::virtual_processor::did_changes::parse_did_op(&tx.payload))
             .collect();
-
-        // Dilithium verify closure
-        let did_verify = |pk: &[u8], sig: &[u8], msg: &[u8]| -> bool {
-            if sig.len() != sahyadri_dilithium::SIG_SIZE {
-                return false;
-            }
-            let s = sahyadri_dilithium::DilithiumSignature::from_slice(sig);
-            sahyadri_dilithium::DilithiumKeyPair::verify(pk, &s, msg, b"", sahyadri_dilithium::SAHYADRI_MODE)
-        };
 
         let (accounts_root, mut changes) =
             crate::pipeline::virtual_processor::account_changes::compute_block_account_changes_with_saras_flash_context(
@@ -251,7 +242,6 @@ impl VirtualStateProcessor {
             &did_ops,
             header.daa_score,
             self.network_prefix,
-            &did_verify,
         )
         .map_err(|e| {
             log::error!("SAHYADRI: DID compute failed during verify: {:?}", e);

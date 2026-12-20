@@ -14,6 +14,7 @@ use std::{
 pub struct Cache<TKey: Clone + std::hash::Hash + Eq + Send + Sync, TData: Clone + Send + Sync, S = RandomState> {
     // We use IndexMap and not HashMap, because it makes it cheaper to remove a random element when the cache is full.
     map: Arc<RwLock<IndexMap<TKey, TData, S>>>,
+    #[allow(dead_code)]
     size: usize,
     counters: Arc<TxScriptCacheCounters>,
 }
@@ -41,6 +42,7 @@ impl<TKey: Clone + std::hash::Hash + Eq + Send + Sync, TData: Clone + Send + Syn
         })
     }
 
+    #[allow(dead_code)]
     pub(crate) fn insert(&self, key: TKey, data: TData) {
         if self.size == 0 {
             return;

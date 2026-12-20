@@ -27,7 +27,7 @@ If you discover a security vulnerability in Sahyadri, please report it responsib
 ## Scope
 
 - Consensus bugs (double-spend, chain reorg attacks)
-- Cryptographic weaknesses (Dilithium3, MemoryLoop PoW)
+- Cryptographic weaknesses (SARAS-256-W16, DHARA Module-SIS IVC, SahyadriX MemoryLoop PoW)
 - Network layer attacks (P2P, RPC)
 - Account model exploits (nonce replay, balance overflow)
 - DID/VC system vulnerabilities

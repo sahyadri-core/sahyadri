@@ -19,7 +19,7 @@ This repository contains the full-node software, designed for maximum throughput
 - **State Proofs** — Inclusion and exclusion proofs against the committed root, verifiable in under 1 ms
 - **Recursive Proof Aggregation** — N transaction STARK proofs → 1 constant-size root proof (631 KB at N=2, 735 KB at N=8), verifiable in 35 ms
 - **SyncWave Bootstrap** — Fresh nodes catch up to the network in seconds, not hours
-- **Quantum Ready** — ML-DSA-65 (Dilithium3) signatures + BLAKE3 + Poseidon2 PoW + Goldilocks/Poseidon2 STARKs
+- **Post-Quantum** — SARAS-256-W16 signatureless hash-evolving authorization + DHARA Proof of Folding (Module-SIS IVC) + SahyadriX PoW
 - **Sovereign Supply** — 21,000,000 CSM hard cap, no premine, fair launch
 
 ## The Genesis Phase
@@ -207,7 +207,7 @@ Every block's transaction proofs are recursively aggregated into a single root S
 - P2P broadcast — event-driven, no polling
 - 4/4 propagations confirmed on a 2-node testnet
 
-**Post-quantum:** Goldilocks field + Poseidon2 W8 hashing + Dilithium3 signatures.
+**Post-quantum:** SARAS-256-W16 (tweaked SHAKE256) + DHARA Proof of Folding (Goldilocks Module-SIS) + Poseidon2-W8 SMT.
 
 Full documentation: [docs.sahyadri.io/proof-aggregation](https://docs.sahyadri.io/proof-aggregation)
 
