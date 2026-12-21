@@ -79,7 +79,7 @@ if [ "$INSECURE" = "1" ] || [ "$INSECURE" = "true" ]; then
 fi
 
 # NOTE: --enable-unsynced-mining REMOVED pending audit P1 ().
-# Flash (--enable-flash-tx) uses canonical SARAS authorization
+# Flash (--enable-saras-tx) uses canonical SARAS authorization
 # into BOTH verify_block_state and commit_virtual_state, so committed
 # roots and live state stay in sync across all flash outcomes.
 
@@ -105,7 +105,7 @@ exec "$NODE_BIN" \
  --appdir "$APPDIR" \
  "${SYNC_FLAGS[@]}" \
  "${RPC_FLAGS[@]}" \
- --enable-flash-tx \
+ --enable-saras-tx \
  --nodnsseed \
  --disable-upnp \
  --rpclisten-borsh=127.0.0.1:27110 \
