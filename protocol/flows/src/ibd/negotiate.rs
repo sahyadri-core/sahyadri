@@ -52,6 +52,7 @@ impl IbdFlow {
         let mut negotiation_restart_counter = 0;
         let mut negotiation_zoom_counts = 0;
         let mut initial_locator_len = locator_hashes.len();
+        let local_pruning_point = consensus.async_pruning_point().await;
         loop {
             let mut lowest_unknown_syncer_chain_hash: Option<Hash> = None;
             let mut current_highest_known_syncer_chain_hash: Option<Hash> = None;
@@ -63,6 +64,13 @@ impl IbdFlow {
                     }
                     Some(BlockStatus::StatusInvalid) => {
                         return Err(ProtocolError::OtherOwned(format!("sent invalid chain block {}", syncer_chain_hash)));
+                    }
+                    Some(BlockStatus::StatusHeaderOnly)
+                        if syncer_chain_hash != local_pruning_point
+                            && consensus.async_is_chain_ancestor_of(local_pruning_point, syncer_chain_hash).await.is_err() =>
+                    {
+                        // Pre-staged SyncWave checkpoint header is not yet in the local reachability tree.
+                        lowest_unknown_syncer_chain_hash = Some(syncer_chain_hash);
                     }
                     Some(_) => {
                         current_highest_known_syncer_chain_hash = Some(syncer_chain_hash);

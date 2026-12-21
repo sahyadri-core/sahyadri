@@ -802,6 +802,28 @@ impl ConsensusApi for Consensus {
             None
         };
 
+        // 3b. Seed pruning_samples_store for the checkpoint block so Ashwa
+        //     pruning-point calculations on top of the checkpoint never fail
+        //     with KeyNotFound (the checkpoint body itself is not replayed).
+        let checkpoint_pruning_sample = if checkpoint_header.pruning_point != sahyadri_consensus_core::blockhash::ORIGIN
+            && checkpoint_header.pruning_point != Hash::default()
+            && <_ as crate::model::stores::ashwa_metrics::AshwaMetricsStoreReader>::has(&*self.storage.ashwa_metrics_store, checkpoint_header.pruning_point).unwrap_or(false)
+        {
+            checkpoint_header.pruning_point
+        } else {
+            self.config.params.genesis.hash
+        };
+        match self.storage.pruning_samples_store.insert_batch(
+            &mut batch,
+            block_hash,
+            checkpoint_pruning_sample,
+        ) {
+            Ok(()) | Err(sahyadri_database::prelude::StoreError::KeyAlreadyExists(_)) => {}
+            Err(error) => {
+                return Err(SyncWaveError::Store(format!("stage checkpoint pruning sample: {error:?}")));
+            }
+        }
+
         // 4. Activate the trust marker in the SAME batch as the header
         //    and parent anchor. A crash cannot expose a marker without them.
         let checkpoint = crate::model::stores::sync_wave_checkpoint::SyncWaveCheckpoint { block_hash, account_root, block_height };
@@ -1418,7 +1440,10 @@ impl ConsensusApi for Consensus {
         let _guard = self.pruning_lock.blocking_read();
         self.validate_block_exists(low)?;
         self.validate_block_exists(high)?;
-        Ok(self.services.reachability_service.is_chain_ancestor_of(low, high))
+        self.services
+            .reachability_service
+            .try_is_chain_ancestor_of(low, high)
+            .map_err(|e| ConsensusError::GeneralOwned(format!("reachability query failed for ({low}, {high}): {e}")))
     }
 
     // max_blocks has to be greater than the merge set size limit

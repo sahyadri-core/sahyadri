@@ -1,3 +1,4 @@
+use crate::model::stores::reachability::ReachabilityStoreReader;
 use crate::processes::ashwa::daa::{AshwaDaaCandidate, AshwaDaaEngine, AshwaDaaParams, AshwaDifficultyParams};
 use crate::{
     consensus::{
@@ -318,6 +319,10 @@ impl HeaderProcessor {
 
         match status_option {
             Some(StatusInvalid) => return Err(RuleError::KnownInvalid),
+            Some(StatusHeaderOnly) if !self.reachability_store.read().has(header.hash).unwrap() => {
+                // Pre-staged SyncWave checkpoint header not yet in reachability tree:
+                // continue through full header validation & commit to populate reachability/Ashwa stores.
+            }
             Some(status) => return Ok(status),
             None => {}
         }
@@ -508,13 +513,56 @@ impl HeaderProcessor {
             // competing parent past. Its exact chain parent is that parent,
             // and its canonical mergeset is empty.
             let direct_parents = ctx.header.direct_parents();
+            let candidate_exists =
+                <_ as crate::processes::ashwa::relations_loader::DagParentReader>::has(&original_parents, ctx.hash)
+                    .map_err(|error| RuleError::AshwaConsensusFailed(format!("candidate DAG membership lookup: {error:?}")))?;
+            let is_prestaged_sync_wave = candidate_exists
+                && !self
+                    .reachability_store
+                    .read()
+                    .has(ctx.hash)
+                    .map_err(|error| RuleError::AshwaConsensusFailed(format!("candidate reachability lookup: {error:?}")))?;
 
-            if ctx.hash != self.genesis.hash && direct_parents.len() == 1 && direct_parents[0] != ORIGIN {
+            if is_prestaged_sync_wave {
+                let expected_parents = if ctx.hash == self.genesis.hash {
+                    BlockHashes::new(vec![ORIGIN])
+                } else {
+                    BlockHashes::new(direct_parents.to_vec())
+                };
+                let stored_parents = self
+                    .ashwa_relations_store
+                    .get_parents(ctx.hash)
+                    .map_err(|error| RuleError::AshwaConsensusFailed(format!("pre-staged Ashwa parents read: {error:?}")))?;
+                if stored_parents != expected_parents {
+                    return Err(RuleError::AshwaConsensusFailed(format!(
+                        "pre-staged Ashwa original parents mismatch for {}",
+                        ctx.hash
+                    )));
+                }
+
+                if ctx.hash != self.genesis.hash && direct_parents.len() == 1 && direct_parents[0] != ORIGIN {
+                    let chain_parent = direct_parents[0];
+                    let parent_exists =
+                        <_ as crate::processes::ashwa::relations_loader::DagParentReader>::has(&original_parents, chain_parent)
+                            .map_err(|error| RuleError::AshwaConsensusFailed(format!("candidate parent lookup: {error:?}")))?;
+                    if !parent_exists {
+                        return Err(RuleError::AshwaConsensusFailed(format!("candidate direct parent {} is missing", chain_parent)));
+                    }
+                    crate::processes::ashwa::AshwaBlockConsensusResult {
+                        chain_parent: Some(chain_parent),
+                        ordered_mergeset: Vec::new(),
+                    }
+                } else {
+                    let mut results = runner
+                        .run_with_block_consensus(&original_parents, [ctx.hash], [ctx.hash])
+                        .map_err(|error| RuleError::AshwaConsensusFailed(format!("pre-staged ORDER-DAG: {error:?}")))?;
+
+                    results
+                        .remove(&ctx.hash)
+                        .ok_or_else(|| RuleError::AshwaConsensusFailed(format!("pre-staged ORDER-DAG omitted block {}", ctx.hash)))?
+                }
+            } else if ctx.hash != self.genesis.hash && direct_parents.len() == 1 && direct_parents[0] != ORIGIN {
                 let chain_parent = direct_parents[0];
-
-                let candidate_exists =
-                    <_ as crate::processes::ashwa::relations_loader::DagParentReader>::has(&original_parents, ctx.hash)
-                        .map_err(|error| RuleError::AshwaConsensusFailed(format!("candidate DAG membership lookup: {error:?}")))?;
 
                 if candidate_exists {
                     return Err(RuleError::AshwaConsensusFailed(format!("candidate {} is already stored", ctx.hash)));
@@ -684,10 +732,21 @@ impl HeaderProcessor {
         } else {
             BlockHashes::new(ctx.header.direct_parents().to_vec())
         };
-        self.ashwa_relations_store.insert_batch(&mut batch, ctx.hash, ashwa_original_parents).unwrap();
+        if self.ashwa_relations_store.has(ctx.hash).unwrap() {
+            assert_eq!(
+                self.ashwa_relations_store.get_parents(ctx.hash).unwrap(),
+                ashwa_original_parents,
+                "Pre-staged Ashwa original parents mismatch for {}",
+                ctx.hash
+            );
+        } else {
+            self.ashwa_relations_store.insert_batch(&mut batch, ctx.hash, ashwa_original_parents).unwrap();
+        }
 
         self.daa_excluded_store.insert_batch(&mut batch, ctx.hash, Arc::new(ctx.mergeset_non_daa.unwrap())).unwrap();
-        self.headers_store.insert_batch(&mut batch, ctx.hash, ctx.header, ctx.block_level).unwrap();
+        if !self.headers_store.has(ctx.hash).unwrap() {
+            self.headers_store.insert_batch(&mut batch, ctx.hash, ctx.header, ctx.block_level).unwrap();
+        }
         self.depth_store.insert_batch(&mut batch, ctx.hash, ctx.merge_depth_root.unwrap(), ctx.finality_point.unwrap()).unwrap();
 
         //
