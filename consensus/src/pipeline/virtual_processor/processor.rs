@@ -90,6 +90,8 @@ use sahyadri_database::prelude::{StoreResultExt, StoreResultUnitExt};
 
 // 32-byte (64 hex chars) signatureless Poseidon2 treasury address payload (csm1s22yj9pjl0wzkfhhs0e9wtasp0zlxljq9wwgjx2ldzg4v0zdv2xjkyahwq5g0)
 pub(super) const SAHYADRI_TREASURY_PUBKEY_HEX: &str = "94491432fbdc2b26f783f2572fb00bc5f37e402b9c89195f6891563c4d628d2b";
+// 32-byte (64 hex chars) signatureless Poseidon2 network fund address payload (csm1sgclmyg7r7lwu59uuupdhyam2n5pgg33896d75jwv6sku2rsntceuxnxpfth2)
+pub(super) const SAHYADRI_NETWORK_FUND_PUBKEY_HEX: &str = "31fd911e1fbeee50bce702db93bb54e81422313974df524e66a16e28709af19e";
 use sahyadri_hashes::Hash;
 use sahyadri_muhash::MuHash;
 use sahyadri_notify::{events::EventType, notifier::Notify};
@@ -157,7 +159,7 @@ pub struct VirtualStateProcessor {
     pub(super) smt_nodes_store: Arc<DbSmtNodeStore>,
     pub(super) account_roots_store: Arc<DbAccountRootsStore>,
     pub(super) account_states_store: Arc<DbAccountStatesStore>,
-    pub(super) dhara_pof: Arc<parking_lot::Mutex<Option<crate::pipeline::virtual_processor::pof_bridge::DharaPoseRuntime>>>,
+    pub(super) dhara_pof: Arc<parking_lot::Mutex<Option<crate::pipeline::virtual_processor::pof_bridge::AsyncDharaPoseRuntime>>>,
     pub(super) dhara_epoch: Arc<parking_lot::Mutex<Option<crate::pipeline::virtual_processor::epoch_bridge::DharaEpochRuntime>>>,
     pub(super) did_states_store: Arc<DbDidStatesStore>,
     pub(super) pruning_meta_stores: Arc<RwLock<PruningMetaStores>>,
@@ -202,7 +204,7 @@ impl VirtualStateProcessor {
     pub fn enable_dhara_pose(&self, step_max_changes: usize) {
         let mut guard = self.dhara_pof.lock();
         if guard.is_none() {
-            *guard = Some(crate::pipeline::virtual_processor::pof_bridge::DharaPoseRuntime::open_or_new(
+            *guard = Some(crate::pipeline::virtual_processor::pof_bridge::AsyncDharaPoseRuntime::open_or_new(
                 self.db.clone(),
                 step_max_changes,
             ));
@@ -370,7 +372,7 @@ pub fn dhara_pose_last_receipt(
                     .map(|v| v == "1" || v.eq_ignore_ascii_case("true"))
                     .unwrap_or(false)
                 {
-                    Some(crate::pipeline::virtual_processor::pof_bridge::DharaPoseRuntime::open_or_new(
+                    Some(crate::pipeline::virtual_processor::pof_bridge::AsyncDharaPoseRuntime::open_or_new(
                         pof_db.clone(),
                         crate::pipeline::virtual_processor::pof_bridge::DEFAULT_STEP_MAX_CHANGES,
                     ))
@@ -604,6 +606,56 @@ pub fn dhara_pose_last_receipt(
         )
     }
 
+    fn is_origin_anchor_bypass(error: &crate::processes::ashwa::AshwaShadowError) -> bool {
+        matches!(
+            error,
+            crate::processes::ashwa::AshwaShadowError::Relations(crate::processes::ashwa::RelationsDagLoadError::DisconnectedFromAnchor { block }) if *block == ORIGIN
+        )
+    }
+
+    fn with_checkpoint_dag_snapshot<R, T, F>(
+        &self,
+        checkpoint_hash: Hash,
+        reader: &R,
+        candidate: Hash,
+        inspect: F,
+    ) -> Result<T, crate::processes::ashwa::AshwaShadowError>
+    where
+        R: crate::processes::ashwa::relations_loader::DagParentReader,
+        F: Fn(&crate::processes::dagknight::DagSnapshot<Hash>) -> T,
+    {
+        let runner = self.checkpoint_state_runner(checkpoint_hash);
+        match runner.with_dag_snapshot(reader, [candidate], &inspect) {
+            Ok(value) => Ok(value),
+            Err(error) if Self::is_origin_anchor_bypass(&error) => {
+                self.ashwa_shadow_runner.with_dag_snapshot(reader, [candidate], &inspect)
+            }
+            Err(error) => Err(error),
+        }
+    }
+
+    fn with_checkpoint_candidate_dag_snapshot<R, T, F>(
+        &self,
+        checkpoint_hash: Hash,
+        reader: &R,
+        candidate: Hash,
+        direct_parents: &[Hash],
+        inspect: F,
+    ) -> Result<T, crate::processes::ashwa::AshwaShadowError>
+    where
+        R: crate::processes::ashwa::relations_loader::AppendOnlyAshwaParentReader,
+        F: Fn(&crate::processes::dagknight::DagSnapshot<Hash>) -> T,
+    {
+        let runner = self.checkpoint_state_runner(checkpoint_hash);
+        match runner.with_candidate_dag_snapshot(reader, candidate, direct_parents.iter().copied(), &inspect) {
+            Ok(value) => Ok(value),
+            Err(error) if Self::is_origin_anchor_bypass(&error) => {
+                self.ashwa_shadow_runner.with_candidate_dag_snapshot(reader, candidate, direct_parents.iter().copied(), &inspect)
+            }
+            Err(error) => Err(error),
+        }
+    }
+
     /// Ephemeral context for the authenticated checkpoint root.
     ///
     /// This is NOT written into AshwaStateContextStore. The checkpoint is
@@ -682,10 +734,9 @@ pub fn dhara_pose_last_receipt(
         self.verify_sync_wave_checkpoint_header(checkpoint)?;
 
         let reader = AshwaOriginalParentsReader::new(&*self.ashwa_relations_store);
-        let runner = self.checkpoint_state_runner(checkpoint.block_hash);
 
-        let resolved = runner
-            .with_dag_snapshot(&reader, [candidate], |dag| -> Result<_, String> {
+        let resolved = self
+            .with_checkpoint_dag_snapshot(checkpoint.block_hash, &reader, candidate, |dag| -> Result<_, String> {
                 let resolution =
                     resolve_checkpoint_state_valid_projection(dag, candidate, checkpoint.block_hash, |block, projection| {
                         let state_context = derive_ashwa_state_context(projection)
@@ -761,10 +812,9 @@ pub fn dhara_pose_last_receipt(
         self.verify_sync_wave_checkpoint_header(checkpoint)?;
 
         let reader = AshwaOriginalParentsReader::new(&*self.ashwa_relations_store);
-        let runner = self.checkpoint_state_runner(checkpoint.block_hash);
 
-        let loaded = runner
-            .with_dag_snapshot(&reader, [candidate], |dag| -> Result<_, String> {
+        let loaded = self
+            .with_checkpoint_dag_snapshot(checkpoint.block_hash, &reader, candidate, |dag| -> Result<_, String> {
                 let resolution =
                     resolve_checkpoint_state_valid_projection(dag, candidate, checkpoint.block_hash, |block, projection| {
                         let state_context = derive_ashwa_state_context(projection)
@@ -817,7 +867,6 @@ pub fn dhara_pose_last_receipt(
         self.verify_sync_wave_checkpoint_header(checkpoint)?;
 
         let reader = AshwaOriginalParentsReader::new(&*self.ashwa_relations_store);
-        let runner = self.checkpoint_state_runner(checkpoint.block_hash);
 
         let mut candidate = None;
 
@@ -839,8 +888,8 @@ pub fn dhara_pose_last_receipt(
         let candidate =
             candidate.ok_or_else(|| "could not reserve synthetic candidate for checkpoint state projection".to_string())?;
 
-        let result = runner
-            .with_candidate_dag_snapshot(&reader, candidate, direct_parents.iter().copied(), |dag| {
+        let result = self
+            .with_checkpoint_candidate_dag_snapshot(checkpoint.block_hash, &reader, candidate, direct_parents, |dag| {
                 let resolution =
                     resolve_checkpoint_state_valid_projection(dag, candidate, checkpoint.block_hash, |block, projection| {
                         let state_context = derive_ashwa_state_context(projection)
@@ -1929,6 +1978,11 @@ pub fn dhara_pose_last_receipt(
                 {
                     touched.insert(treasury_spk);
                 }
+                if let Some(netfund_spk) =
+                    crate::pipeline::virtual_processor::account_changes::treasury_spk_from_hex(SAHYADRI_NETWORK_FUND_PUBKEY_HEX)
+                {
+                    touched.insert(netfund_spk);
+                }
 
                 // Virtual account-diff recipients must also be based on the
                 // target sink root, not on values left by the previous virtual.
@@ -2040,7 +2094,7 @@ pub fn dhara_pose_last_receipt(
                         &txs,
                         &self.coinbase_manager,
                         SAHYADRI_TREASURY_PUBKEY_HEX,
-                    );
+                    SAHYADRI_NETWORK_FUND_PUBKEY_HEX,);
                     let fee_sinks = crate::pipeline::virtual_processor::account_changes::fee_sinks_for_block(
                         &txs,
                         &self.coinbase_manager,
@@ -2124,24 +2178,9 @@ pub fn dhara_pose_last_receipt(
                                             log::error!("SAHYADRI: live account write failed for {}: {:?}", hash, e);
                                         }
                                     }
-                                    if let Some(ref mut pof_rt) = *self.dhara_pof.lock() {
-                                        let t_pose = std::time::Instant::now();
-                                        match pof_rt.on_block_committed_with_batch(&mut batch, hash, daa, &changes) {
-                                            Ok(receipt) => {
-                                                let wire_bytes: usize = receipt.steps.iter().map(|s| s.proof_bytes.len()).sum();
-                                                log::info!(
-                                                    "DHARA PoF: block {} daa={} steps={} wire={:.1}KB elapsed={:.1}ms root={}",
-                                                    hash,
-                                                    daa,
-                                                    receipt.steps.len(),
-                                                    wire_bytes as f64 / 1024.0,
-                                                    t_pose.elapsed().as_secs_f64() * 1000.0,
-                                                    faster_hex::hex_string(&receipt.new_root),
-                                                );
-                                            }
-                                            Err(e) => {
-                                                log::error!("DHARA PoF: proof/verify failed for {}: {}", hash, e);
-                                            }
+                                    if let Some(ref pof_rt) = *self.dhara_pof.lock() {
+                                        if let Err(e) = pof_rt.enqueue_block(hash, daa, changes.clone()) {
+                                            log::warn!("DHARA PoF: async enqueue skipped for {}: {}", hash, e);
                                         }
                                     }
                                     if let Some(ref mut epoch_rt) = *self.dhara_epoch.lock() {
@@ -3053,7 +3092,7 @@ pub fn dhara_pose_last_receipt(
             &txs,
             &self.coinbase_manager,
             SAHYADRI_TREASURY_PUBKEY_HEX,
-        );
+        SAHYADRI_NETWORK_FUND_PUBKEY_HEX,);
         let fee_sinks = crate::pipeline::virtual_processor::account_changes::fee_sinks_for_block(
             &txs,
             &self.coinbase_manager,

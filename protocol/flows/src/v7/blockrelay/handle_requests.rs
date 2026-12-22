@@ -50,7 +50,7 @@ impl HandleRelayBlockRequests {
                 if pof_receipt.is_empty()
                     && std::env::var("SAHYADRI_DHARA_EPOCH_RELAY")
                         .map(|v| v == "1" || v.eq_ignore_ascii_case("true"))
-                        .unwrap_or(false)
+                        .unwrap_or(true)
                 {
                     if let Some(dhet) = session.async_get_latest_dhara_epoch_terminal().await {
                         pof_receipt = dhet;

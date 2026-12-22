@@ -16,12 +16,15 @@ const LENGTH_OF_SCRIPT_PUB_KEY_LENGTH: usize = size_of::<u8>();
 /// (`SAHYADRI_TREASURY_PUBKEY_HEX` in `pipeline::virtual_processor::processor`).
 #[allow(dead_code)]
 pub const SAHYADRI_TREASURY_ADDRESS: &str = "csm1s22yj9pjl0wzkfhhs0e9wtasp0zlxljq9wwgjx2ldzg4v0zdv2xjkyahwq5g0";
+#[allow(dead_code)]
+pub const SAHYADRI_NETWORK_FUND_ADDRESS: &str = "csm1sgclmyg7r7lwu59uuupdhyam2n5pgg33896d75jwv6sku2rsntceuxnxpfth2";
 
-/// Split a block subsidy into `(miner_share, treasury_share)`.
-/// The treasury receives one twentieth (5%) of the subsidy.
-pub fn split_block_subsidy(subsidy: u64) -> (u64, u64) {
+/// Split a block subsidy into `(miner_share, treasury_share, network_fund_share)`.
+/// 90% Miner / 5% Treasury / 5% Network Fund (integer remainder stays with miner).
+pub fn split_block_subsidy(subsidy: u64) -> (u64, u64, u64) {
     let treasury = subsidy / 20;
-    (subsidy - treasury, treasury)
+    let network_fund = subsidy / 20;
+    (subsidy - treasury - network_fund, treasury, network_fund)
 }
 
 /// Split transaction fees into `(miner_share, treasury_share)`.

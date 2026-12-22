@@ -734,6 +734,158 @@ impl DharaPoseRuntime {
     }
 }
 
+
+/// Non-blocking async wrapper around `DharaPoseRuntime`.
+/// `virtual_processor` enqueues via `try_send` (0ms hot-path stall) while a dedicated
+/// background thread proves, verifies, and commits RocksDB batches independently.
+pub const DEFAULT_POSE_CHANNEL_CAP: usize = 256;
+
+struct PoseJob {
+    block_hash: Hash,
+    daa_score: u64,
+    changes: Vec<(ScriptPublicKey, AccountState)>,
+}
+
+struct SharedPoseState {
+    peer_verifier: PofChainVerifier,
+    last_receipt: Option<(Hash, PofBlockReceipt)>,
+    last_checkpoint: Option<SyncWavePoseCheckpoint>,
+    pof_root: [u8; 32],
+    blocks_proved: u64,
+}
+
+pub struct AsyncDharaPoseRuntime {
+    tx: std::sync::mpsc::SyncSender<PoseJob>,
+    shared: Arc<std::sync::Mutex<SharedPoseState>>,
+}
+
+impl AsyncDharaPoseRuntime {
+    pub fn open_or_new(db: Arc<DB>, step_max_changes: usize) -> Self {
+        let mut rt = DharaPoseRuntime::open_or_new(Arc::clone(&db), step_max_changes);
+
+        let mut peer_verifier = PofChainVerifier::new(step_max_changes);
+        if let Some(v_bytes) = rt.verifier.export_accumulator() {
+            let _ = peer_verifier.verifier.import_accumulator(&v_bytes);
+        }
+        peer_verifier.expected_root = rt.root_bytes();
+
+        let shared = Arc::new(std::sync::Mutex::new(SharedPoseState {
+            peer_verifier,
+            last_receipt: rt.last_receipt(),
+            last_checkpoint: rt.export_sync_wave_checkpoint(),
+            pof_root: rt.root_bytes(),
+            blocks_proved: rt.blocks_proved(),
+        }));
+
+        let (tx, rx) = std::sync::mpsc::sync_channel::<PoseJob>(DEFAULT_POSE_CHANNEL_CAP);
+        let shared_worker = Arc::clone(&shared);
+        let db_worker = Arc::clone(&db);
+
+        std::thread::Builder::new()
+            .name("dhara-pof-worker".to_string())
+            .spawn(move || {
+                while let Ok(job) = rx.recv() {
+                    if job.block_hash == rt.last_block_hash {
+                        continue;
+                    }
+                    if let Some(ref store) = rt.store {
+                        if store.get_receipt(job.block_hash).ok().flatten().is_some() {
+                            continue;
+                        }
+                    }
+                    let t_pose = std::time::Instant::now();
+                    let mut batch = WriteBatch::default();
+                    match rt.on_block_committed_with_batch(
+                        &mut batch,
+                        job.block_hash,
+                        job.daa_score,
+                        &job.changes,
+                    ) {
+                        Ok(receipt) => {
+                            let steps = receipt.steps.len();
+                            let wire_bytes: usize =
+                                receipt.steps.iter().map(|s| s.proof_bytes.len()).sum();
+                            let new_root = receipt.new_root;
+                            if let Err(e) = db_worker.write(batch) {
+                                log::error!(
+                                    "DHARA PoF (async): RocksDB batch write failed for {}: {:?}",
+                                    job.block_hash,
+                                    e
+                                );
+                                continue;
+                            }
+                            if let Ok(mut st) = shared_worker.lock() {
+                                st.last_receipt = rt.last_receipt();
+                                st.last_checkpoint = rt.export_sync_wave_checkpoint();
+                                st.pof_root = rt.root_bytes();
+                                st.blocks_proved = rt.blocks_proved();
+                                st.peer_verifier.expected_root = rt.root_bytes();
+                                if let Some(v_bytes) = rt.verifier.export_accumulator() {
+                                    let _ = st.peer_verifier.verifier.import_accumulator(&v_bytes);
+                                }
+                            }
+                            log::info!(
+                                "DHARA PoF (async): block {} daa={} steps={} wire={:.1}KB elapsed={:.1}ms root={}",
+                                job.block_hash,
+                                job.daa_score,
+                                steps,
+                                wire_bytes as f64 / 1024.0,
+                                t_pose.elapsed().as_secs_f64() * 1000.0,
+                                faster_hex::hex_string(&new_root),
+                            );
+                        }
+                        Err(e) => {
+                            log::error!(
+                                "DHARA PoF (async): proof/verify failed for {}: {}",
+                                job.block_hash,
+                                e
+                            );
+                        }
+                    }
+                }
+            })
+            .expect("failed to spawn dhara-pof-worker thread");
+
+        Self { tx, shared }
+    }
+
+    pub fn enqueue_block(
+        &self,
+        block_hash: Hash,
+        daa_score: u64,
+        changes: Vec<(ScriptPublicKey, AccountState)>,
+    ) -> Result<(), &'static str> {
+        self.tx
+            .try_send(PoseJob { block_hash, daa_score, changes })
+            .map_err(|_| "DHARA PoF async queue full or disconnected")
+    }
+
+    pub fn export_sync_wave_checkpoint(&self) -> Option<SyncWavePoseCheckpoint> {
+        self.shared.lock().ok().and_then(|s| s.last_checkpoint.clone())
+    }
+
+    pub fn root_bytes(&self) -> [u8; 32] {
+        self.shared.lock().map(|s| s.pof_root).unwrap_or([0u8; 32])
+    }
+
+    pub fn last_receipt(&self) -> Option<(Hash, PofBlockReceipt)> {
+        self.shared.lock().ok().and_then(|s| s.last_receipt.clone())
+    }
+
+    pub fn blocks_proved(&self) -> u64 {
+        self.shared.lock().map(|s| s.blocks_proved).unwrap_or(0)
+    }
+
+    pub fn verify_peer_receipt(&mut self, receipt: &PofBlockReceipt) -> Result<(), &'static str> {
+        let mut st = self.shared.lock().map_err(|_| "DHARA PoF shared state poisoned")?;
+        if st.peer_verifier.current_root() == receipt.parent_root {
+            st.peer_verifier.verify_block_receipt(receipt)
+        } else {
+            validate_receipt_structure(receipt)
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

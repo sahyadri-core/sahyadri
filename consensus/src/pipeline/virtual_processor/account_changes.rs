@@ -214,6 +214,7 @@ pub fn extract_block_effects(
     txs: &[Transaction],
     coinbase_manager: &CoinbaseManager,
     treasury_hex: &str,
+    network_fund_hex: &str,
 ) -> (Vec<FlashTransaction>, Vec<(ScriptPublicKey, u64)>) {
     let mut flash_txs = Vec::new();
     let mut rewards = Vec::new();
@@ -222,20 +223,31 @@ pub fn extract_block_effects(
         return (flash_txs, rewards);
     }
 
-    // Coinbase reward split: 95% miner / 5% treasury.
+    // Coinbase reward split: 90% miner / 5% treasury / 5% network fund.
     //
     // Only the block subsidy is split here. Flash transaction fees are split in
     // compute_block_account_changes, from the txs that were actually applied.
     if let Ok(cb) = coinbase_manager.deserialize_coinbase_payload(&txs[0].payload) {
         let total = cb.subsidy;
         if total > 0 {
-            let (miner_reward, dev_fee) = if treasury_hex.is_empty() { (total, 0) } else { split_block_subsidy(total) };
+            let (base_miner, raw_treasury, raw_netfund) = split_block_subsidy(total);
+            let treasury_spk = if treasury_hex.is_empty() { None } else { treasury_spk_from_hex(treasury_hex) };
+            let netfund_spk = if network_fund_hex.is_empty() { None } else { treasury_spk_from_hex(network_fund_hex) };
+
+            let treasury_reward = if treasury_spk.is_some() { raw_treasury } else { 0 };
+            let netfund_reward = if netfund_spk.is_some() { raw_netfund } else { 0 };
+            let miner_reward = base_miner + (raw_treasury - treasury_reward) + (raw_netfund - netfund_reward);
 
             rewards.push((cb.miner_data.script_public_key.clone(), miner_reward));
 
-            if dev_fee > 0 {
-                if let Some(spk) = treasury_spk_from_hex(treasury_hex) {
-                    rewards.push((spk, dev_fee));
+            if treasury_reward > 0 {
+                if let Some(spk) = treasury_spk {
+                    rewards.push((spk, treasury_reward));
+                }
+            }
+            if netfund_reward > 0 {
+                if let Some(spk) = netfund_spk {
+                    rewards.push((spk, netfund_reward));
                 }
             }
         }
@@ -467,10 +479,24 @@ mod fee_policy_tests {
     }
 
     #[test]
+    fn subsidy_split_is_ninety_five_five_and_conserves_every_kana() {
+        use crate::processes::coinbase::split_block_subsidy;
+        assert_eq!(split_block_subsidy(1000), (900, 50, 50));
+        for s in [0u64, 1, 19, 20, 21, 999, 1001, 123_456_789, u64::MAX] {
+            let (miner, treasury, netfund) = split_block_subsidy(s);
+            assert_eq!(miner.checked_add(treasury).and_then(|v| v.checked_add(netfund)), Some(s));
+        }
+    }
+
+    #[test]
     fn treasury_key_is_decodable() {
         let hex = super::super::processor::SAHYADRI_TREASURY_PUBKEY_HEX;
         if !hex.is_empty() {
             assert!(super::treasury_spk_from_hex(hex).is_some());
+        }
+        let nf_hex = super::super::processor::SAHYADRI_NETWORK_FUND_PUBKEY_HEX;
+        if !nf_hex.is_empty() {
+            assert!(super::treasury_spk_from_hex(nf_hex).is_some());
         }
     }
 }

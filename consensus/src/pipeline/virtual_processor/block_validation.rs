@@ -198,7 +198,7 @@ impl VirtualStateProcessor {
             &txs_for_effects,
             &self.coinbase_manager,
             super::processor::SAHYADRI_TREASURY_PUBKEY_HEX,
-        );
+        super::processor::SAHYADRI_NETWORK_FUND_PUBKEY_HEX,);
         let fee_sinks = crate::pipeline::virtual_processor::account_changes::fee_sinks_for_block(
             &txs_for_effects,
             &self.coinbase_manager,
