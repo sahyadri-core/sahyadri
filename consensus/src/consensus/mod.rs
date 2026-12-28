@@ -1798,8 +1798,13 @@ impl Consensus {
         // 1. Get the current virtual account root.
         // Get current sink (tip) and read its account root from account_roots_store
         let root = {
-            let sink_block = self.headers_selected_tip_store.read().get().ok()?;
-            self.account_roots_store.get(sink_block.hash).ok()?
+            let sink_hash = sahyadri_consensus_core::api::ConsensusApi::get_sink(self);
+            if let Ok(r) = self.account_roots_store.get(sink_hash) {
+                r
+            } else {
+                let sink_block = self.headers_selected_tip_store.read().get().ok()?;
+                self.account_roots_store.get(sink_block.hash).ok()?
+            }
         };
 
         // 2. Compute SMT leaf key: H("DID1" || did)

@@ -98,7 +98,7 @@ pub fn did_stark_challenge_hash(op_tag: &str, did: &str, csm_address: &str, docu
     out.extend_from_slice(&timestamp.to_le_bytes());
 
     let mut h = Sha3_256::new();
-    h.update(b"SAHYADRI_DID_STARK_CHALLENGE_V1");
+    h.update(b"SAHYADRI_DID_SARAS_CHALLENGE");
     h.update(&out);
     h.finalize().into()
 }
@@ -465,7 +465,7 @@ pub fn compute_block_did_changes(
                     continue;
                 }
                 let Some(sender_addr) = parse_signatureless_csm_address(csm_address, prefix) else {
-                    log::debug!("SAHYADRI DID_STARK: invalid signatureless address {}", csm_address);
+                    log::warn!("SAHYADRI DID_STARK: invalid signatureless address {}", csm_address);
                     continue;
                 };
                 if lookup(&*smt, states, root, &touched, did)?.is_some() {
@@ -476,7 +476,7 @@ pub fn compute_block_did_changes(
                     smt, root, account_states, account_changes, &sender_addr,
                     net_id, &challenge, auth_proof, None,
                 )? else {
-                    log::debug!("SAHYADRI DID: SARAS authorization failed or slot already consumed on create for {}", did);
+                    log::warn!("SAHYADRI DID: SARAS authorization failed or slot already consumed on create for {}", did);
                     continue;
                 };
                 touched.insert(
@@ -514,7 +514,7 @@ pub fn compute_block_did_changes(
                     smt, root, account_states, account_changes, &sender_addr,
                     net_id, &challenge, auth_proof, Some(&cur.public_key),
                 )? else {
-                    log::debug!("SAHYADRI DID: SARAS authorization failed or slot already consumed on update for {}", did);
+                    log::warn!("SAHYADRI DID: SARAS authorization failed or slot already consumed on update for {}", did);
                     continue;
                 };
                 cur.public_key = encode_did_epoch_state(&next_state);
@@ -769,7 +769,7 @@ mod tests {
         };
         let (root_after, changed) = compute_block_did_changes(
             parent_root, &mut smt, &states, &account_states, &mut account_changes,
-            &[op], 10, prefix, &|_, _, _| false,
+            &[op], 10, prefix,
         ).unwrap();
 
         assert!(changed.is_empty(), "DID must not reuse the PaymentTx WOTS slot");

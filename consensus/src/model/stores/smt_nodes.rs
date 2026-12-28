@@ -115,10 +115,19 @@ impl DbSmtNodeStore {
         self.access.write(DirectDbWriter::new(&self.db), h256_to_hash(hash), node.encode().to_vec())
     }
 
-    /// SAHYADRI: synchronously persist many nodes.
+    /// SAHYADRI: synchronously persist many nodes in a single RocksDB WriteBatch.
     pub fn insert_sync_many(&self, nodes: impl IntoIterator<Item = (H256, Node)>) -> StoreResult<()> {
+        let nodes: Vec<(H256, Node)> = nodes.into_iter().collect();
+        if nodes.is_empty() {
+            return Ok(());
+        }
+        let mut batch = rocksdb::WriteBatch::default();
+        for (h, n) in &nodes {
+            self.access.write(BatchDbWriter::new(&mut batch), h256_to_hash(*h), n.encode().to_vec())?;
+        }
+        self.db.write(batch)?;
         for (h, n) in nodes {
-            self.insert_sync(h, n)?;
+            self.mem_put(h, n);
         }
         Ok(())
     }

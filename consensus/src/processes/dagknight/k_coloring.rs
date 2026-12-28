@@ -21,6 +21,16 @@ pub trait KColoringRules<H: Copy + Ord> {
 
     fn rank(&self, dag: &DagSnapshot<H>, block: H) -> Result<usize, KColoringError>;
 
+    /// Contextual rank gate for a specific disagreeing `(parent, block)` edge.
+    ///
+    /// When `parent ∈ future(g)` has a chain that bypassed `g` (`g ∉ chain(parent)`),
+    /// `ORDER-DAG(past(block))` resolved the conflict against `parent` at
+    /// `g0 = LCA_chain(parent, block) < g` rather than at `g`.
+    fn rank_for_disagreeing_parent(&self, dag: &DagSnapshot<H>, parent: H, block: H) -> Result<usize, KColoringError> {
+        let _ = parent;
+        self.rank(dag, block)
+    }
+
     /// Canonical hash ordering.
     ///
     /// The default is Ord. Production block-hash types must ensure
@@ -95,21 +105,79 @@ impl<'a, H: Copy + Ord> ContextualKColoringRules<'a, H> {
     }
 }
 
+impl<'a, H: Copy + Ord> ContextualKColoringRules<'a, H> {
+    fn latest_common_chain_ancestor(&self, left: H, right: H) -> Result<Option<H>, KColoringError> {
+        let mut left_chain = BTreeSet::new();
+        let mut current = left;
+        loop {
+            if !left_chain.insert(current) {
+                return Err(KColoringError::Agreement(AgreementError::InvalidChainParent));
+            }
+            let parents = self.full_dag.parents_of(current).ok_or(KColoringError::Agreement(AgreementError::UnknownBlock))?;
+            match self.chain_parents.get(&current) {
+                Some(&parent) => {
+                    if !self.full_dag.contains(parent) || !parents.contains(&parent) {
+                        return Err(KColoringError::Agreement(AgreementError::InvalidChainParent));
+                    }
+                    current = parent;
+                }
+                None if parents.is_empty() => break,
+                None => return Err(KColoringError::Agreement(AgreementError::MissingChainParent)),
+            }
+        }
+
+        let mut visited = BTreeSet::new();
+        let mut current = right;
+        loop {
+            if left_chain.contains(&current) {
+                return Ok(Some(current));
+            }
+            if !visited.insert(current) {
+                return Err(KColoringError::Agreement(AgreementError::InvalidChainParent));
+            }
+            let parents = self.full_dag.parents_of(current).ok_or(KColoringError::Agreement(AgreementError::UnknownBlock))?;
+            match self.chain_parents.get(&current) {
+                Some(&parent) => {
+                    if !self.full_dag.contains(parent) || !parents.contains(&parent) {
+                        return Err(KColoringError::Agreement(AgreementError::InvalidChainParent));
+                    }
+                    current = parent;
+                }
+                None if parents.is_empty() => return Ok(None),
+                None => return Err(KColoringError::Agreement(AgreementError::MissingChainParent)),
+            }
+        }
+    }
+}
+
 impl<'a, H: Copy + Ord> KColoringRules<H> for ContextualKColoringRules<'a, H> {
     fn agrees(&self, dag: &DagSnapshot<H>, parent: H, current: H) -> Result<bool, KColoringError> {
-        let included: BTreeSet<H> = dag.blocks().collect();
         let genesis = context_genesis(dag)?;
 
-        let context =
-            AgreementContext::new(self.full_dag, &included, genesis, self.chain_parents).map_err(KColoringError::Agreement)?;
-
-        context.agrees(&BTreeSet::from([parent, current])).map_err(KColoringError::Agreement)
+        AgreementContext::agrees_pair_fast(self.full_dag, dag, genesis, self.chain_parents, parent, current)
+            .map_err(KColoringError::Agreement)
     }
 
     fn rank(&self, dag: &DagSnapshot<H>, block: H) -> Result<usize, KColoringError> {
         let genesis = context_genesis(dag)?;
 
         self.contextual_ranks.get(&(block, genesis)).copied().ok_or(KColoringError::MissingContextualRank)
+    }
+
+    fn rank_for_disagreeing_parent(&self, dag: &DagSnapshot<H>, parent: H, block: H) -> Result<usize, KColoringError> {
+        let genesis = context_genesis(dag)?;
+
+        if let Some(&rank) = self.contextual_ranks.get(&(block, genesis)) {
+            return Ok(rank);
+        }
+
+        if let Some(conflict_point) = self.latest_common_chain_ancestor(parent, block)? {
+            if let Some(&rank) = self.contextual_ranks.get(&(block, conflict_point)) {
+                return Ok(rank);
+            }
+        }
+
+        Err(KColoringError::MissingContextualRank)
     }
 }
 
@@ -186,7 +254,10 @@ fn past_subdag<H: Copy + Ord>(dag: &DagSnapshot<H>, block: H) -> Result<DagSnaps
         return Err(KColoringError::UnknownBlock);
     }
 
-    let past = dag.past(block);
+    let past = std::sync::Arc::new(dag.past(block));
+    if let Some(subdag) = dag.induced_parent_closed(std::sync::Arc::clone(&past)) {
+        return Ok(subdag);
+    }
 
     let entries = past
         .iter()
@@ -206,12 +277,49 @@ fn past_subdag<H: Copy + Ord>(dag: &DagSnapshot<H>, block: H) -> Result<DagSnaps
 ///
 /// `k` is the colouring parameter. `free_search` controls whether
 /// disagreeing parents may be recursively explored without the rank gate.
+pub(super) type KColoringMemo<H> = BTreeMap<(H, bool), (KColoringResult<H>, Option<usize>)>;
+
+#[inline]
+fn record_next_k(slot: &mut Option<usize>, candidate: usize) {
+    *slot = Some(match *slot {
+        Some(prev) => prev.min(candidate),
+        None => candidate,
+    });
+}
+
 pub fn k_coloring<H: Copy + Ord, R: KColoringRules<H>>(
     dag: &DagSnapshot<H>,
     block: H,
     k: usize,
     free_search: bool,
     rules: &R,
+) -> Result<KColoringResult<H>, KColoringError> {
+    let mut memo = KColoringMemo::new();
+    let mut next_k = None;
+    k_coloring_inner(dag, block, k, free_search, rules, &mut memo, &mut next_k, false)
+}
+
+pub(super) fn k_coloring_with_memo<H: Copy + Ord, R: KColoringRules<H>>(
+    dag: &DagSnapshot<H>,
+    block: H,
+    k: usize,
+    free_search: bool,
+    rules: &R,
+    memo: &mut KColoringMemo<H>,
+    next_k: &mut Option<usize>,
+) -> Result<KColoringResult<H>, KColoringError> {
+    k_coloring_inner(dag, block, k, free_search, rules, memo, next_k, false)
+}
+
+fn k_coloring_inner<H: Copy + Ord, R: KColoringRules<H>>(
+    dag: &DagSnapshot<H>,
+    block: H,
+    k: usize,
+    free_search: bool,
+    rules: &R,
+    memo: &mut KColoringMemo<H>,
+    next_k: &mut Option<usize>,
+    is_past_subdag: bool,
 ) -> Result<KColoringResult<H>, KColoringError> {
     if !dag.contains(block) {
         return Err(KColoringError::UnknownBlock);
@@ -225,22 +333,63 @@ pub fn k_coloring<H: Copy + Ord, R: KColoringRules<H>>(
     }
 
     let mut candidates = Vec::<Candidate<H>>::new();
+    let mut local_next_k: Option<usize> = None;
 
     for &parent in parents {
         let agrees = rules.agrees(dag, parent, block)?;
 
-        if agrees {
-            let parent_dag = past_subdag(dag, parent)?;
-            let result = k_coloring(&parent_dag, parent, k, free_search, rules)?;
+        let child_free_search = if agrees {
+            Some(free_search)
+        } else if free_search {
+            Some(true)
+        } else {
+            let r = rules.rank_for_disagreeing_parent(dag, parent, block)?;
+            if k > r {
+                Some(true)
+            } else {
+                record_next_k(&mut local_next_k, r.saturating_add(1));
+                None
+            }
+        };
 
-            candidates.push(Candidate { parent, result });
-        } else if free_search || k > rules.rank(dag, block)? {
-            // A disagreeing parent is explored with free_search=true.
-            let parent_dag = past_subdag(dag, parent)?;
-            let result = k_coloring(&parent_dag, parent, k, true, rules)?;
+        if let Some(next_free_search) = child_free_search {
+            let result = if let Some((cached, cached_next_k)) = memo.get(&(parent, next_free_search)) {
+                if let Some(nk) = *cached_next_k {
+                    record_next_k(&mut local_next_k, nk);
+                }
+                KColoringResult {
+                    blues: cached.blues.clone(),
+                    chain: cached.chain.clone(),
+                    chain_parent: cached.chain_parent,
+                }
+            } else {
+                let parent_dag = past_subdag(dag, parent)?;
+                let mut child_next_k = None;
+                match k_coloring_inner(&parent_dag, parent, k, next_free_search, rules, memo, &mut child_next_k, true) {
+                    Ok(res) => {
+                        if let Some(nk) = child_next_k {
+                            record_next_k(&mut local_next_k, nk);
+                        }
+                        res
+                    }
+                    Err(err) => {
+                        if let Some(nk) = child_next_k {
+                            record_next_k(&mut local_next_k, nk);
+                        }
+                        if let Some(nk) = local_next_k {
+                            record_next_k(next_k, nk);
+                        }
+                        return Err(err);
+                    }
+                }
+            };
 
             candidates.push(Candidate { parent, result });
         }
+    }
+
+    if let Some(nk) = local_next_k {
+        record_next_k(next_k, nk);
     }
 
     if candidates.is_empty() {
@@ -265,21 +414,58 @@ pub fn k_coloring<H: Copy + Ord, R: KColoringRules<H>>(
     // topological order and apply both colouring conditions.
     let selected_parent_anticone: BTreeSet<H> = dag.anticone(selected_parent).into_iter().collect();
 
-    let candidate_order = hash_topological_order(dag, &selected_parent_anticone, rules)?;
+    let mut blue_selected_anticone_count = blues.intersection(&selected_parent_anticone).count();
 
-    for candidate in candidate_order {
-        let candidate_anticone: BTreeSet<H> = dag.anticone(candidate).into_iter().collect();
+    if blue_selected_anticone_count >= k {
+        if selected_parent_anticone.iter().any(|candidate| !blues.contains(candidate)) {
+            record_next_k(&mut local_next_k, blue_selected_anticone_count.saturating_add(1));
+        }
+    } else {
+        let candidate_order = hash_topological_order(dag, &selected_parent_anticone, rules)?;
 
-        let chain_anticone_count = chain.iter().filter(|block| candidate_anticone.contains(block)).count();
+        for candidate in candidate_order {
+            if blues.contains(&candidate) {
+                continue;
+            }
 
-        let blue_selected_anticone_count = blues.intersection(&selected_parent_anticone).count();
+            if blue_selected_anticone_count >= k {
+                record_next_k(&mut local_next_k, blue_selected_anticone_count.saturating_add(1));
+                break;
+            }
 
-        if chain_anticone_count <= k && blue_selected_anticone_count < k {
-            blues.insert(candidate);
+            let cand_past = dag.past(candidate);
+            let cand_future = dag.future(candidate);
+            let chain_anticone_count =
+                chain.iter().filter(|block| !cand_past.contains(block) && !cand_future.contains(block)).count();
+
+            if chain_anticone_count <= k {
+                blues.insert(candidate);
+                blue_selected_anticone_count += 1;
+            } else {
+                record_next_k(&mut local_next_k, chain_anticone_count);
+            }
         }
     }
 
-    Ok(KColoringResult { blues, chain, chain_parent: Some(selected_parent) })
+    if let Some(nk) = local_next_k {
+        record_next_k(next_k, nk);
+    }
+
+    let result = KColoringResult { blues, chain, chain_parent: Some(selected_parent) };
+    if is_past_subdag {
+        memo.insert(
+            (block, free_search),
+            (
+                KColoringResult {
+                    blues: result.blues.clone(),
+                    chain: result.chain.clone(),
+                    chain_parent: result.chain_parent,
+                },
+                local_next_k,
+            ),
+        );
+    }
+    Ok(result)
 }
 
 /// K-Colouring of the conceptual virtual block virtual(G).
@@ -328,9 +514,11 @@ pub fn k_coloring_virtual<H: Copy + Ord, R: KColoringRules<H>>(
 
     let mut candidates = Vec::<Candidate<H>>::new();
 
-    // Algorithm 5 parent recursion for virtual(G).
+    // Algorithm 5 parent recursion for virtual(G), sharing past-subdag memo across tips.
+    let mut memo = KColoringMemo::new();
+    let mut _next_k = None;
     for &tip in &eligible_tips {
-        let result = k_coloring(dag, tip, k, free_search, rules)?;
+        let result = k_coloring_with_memo(dag, tip, k, free_search, rules, &mut memo, &mut _next_k)?;
 
         candidates.push(Candidate { parent: tip, result });
     }
@@ -358,15 +546,15 @@ pub fn k_coloring_virtual<H: Copy + Ord, R: KColoringRules<H>>(
 
     let candidate_order = hash_topological_order(dag, &selected_anticone, rules)?;
 
+    let mut blue_conflicts = blues.intersection(&selected_anticone).count();
+
     for candidate in candidate_order {
         let candidate_anticone: BTreeSet<H> = dag.anticone(candidate).into_iter().collect();
 
         let chain_conflicts = chain.iter().filter(|block| candidate_anticone.contains(block)).count();
 
-        let blue_conflicts = blues.intersection(&selected_anticone).count();
-
-        if chain_conflicts <= k && blue_conflicts < k {
-            blues.insert(candidate);
+        if chain_conflicts <= k && blue_conflicts < k && blues.insert(candidate) {
+            blue_conflicts += 1;
         }
     }
 
@@ -734,7 +922,7 @@ mod tests {
         for &parent in parents {
             let agrees = rules.agrees(dag, parent, block)?;
 
-            if agrees || free_search || k > rules.rank(dag, block)? {
+            if agrees || free_search || k > rules.rank_for_disagreeing_parent(dag, parent, block)? {
                 let parent_dag = ref_past_subdag(dag, parent)?;
 
                 let next_free_search = if agrees { free_search } else { true };

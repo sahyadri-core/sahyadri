@@ -485,19 +485,34 @@ impl RpcCoreService {
             &mut net_id_bytes,
         );
         let net_id = u32::from_le_bytes(net_id_bytes);
-        let Ok(payload) = saras::epoch::SarasEpochPayload::from_bytes(&proof_bytes, true) else {
+        let current_epoch_state = {
+            let spk = sahyadri_txscript::pay_to_address_script(&sender_address);
+            let session = self.consensus_manager.consensus().session().await;
+            let sink = session.async_get_sink().await;
+            match session.async_get_account_proof(spk, sink).await {
+                Ok(acc_proof) => match acc_proof.state {
+                    Some(st) => saras::epoch::AccountEpochState {
+                        epoch: st.saras_index,
+                        epoch_root: st.saras_commitment,
+                        used_bitmap: st.saras_used_bitmap,
+                    },
+                    None => saras::epoch::AccountEpochState::genesis(),
+                },
+                Err(_) => saras::epoch::AccountEpochState::genesis(),
+            }
+        };
+        let Ok(payload) = saras::epoch::SarasEpochPayload::from_bytes(&proof_bytes, current_epoch_state.epoch == 0) else {
             return Ok(SubmitDidCreateResponse {
                 transaction_id: String::new(),
                 error: Some("Malformed SARAS epoch payload".into()),
             });
         };
-        let genesis = saras::epoch::AccountEpochState::genesis();
         if saras::epoch::verify_epoch(
             &saras::hash_suite::Shake256Suite,
             net_id,
             saras::params::ActionDomain::DidUpdate,
             &sender_addr32,
-            &genesis,
+            &current_epoch_state,
             &challenge,
             &payload,
         )
@@ -939,8 +954,13 @@ NOTE: This error usually indicates an RPC conversion error between the node and 
             Some(h) => h,
             None => {
                 let session = self.consensus_manager.consensus().session().await;
-                let tips = session.async_get_tips().await;
-                *tips.first().ok_or_else(|| RpcError::General("no virtual tips available".into()))?
+                let sink = session.async_get_sink().await;
+                if sink != sahyadri_consensus_core::blockhash::ORIGIN {
+                    sink
+                } else {
+                    let tips = session.async_get_tips().await;
+                    *tips.first().ok_or_else(|| RpcError::General("no virtual tips available".into()))?
+                }
             }
         };
 
@@ -1092,10 +1112,7 @@ NOTE: This error usually indicates an RPC conversion error between the node and 
         let session = self.consensus_manager.consensus().session().await;
         let block_hash = match request.block_hash {
             Some(h) => h,
-            None => {
-                let tips = session.async_get_tips().await;
-                *tips.first().ok_or_else(|| RpcError::General("no virtual tips available".into()))?
-            }
+            None => session.async_get_sink().await,
         };
         let spk = sahyadri_txscript::pay_to_address_script(&request.address);
         let proof = session.async_get_account_proof(spk, block_hash).await.map_err(|e| RpcError::General(format!("{e:?}")))?;
@@ -1338,7 +1355,6 @@ NOTE: This error usually indicates an RPC conversion error between the node and 
         let address = request.address;
         let session = self.consensus_manager.consensus().unguarded_session();
         let real_balance = session.get_account_balance(&address).unwrap_or(0);
-        println!("WALLET CHECK: Address {} asked for balance, DB returned: {}", address, real_balance);
 
         Ok(GetBalanceByAddressResponse::new(real_balance))
     }
@@ -2364,7 +2380,7 @@ fn did_stark_challenge_bytes(op_tag: &str, did: &str, csm_address: &str, documen
     out.extend_from_slice(&version.to_le_bytes());
     out.extend_from_slice(&timestamp.to_le_bytes());
     let mut h = <sha3::Sha3_256 as sha3::Digest>::new();
-    sha3::Digest::update(&mut h, b"SAHYADRI_DID_STARK_CHALLENGE_V1");
+    sha3::Digest::update(&mut h, b"SAHYADRI_DID_SARAS_CHALLENGE");
     sha3::Digest::update(&mut h, &out);
     sha3::Digest::finalize(h).into()
 }

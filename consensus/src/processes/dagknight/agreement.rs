@@ -58,14 +58,87 @@ impl<'a, H: Copy + Ord> AgreementContext<'a, H> {
         }
 
         // Every included block must descend from the context genesis
-        // in the DAG topology.
-        for &block in included {
-            if !dag.past(block).contains(&genesis) {
-                return Err(AgreementError::InvalidDagContext);
+        // in the DAG topology. Since `roots == vec![genesis]` above and
+        // `dag` is acyclic, a single forward BFS inside `included` is
+        // equivalent and avoids O(V) separate `dag.past()` traversals.
+        let mut reachable = BTreeSet::from([genesis]);
+        let mut stack = vec![genesis];
+        while let Some(current) = stack.pop() {
+            if let Some(children) = dag.children_of(current) {
+                for child in children.iter().copied() {
+                    if included.contains(&child) && reachable.insert(child) {
+                        stack.push(child);
+                    }
+                }
             }
+        }
+        if reachable.len() != included.len() {
+            return Err(AgreementError::InvalidDagContext);
         }
 
         Ok(Self { dag, included: included.clone(), genesis, chain_parents })
+    }
+
+    /// Fast pairwise agreement check for an already-identified context genesis,
+    /// avoiding O(V) AgreementContext allocation and BFS on every parent edge.
+    pub fn agrees_pair_fast(
+        full_dag: &DagSnapshot<H>,
+        context_dag: &DagSnapshot<H>,
+        genesis: H,
+        chain_parents: &BTreeMap<H, H>,
+        left: H,
+        right: H,
+    ) -> Result<bool, AgreementError> {
+        if !full_dag.contains(genesis) || !context_dag.contains(genesis) {
+            return Err(AgreementError::InvalidDagContext);
+        }
+        if !context_dag.contains(left) || !context_dag.contains(right) {
+            return Err(AgreementError::UnknownBlock);
+        }
+
+        let first_successor = |block: H| -> Result<Option<H>, AgreementError> {
+            if block == genesis {
+                return Ok(None);
+            }
+            let mut current = block;
+            let mut visited = BTreeSet::new();
+            loop {
+                if !visited.insert(current) {
+                    return Err(AgreementError::InvalidChainParent);
+                }
+                let parents = full_dag.parents_of(current).ok_or(AgreementError::UnknownBlock)?;
+                let parent = match chain_parents.get(&current) {
+                    Some(parent) => *parent,
+                    None if parents.is_empty() => return Ok(None),
+                    None => return Err(AgreementError::MissingChainParent),
+                };
+                if !full_dag.contains(parent) || !parents.contains(&parent) {
+                    return Err(AgreementError::InvalidChainParent);
+                }
+                if parent == genesis {
+                    return Ok(Some(current));
+                }
+                current = parent;
+            }
+        };
+
+        let mut common_successor = None;
+        let mut has_non_genesis = false;
+        for block in [left, right] {
+            if block == genesis {
+                continue;
+            }
+            has_non_genesis = true;
+            let Some(successor) = first_successor(block)? else {
+                return Ok(false);
+            };
+            match common_successor {
+                None => common_successor = Some(successor),
+                Some(existing) if existing == successor => {}
+                Some(_) => return Ok(false),
+            }
+        }
+        Ok(common_successor.is_some() || !has_non_genesis)
     }
 
     pub fn genesis(&self) -> H {

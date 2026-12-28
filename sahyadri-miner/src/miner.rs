@@ -175,6 +175,9 @@ impl MinerManager {
 
                 if let Some(block) = state_ref.generate_block_if_pow() {
                     found_block(&send_channel, block, block_delay_ms)?;
+                    if let Some(new_state) = block_channel.get_changed() {
+                        state = new_state.as_deref().cloned();
+                    }
                 }
                 nonce += Wrapping(1);
 

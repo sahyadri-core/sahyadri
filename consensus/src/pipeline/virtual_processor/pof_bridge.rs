@@ -793,55 +793,81 @@ impl AsyncDharaPoseRuntime {
                             continue;
                         }
                     }
-                    let t_pose = std::time::Instant::now();
+                    let t_total = std::time::Instant::now();
+                    let t_prove = std::time::Instant::now();
+                    let receipt = match rt.engine.apply_and_prove_block(job.daa_score, &job.changes) {
+                        Ok(r) => r,
+                        Err(e) => {
+                            log::error!("DHARA PoF (async): prove failed for {}: {}", job.block_hash, e);
+                            continue;
+                        }
+                    };
+                    let prove_ms = t_prove.elapsed().as_secs_f64() * 1000.0;
+
+                    let t_verify = std::time::Instant::now();
+                    if let Err(e) = rt.verifier.verify_block_receipt(&receipt) {
+                        log::error!("DHARA PoF (async): verify failed for {}: {}", job.block_hash, e);
+                        continue;
+                    }
+                    let verify_ms = t_verify.elapsed().as_secs_f64() * 1000.0;
+
+                    rt.blocks_proved += 1;
+                    rt.last_block_hash = job.block_hash;
+                    rt.last_daa_score = job.daa_score;
+                    let steps = receipt.steps.len();
+                    let wire_bytes: usize = receipt.steps.iter().map(|s| s.proof_bytes.len()).sum();
+                    let new_root = receipt.new_root;
+                    rt.last_receipt = Some((job.block_hash, receipt));
+
+                    let t_persist = std::time::Instant::now();
                     let mut batch = WriteBatch::default();
-                    match rt.on_block_committed_with_batch(
-                        &mut batch,
-                        job.block_hash,
-                        job.daa_score,
-                        &job.changes,
-                    ) {
-                        Ok(receipt) => {
-                            let steps = receipt.steps.len();
-                            let wire_bytes: usize =
-                                receipt.steps.iter().map(|s| s.proof_bytes.len()).sum();
-                            let new_root = receipt.new_root;
-                            if let Err(e) = db_worker.write(batch) {
-                                log::error!(
-                                    "DHARA PoF (async): RocksDB batch write failed for {}: {:?}",
-                                    job.block_hash,
-                                    e
-                                );
-                                continue;
-                            }
-                            if let Ok(mut st) = shared_worker.lock() {
-                                st.last_receipt = rt.last_receipt();
-                                st.last_checkpoint = rt.export_sync_wave_checkpoint();
-                                st.pof_root = rt.root_bytes();
-                                st.blocks_proved = rt.blocks_proved();
-                                st.peer_verifier.expected_root = rt.root_bytes();
-                                if let Some(v_bytes) = rt.verifier.export_accumulator() {
-                                    let _ = st.peer_verifier.verifier.import_accumulator(&v_bytes);
+                    let mut persist_ok = true;
+                    if let Some(ref store) = rt.store {
+                        if let Some((_, ref rcpt)) = rt.last_receipt {
+                            if let Ok(rcpt_bytes) = rcpt.to_bytes() {
+                                if store.save_receipt_batch(&mut batch, job.block_hash, rcpt_bytes).is_err() {
+                                    persist_ok = false;
                                 }
                             }
-                            log::info!(
-                                "DHARA PoF (async): block {} daa={} steps={} wire={:.1}KB elapsed={:.1}ms root={}",
-                                job.block_hash,
-                                job.daa_score,
-                                steps,
-                                wire_bytes as f64 / 1024.0,
-                                t_pose.elapsed().as_secs_f64() * 1000.0,
-                                faster_hex::hex_string(&new_root),
-                            );
                         }
-                        Err(e) => {
-                            log::error!(
-                                "DHARA PoF (async): proof/verify failed for {}: {}",
-                                job.block_hash,
-                                e
-                            );
+                        let persisted = rt.build_persisted_runtime();
+                        if store.save_runtime_batch(&mut batch, &persisted).is_err() {
+                            persist_ok = false;
+                        }
+                        if let Some(cp) = rt.export_sync_wave_checkpoint() {
+                            if store.save_sync_wave_checkpoint_batch(&mut batch, &cp).is_err() {
+                                persist_ok = false;
+                            }
                         }
                     }
+                    if !persist_ok || db_worker.write(batch).is_err() {
+                        log::error!("DHARA PoF (async): RocksDB persist failed for {}", job.block_hash);
+                        continue;
+                    }
+                    let persist_ms = t_persist.elapsed().as_secs_f64() * 1000.0;
+
+                    if let Ok(mut st) = shared_worker.lock() {
+                        st.last_receipt = rt.last_receipt();
+                        st.last_checkpoint = rt.export_sync_wave_checkpoint();
+                        st.pof_root = rt.root_bytes();
+                        st.blocks_proved = rt.blocks_proved();
+                        st.peer_verifier.expected_root = rt.root_bytes();
+                        if let Some(v_bytes) = rt.verifier.export_accumulator() {
+                            let _ = st.peer_verifier.verifier.import_accumulator(&v_bytes);
+                        }
+                    }
+                    log::info!(
+                        "DHARA PoF (async): block {} daa={} steps={} wire={:.1}KB total={:.1}ms (prove={:.1}ms verify={:.1}ms persist={:.1}ms) root={}",
+                        job.block_hash,
+                        job.daa_score,
+                        steps,
+                        wire_bytes as f64 / 1024.0,
+                        t_total.elapsed().as_secs_f64() * 1000.0,
+                        prove_ms,
+                        verify_ms,
+                        persist_ms,
+                        faster_hex::hex_string(&new_root),
+                    );
                 }
             })
             .expect("failed to spawn dhara-pof-worker thread");

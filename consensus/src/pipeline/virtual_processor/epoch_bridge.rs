@@ -585,6 +585,106 @@ impl Drop for DharaEpochRuntime {
     }
 }
 
+
+/// Non-blocking async wrapper around `DharaEpochRuntime`.
+/// Moves Merkle/DAG witness prep and PoW witness nonce search off the
+/// `virtual_processor` commit hot-path into a dedicated background thread.
+struct EpochJob {
+    block_hash: Hash,
+    daa_score: u64,
+    hdr: EpochHeaderContext,
+    changes: Vec<(ScriptPublicKey, AccountState)>,
+}
+
+pub struct AsyncDharaEpochRuntime {
+    tx: std::sync::mpsc::SyncSender<EpochJob>,
+    latest_dhet: Arc<std::sync::Mutex<Option<Vec<u8>>>>,
+}
+
+impl AsyncDharaEpochRuntime {
+    pub fn open_or_new(
+        db: Option<Arc<DB>>,
+        kappa: usize,
+        genesis_hash_bytes: [u8; 32],
+        epoch_len_blocks: u64,
+    ) -> Self {
+        let mut rt = DharaEpochRuntime::open_or_new(db, kappa, genesis_hash_bytes, epoch_len_blocks);
+        let latest_dhet = Arc::new(std::sync::Mutex::new(rt.latest_dhet_bytes()));
+        let (tx, rx) = std::sync::mpsc::sync_channel::<EpochJob>(DEFAULT_EPOCH_CHANNEL_CAP);
+        let shared = Arc::clone(&latest_dhet);
+
+        std::thread::Builder::new()
+            .name("dhara-epoch-prep".to_string())
+            .spawn(move || {
+                loop {
+                    match rx.recv_timeout(std::time::Duration::from_millis(250)) {
+                        Ok(job) => {
+                            if let Err(e) = rt.on_block_committed_ctx(
+                                job.block_hash,
+                                job.daa_score,
+                                Some(&job.hdr),
+                                &job.changes,
+                            ) {
+                                log::warn!(
+                                    "DHARA Epoch (async): worker skipped {}: {}",
+                                    job.block_hash,
+                                    e
+                                );
+                            }
+                            if let Some(bytes) = rt.latest_dhet_bytes() {
+                                if let Ok(mut guard) = shared.lock() {
+                                    *guard = Some(bytes);
+                                }
+                            }
+                        }
+                        Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
+                            if rt.poll_and_persist_terminal().is_some() {
+                                if let Some(bytes) = rt.latest_dhet_bytes() {
+                                    if let Ok(mut guard) = shared.lock() {
+                                        *guard = Some(bytes);
+                                    }
+                                }
+                            }
+                        }
+                        Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break,
+                    }
+                }
+            })
+            .expect("failed to spawn dhara-epoch-prep thread");
+
+        Self { tx, latest_dhet }
+    }
+
+    pub fn open_default(db: Arc<DB>, genesis_hash_bytes: [u8; 32]) -> Self {
+        Self::open_or_new(
+            Some(db),
+            DEFAULT_KAPPA,
+            genesis_hash_bytes,
+            DEFAULT_EPOCH_LEN_BLOCKS,
+        )
+    }
+
+    pub fn enqueue_block(
+        &self,
+        header: &Header,
+        changes: Vec<(ScriptPublicKey, AccountState)>,
+    ) -> Result<(), &'static str> {
+        let hdr = EpochHeaderContext::from_header(header);
+        self.tx
+            .try_send(EpochJob {
+                block_hash: header.hash,
+                daa_score: header.daa_score,
+                hdr,
+                changes,
+            })
+            .map_err(|_| "DHARA Epoch async queue full or disconnected")
+    }
+
+    pub fn latest_dhet_bytes(&mut self) -> Option<Vec<u8>> {
+        self.latest_dhet.lock().ok().and_then(|g| g.clone())
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

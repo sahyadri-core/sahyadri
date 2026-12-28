@@ -384,10 +384,28 @@ pub enum StateProjectionResolutionError<E> {
 pub fn resolve_state_valid_projection<H, F, E>(
     dag: &DagSnapshot<H>,
     candidate: H,
+    validate_ancestor: F,
+) -> Result<StateProjectionResolution<H>, StateProjectionResolutionError<E>>
+where
+    H: Copy + Ord + std::hash::Hash,
+    F: FnMut(H, &StateValidDagProjection<H>) -> Result<bool, E>,
+{
+    resolve_state_valid_projection_with_fast_status(dag, candidate, |_| Ok(None), validate_ancestor)
+}
+
+/// Same as `resolve_state_valid_projection`, but allows callers to supply an
+/// O(1) persisted-status lookup (`Ok(Some(true))` for already-committed
+/// `StatusStateValid`, `Ok(Some(false))` for `StatusDisqualifiedFromChain`,
+/// `Ok(None)` to run full projection + validation).
+pub fn resolve_state_valid_projection_with_fast_status<H, S, F, E>(
+    dag: &DagSnapshot<H>,
+    candidate: H,
+    mut fast_status: S,
     mut validate_ancestor: F,
 ) -> Result<StateProjectionResolution<H>, StateProjectionResolutionError<E>>
 where
     H: Copy + Ord + std::hash::Hash,
+    S: FnMut(H) -> Result<Option<bool>, E>,
     F: FnMut(H, &StateValidDagProjection<H>) -> Result<bool, E>,
 {
     use std::collections::BTreeSet;
@@ -415,10 +433,14 @@ where
             continue;
         }
 
-        let projection = build_state_valid_projection(dag, block, |ancestor| state_valid.contains(&ancestor))
-            .map_err(StateProjectionResolutionError::Projection)?;
-
-        let accepted = validate_ancestor(block, &projection).map_err(StateProjectionResolutionError::Validation)?;
+        let accepted = match fast_status(block).map_err(StateProjectionResolutionError::Validation)? {
+            Some(known) => known,
+            None => {
+                let projection = build_state_valid_projection(dag, block, |ancestor| state_valid.contains(&ancestor))
+                    .map_err(StateProjectionResolutionError::Projection)?;
+                validate_ancestor(block, &projection).map_err(StateProjectionResolutionError::Validation)?
+            }
+        };
 
         if accepted {
             state_valid.insert(block);

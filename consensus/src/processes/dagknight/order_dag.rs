@@ -312,6 +312,10 @@ where
         self.inner.rank(dag, block)
     }
 
+    fn rank_for_disagreeing_parent(&self, dag: &DagSnapshot<H>, parent: H, block: H) -> Result<usize, KColoringError> {
+        self.inner.rank_for_disagreeing_parent(dag, parent, block)
+    }
+
     fn compare_hash(&self, left: &H, right: &H) -> Ordering {
         self.decisions.compare_hash(left, right)
     }
@@ -428,9 +432,17 @@ where
         return Err(OrderDagError::InvalidDag);
     }
 
+    let t_order_total = std::time::Instant::now();
+    let tip_count = tips.len();
+    let mut t_rank_ms = 0.0f64;
+    let mut t_tie_ms = 0.0f64;
+    let mut cache_hits = 0usize;
+    let mut cache_misses = 0usize;
+
     let mut chain_parents = BTreeMap::<H, H>::new();
     let mut contextual_ranks = BTreeMap::<(H, H), usize>::new();
     let mut tip_orders = BTreeMap::<H, Vec<H>>::new();
+    let t_past = std::time::Instant::now();
 
     // Algorithm 2, lines 4-5:
     // Recursively order the strict past of every tip.
@@ -445,8 +457,8 @@ where
                 Arc::new(order_dag_inner(&past_dag, decisions, past_order_cache, reusable_cache, context_genesis, None)?)
             } else {
                 match reusable_cache.get(genesis, tip) {
-                    Some(cached) => cached,
-                    None => {
+                    Some(cached) => { cache_hits += 1; cached }
+                    None => { cache_misses += 1;
                         let past_dag = strict_past_subdag(dag, tip)?;
                         let computed =
                             Arc::new(order_dag_inner(&past_dag, decisions, past_order_cache, reusable_cache, context_genesis, None)?);
@@ -490,6 +502,7 @@ where
         return Err(OrderDagError::MissingChainParent);
     }
 
+    let t_past_ms = t_past.elapsed().as_secs_f64() * 1000.0;
     let mut remaining: BTreeSet<H> = tips.into_iter().collect();
     let mut conflict_rounds = Vec::new();
 
@@ -516,11 +529,13 @@ where
         // Calculate the rank of every maximal agreeing partition.
         let mut ranked_partitions = Vec::with_capacity(partitions.len());
 
+        let t_r = std::time::Instant::now();
         for partition in &partitions {
             let rank = decisions.calculate_rank(dag, &future_context, partition, &chain_parents, &contextual_ranks)?;
 
             ranked_partitions.push((partition.clone(), rank));
         }
+        t_rank_ms += t_r.elapsed().as_secs_f64() * 1000.0;
 
         let minimum_rank = ranked_partitions.iter().map(|(_, rank)| *rank).min().ok_or(OrderDagError::InvalidPartition)?;
 
@@ -531,7 +546,12 @@ where
         let selected_partition = if tied_partitions.len() == 1 {
             tied_partitions[0].clone()
         } else {
-            decisions.tie_break(dag, &future_context, &tied_partitions, minimum_rank, &chain_parents, &contextual_ranks)?
+            {
+                let t_t = std::time::Instant::now();
+                let res = decisions.tie_break(dag, &future_context, &tied_partitions, minimum_rank, &chain_parents, &contextual_ranks)?;
+                t_tie_ms += t_t.elapsed().as_secs_f64() * 1000.0;
+                res
+            }
         };
 
         if !tied_partitions.contains(&selected_partition) {
@@ -566,6 +586,13 @@ where
 
     validate_final_order(dag, &final_order)?;
 
+    let total_ms = t_order_total.elapsed().as_secs_f64() * 1000.0;
+    if total_ms > 500.0 {
+        log::info!(
+            "ASHWA_ORDER_TIMING blocks={} tips={} rounds={} hits={} misses={} past={:.1}ms rank={:.1}ms tie={:.1}ms total={:.1}ms",
+            block_count, tip_count, conflict_rounds.len(), cache_hits, cache_misses, t_past_ms, t_rank_ms, t_tie_ms, total_ms
+        );
+    }
     Ok(OrderDagResult { selected_tip, order: final_order, chain_parents, conflict_rounds, contextual_ranks })
 }
 
@@ -1069,6 +1096,37 @@ mod tests {
             Some(&1),
             "Definition 5 rank for block 5 at conflict point 0 must be recorded",
         );
+    }
+
+    #[test]
+    fn orders_dag_with_chain_bypassing_parent_in_future_context() {
+        // Block 4 merges block 1 but selects chain-parent 3 (chain 3->2->0),
+        // so 4 is in future(1) even though 1 is not on chain(4).
+        // Block 8 merges {7, 4}; ORDER-DAG(past(8)) resolves the conflict at 0
+        // (recording (8, 0), never (8, 1)). Outer ORDER-DAG then hits conflict
+        // point 1 between tips {8, 10} where 4 is in future(1).
+        let dag = DagSnapshot::new([
+            (0u64, vec![]),
+            (1, vec![0]),
+            (2, vec![0]),
+            (3, vec![2]),
+            (4, vec![3, 1]),
+            (5, vec![1]),
+            (6, vec![5]),
+            (7, vec![6]),
+            (8, vec![7, 4]),
+            (9, vec![1]),
+            (10, vec![9]),
+        ])
+        .unwrap();
+
+        let result = order_dag(&dag, &LowestHash)
+            .expect("ORDER-DAG must resolve chain-bypassing parent in future(g) via LCA contextual rank");
+        assert_eq!(result.chain_parents.get(&4), Some(&3));
+        assert_eq!(result.chain_parents.get(&8), Some(&7));
+        assert!(result.contextual_ranks.contains_key(&(8, 0)));
+        assert!(!result.contextual_ranks.contains_key(&(8, 1)));
+        assert_eq!(result.selected_tip, 8);
     }
 
     #[test]

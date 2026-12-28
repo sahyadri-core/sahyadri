@@ -579,14 +579,29 @@ impl HeaderProcessor {
                 crate::processes::ashwa::AshwaBlockConsensusResult { chain_parent: Some(chain_parent), ordered_mergeset: Vec::new() }
             } else {
                 // Multi-parent and genesis candidates retain full DAGKnight.
+                let t_prep = std::time::Instant::now();
                 let prepared = runner
                     .prepare_candidate_with_cache(&original_parents, ctx.hash, direct_parents.iter().copied())
                     .map_err(|error| RuleError::AshwaConsensusFailed(format!("candidate DAG context: {error:?}")))?;
+                let prep_ms = t_prep.elapsed().as_secs_f64() * 1000.0;
 
-                runner
+                let t_ord = std::time::Instant::now();
+                let ordered = runner
                     .order_prepared_candidate(prepared)
-                    .map_err(|error| RuleError::AshwaConsensusFailed(format!("candidate ORDER-DAG: {error:?}")))?
-                    .block_consensus
+                    .map_err(|error| RuleError::AshwaConsensusFailed(format!("candidate ORDER-DAG: {error:?}")))?;
+                let ord_ms = t_ord.elapsed().as_secs_f64() * 1000.0;
+
+                log::info!(
+                    "ASHWA_HDR_TIMING hash={} parents={} mergeset={} context_blocks={} prep={:.1}ms order={:.1}ms",
+                    ctx.hash,
+                    direct_parents.len(),
+                    ordered.block_consensus.ordered_mergeset.len(),
+                    ordered.context_block_count,
+                    prep_ms,
+                    ord_ms,
+                );
+
+                ordered.block_consensus
             }
         };
 

@@ -77,6 +77,48 @@ impl AshwaShadowRunner {
         Self::new_with_cache_budget(anchor, max_blocks, max_parent_edges, 64 * 1024 * 1024)
     }
 
+    /// Derives state context using the runner's OrderDagCache when the projected
+    /// DAG is topology-identical to `full_dag` (no invalid ancestors bypassed).
+    /// Falls back to uncached ordering whenever any invalid ancestor was bypassed.
+    pub fn derive_state_context_with_cache(
+        &self,
+        full_dag: &crate::processes::dagknight::DagSnapshot<Hash>,
+        projection: &crate::processes::ashwa::state_projection::StateValidDagProjection<Hash>,
+    ) -> Result<crate::model::ashwa_state_context::AshwaStateContextData, String> {
+        let unmodified = projection.dag().blocks().all(|block| {
+            match (projection.dag().parents_of(block), full_dag.parents_of(block)) {
+                (Some(proj_parents), Some(full_parents)) => proj_parents.iter().eq(full_parents.iter()),
+                _ => false,
+            }
+        });
+
+        if !unmodified {
+            return crate::processes::ashwa::state_projection::derive_ashwa_state_context(projection);
+        }
+
+        let candidate = projection.candidate();
+        let context = super::dag_context::DagContext::from_snapshot(projection.dag().clone())
+            .map_err(|error| format!("Ashwa state projection context: {error:?}"))?;
+
+        let ordering = self
+            .orchestrator
+            .order_ephemeral_candidate_with_cache(&context, &self.order_cache)
+            .map_err(|error| format!("Ashwa state projection ORDER-DAG: {error:?}"))?;
+
+        let consensus = ordering
+            .block_consensus_result(context.dag(), candidate)
+            .map_err(|error| format!("Ashwa state projection mergeset: {error:?}"))?;
+
+        let state_parent = consensus
+            .chain_parent
+            .ok_or_else(|| "non-root state projection candidate has no state parent".to_string())?;
+
+        Ok(crate::model::ashwa_state_context::AshwaStateContextData::from_projection(
+            state_parent,
+            consensus.ordered_mergeset,
+        ))
+    }
+
     /// Creates a runner with an explicit cache-owned memory budget.
     /// The runner must remain scoped to one immutable original-parent store
     /// and one set of canonical ordering rules.

@@ -485,15 +485,20 @@ impl FlowContext {
             Err(RuleError::NoTransactions)?;
         }
         let hash = block.hash();
+        let t_sub = std::time::Instant::now();
         let BlockValidationFutures { block_task, virtual_state_task } = consensus.validate_and_insert_block(block.clone());
         if let Err(err) = block_task.await {
             warn!("Validation failed for block {}: {}", hash, err);
             Err(err)?;
         }
+        let block_task_ms = t_sub.elapsed().as_secs_f64() * 1000.0;
         // Broadcast as soon as the block has been validated and inserted into the DAG
         self.hub.broadcast(make_message!(Payload::InvRelayBlock, InvRelayBlockMessage { hash: Some(hash.into()) }), None).await;
 
+        let t_virt = std::time::Instant::now();
         self.on_new_block(consensus, Default::default(), block, virtual_state_task).await;
+        let virt_ms = t_virt.elapsed().as_secs_f64() * 1000.0;
+        info!("SUBMIT_TIMING block={} block_task={:.1}ms virtual_on_new={:.1}ms total={:.1}ms", hash, block_task_ms, virt_ms, t_sub.elapsed().as_secs_f64() * 1000.0);
         self.log_block_event(BlockLogEvent::Submit(hash));
 
         Ok(())

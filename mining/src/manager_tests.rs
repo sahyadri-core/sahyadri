@@ -1146,6 +1146,7 @@ mod tests {
         mutable_tx
     }
 
+    #[allow(dead_code)]
     fn create_and_add_funding_transactions(consensus: &Arc<ConsensusMock>, count: usize) -> Vec<Transaction> {
         // Make the funding amounts always different so that funding txs have different ids
         (0..count)
@@ -1158,10 +1159,12 @@ mod tests {
             .collect_vec()
     }
 
+    #[allow(dead_code)]
     fn select_transactions<'a>(transactions: &'a [Transaction], indexes: &'a [usize]) -> impl Iterator<Item = &'a Transaction> {
         indexes.iter().map(|i| &transactions[*i])
     }
 
+    #[allow(dead_code)]
     fn create_funded_transaction<'a>(
         txs_to_spend: impl Iterator<Item = &'a Transaction>,
         output_indexes: Vec<usize>,
@@ -1171,6 +1174,7 @@ mod tests {
         create_transaction_with_change(txs_to_spend, output_indexes, change, fee)
     }
 
+    #[allow(dead_code)]
     fn create_children_tree(parent: &Transaction, depth: usize) -> Vec<Transaction> {
         let mut tree = vec![];
         let root = [parent.clone()];
@@ -1195,6 +1199,7 @@ mod tests {
         tree
     }
 
+    #[allow(dead_code)]
     fn validate_and_insert_transactions<'a>(
         mining_manager: &MiningManager,
         consensus: &dyn ConsensusApi,
@@ -1299,6 +1304,7 @@ mod tests {
         })
     }
 
+    #[allow(dead_code)]
     fn assert_transaction_count(mining_manager: &MiningManager, expected_count: usize, message: &str) {
         let count = mining_manager.transaction_count(TransactionQuery::TransactionsOnly);
         assert_eq!(expected_count, count, "{message} mempool transaction count: expected {}, got {}", expected_count, count);

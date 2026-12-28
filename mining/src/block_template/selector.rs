@@ -75,8 +75,16 @@ impl RebalancingWeightedTransactionSelector {
         };
 
         // Create the selectable transactions
-        selector.selectable_txs =
-            selector.transactions.iter().map(|x| SelectableTransaction::new(selector.calc_tx_value(x), 0, ALPHA)).collect();
+        selector.selectable_txs = selector
+            .transactions
+            .iter()
+            .map(|x| {
+                // Allow up to 100 DID ops per block (100 * 1000 gas = 100_000), matching MAX_DID_OPS_PER_BLOCK.
+                let is_did = x.tx.payload.len() >= 4 && matches!(&x.tx.payload[..4], b"DCRT" | b"DUPD" | b"DDEC");
+                let gas_limit = if is_did { 100_000 } else { 0 };
+                SelectableTransaction::new(selector.calc_tx_value(x), gas_limit, ALPHA)
+            })
+            .collect();
         // Prepare the initial candidate list
         selector.candidate_list = CandidateList::new(&selector.selectable_txs);
 
@@ -182,7 +190,7 @@ impl RebalancingWeightedTransactionSelector {
             self.total_mass += selected_tx.calculated_mass;
             self.total_fees += selected_tx.calculated_fee;
 
-            trace!("Adding tx {0} (fee per gram: {1})", selected_tx.tx.id(), selected_tx.calculated_fee / selected_tx.calculated_mass);
+            trace!("Adding tx {0} (fee per gram: {1})", selected_tx.tx.id(), selected_tx.calculated_fee / selected_tx.calculated_mass.max(1));
 
             // Mark for deletion
             selected_candidate.is_marked_for_deletion = true;
@@ -212,8 +220,14 @@ impl RebalancingWeightedTransactionSelector {
     /// The higher the number the more likely it is that the transaction will be
     /// included in the block.
     fn calc_tx_value(&self, transaction: &CandidateTransaction) -> f64 {
-        let mass_limit = self.policy.max_block_mass as f64;
-        let mass = transaction.calculated_mass as f64;
+        let mass_limit = self.policy.max_block_mass.max(1) as f64;
+        let is_did = transaction.tx.payload.len() >= 4
+            && matches!(&transaction.tx.payload[..4], b"DCRT" | b"DUPD" | b"DDEC");
+        if is_did {
+            // Free DID ops get a finite positive weight equivalent to 1 sompi/gram.
+            return 1.0 / mass_limit;
+        }
+        let mass = transaction.calculated_mass.max(1) as f64;
         let fee = transaction.calculated_fee as f64;
         if transaction.tx.subnetwork_id.is_builtin_or_native() {
             fee / mass / mass_limit

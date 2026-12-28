@@ -50,7 +50,7 @@ use crate::{
             AshwaOriginalParentsReader, AshwaShadowRunner,
             state_projection::{
                 StateProjectionResolutionError, derive_ashwa_state_context, resolve_checkpoint_state_valid_projection,
-                resolve_state_valid_projection,
+                resolve_state_valid_projection_with_fast_status,
             },
         },
         coinbase::CoinbaseManager,
@@ -160,7 +160,7 @@ pub struct VirtualStateProcessor {
     pub(super) account_roots_store: Arc<DbAccountRootsStore>,
     pub(super) account_states_store: Arc<DbAccountStatesStore>,
     pub(super) dhara_pof: Arc<parking_lot::Mutex<Option<crate::pipeline::virtual_processor::pof_bridge::AsyncDharaPoseRuntime>>>,
-    pub(super) dhara_epoch: Arc<parking_lot::Mutex<Option<crate::pipeline::virtual_processor::epoch_bridge::DharaEpochRuntime>>>,
+    pub(super) dhara_epoch: Arc<parking_lot::Mutex<Option<crate::pipeline::virtual_processor::epoch_bridge::AsyncDharaEpochRuntime>>>,
     pub(super) did_states_store: Arc<DbDidStatesStore>,
     pub(super) pruning_meta_stores: Arc<RwLock<PruningMetaStores>>,
 
@@ -264,7 +264,7 @@ pub fn dhara_pose_last_receipt(
         let mut guard = self.dhara_epoch.lock();
         if guard.is_none() {
             *guard = Some(
-                crate::pipeline::virtual_processor::epoch_bridge::DharaEpochRuntime::open_or_new(
+                crate::pipeline::virtual_processor::epoch_bridge::AsyncDharaEpochRuntime::open_or_new(
                     Some(self.db.clone()),
                     sahyadri_dhara::params::DEFAULT_KAPPA,
                     self.genesis.hash.as_bytes(),
@@ -385,7 +385,7 @@ pub fn dhara_pose_last_receipt(
                     .map(|v| v == "1" || v.eq_ignore_ascii_case("true"))
                     .unwrap_or(false)
                 {
-                    Some(crate::pipeline::virtual_processor::epoch_bridge::DharaEpochRuntime::open_default(
+                    Some(crate::pipeline::virtual_processor::epoch_bridge::AsyncDharaEpochRuntime::open_default(
                         pof_db,
                         params.genesis.hash.as_bytes(),
                     ))
@@ -927,6 +927,14 @@ pub fn dhara_pose_last_receipt(
         &self,
         direct_parents: &[Hash],
     ) -> Result<crate::model::ashwa_state_context::AshwaStateContextData, RuleError> {
+        self.resolve_state_context_for_virtual_candidate_with_known(direct_parents, None)
+    }
+
+    fn resolve_state_context_for_virtual_candidate_with_known(
+        &self,
+        direct_parents: &[Hash],
+        known_full_consensus: Option<(Hash, &[Hash])>,
+    ) -> Result<crate::model::ashwa_state_context::AshwaStateContextData, RuleError> {
         if let Some(checkpoint) = self.active_sync_wave_checkpoint().map_err(RuleError::AshwaConsensusFailed)? {
             return self
                 .resolve_checkpoint_state_context_for_virtual_candidate(direct_parents, &checkpoint)
@@ -960,12 +968,35 @@ pub fn dhara_pose_last_receipt(
         let result = self
             .ashwa_shadow_runner
             .with_candidate_dag_snapshot(&reader, candidate, direct_parents.iter().copied(), |dag| {
-                let resolution = resolve_state_valid_projection(dag, candidate, |block, projection| {
-                    let state_context = derive_ashwa_state_context(projection)
-                        .map_err(|error| format!("projected context derivation for ancestor {block}: {error}"))?;
+                let resolution = resolve_state_valid_projection_with_fast_status(
+                    dag,
+                    candidate,
+                    |block| {
+                        if block == ORIGIN {
+                            return Ok(Some(true));
+                        }
+                        let status = self
+                            .statuses_store
+                            .read()
+                            .get(block)
+                            .map_err(|error| format!("fast status lookup for {block}: {error:?}"))?;
+                        if status == StatusDisqualifiedFromChain {
+                            return Ok(Some(false));
+                        }
+                        if status == StatusStateValid {
+                            return Ok(Some(true));
+                        }
+                        Ok(None)
+                    },
+                    |block, projection| {
+                        let state_context = self
+                            .ashwa_shadow_runner
+                            .derive_state_context_with_cache(dag, projection)
+                            .map_err(|error| format!("projected context derivation for ancestor {block}: {error}"))?;
 
-                    self.validate_block_with_state_context(block, state_context)
-                });
+                        self.validate_block_with_state_context(block, state_context)
+                    },
+                );
 
                 let resolution = match resolution {
                     Ok(resolution) => resolution,
@@ -977,7 +1008,21 @@ pub fn dhara_pose_last_receipt(
                     }
                 };
 
-                derive_ashwa_state_context(&resolution.candidate_projection)
+                if resolution.invalid_ancestors.is_empty() {
+                    if let Some((cp, mergeset)) = known_full_consensus {
+                        return Ok(crate::model::ashwa_state_context::AshwaStateContextData::from_projection(
+                            cp,
+                            mergeset.to_vec(),
+                        ));
+                    }
+                    let (cp, mergeset, _) = self
+                        .ashwa_candidate_context(direct_parents)
+                        .map_err(|error| format!("cached full-DAG context for {candidate}: {error:?}"))?;
+                    return Ok(crate::model::ashwa_state_context::AshwaStateContextData::from_projection(cp, mergeset));
+                }
+
+                self.ashwa_shadow_runner
+                    .derive_state_context_with_cache(dag, &resolution.candidate_projection)
                     .map_err(|error| format!("final virtual candidate {candidate} context derivation failed: {error}"))
             })
             .map_err(|error| RuleError::AshwaConsensusFailed(format!("Ashwa virtual candidate DAG preparation failed: {error:?}")))?;
@@ -1038,12 +1083,35 @@ pub fn dhara_pose_last_receipt(
         let loaded = self
             .ashwa_shadow_runner
             .with_dag_snapshot(&reader, [candidate], |dag| -> Result<_, String> {
-                let resolution = resolve_state_valid_projection(dag, candidate, |block, projection| {
-                    let state_context = derive_ashwa_state_context(projection)
-                        .map_err(|error| format!("state-context derivation for ancestor {block}: {error}"))?;
+                let resolution = resolve_state_valid_projection_with_fast_status(
+                    dag,
+                    candidate,
+                    |block| {
+                        if block == ORIGIN {
+                            return Ok(Some(true));
+                        }
+                        let status = self
+                            .statuses_store
+                            .read()
+                            .get(block)
+                            .map_err(|error| format!("fast status lookup for {block}: {error:?}"))?;
+                        if status == StatusDisqualifiedFromChain {
+                            return Ok(Some(false));
+                        }
+                        if status == StatusStateValid {
+                            return Ok(Some(true));
+                        }
+                        Ok(None)
+                    },
+                    |block, projection| {
+                        let state_context = self
+                            .ashwa_shadow_runner
+                            .derive_state_context_with_cache(dag, projection)
+                            .map_err(|error| format!("state-context derivation for ancestor {block}: {error}"))?;
 
-                    self.validate_block_with_state_context(block, state_context)
-                });
+                        self.validate_block_with_state_context(block, state_context)
+                    },
+                );
 
                 let resolution = match resolution {
                     Ok(resolution) => resolution,
@@ -1055,7 +1123,9 @@ pub fn dhara_pose_last_receipt(
                     }
                 };
 
-                let state_context = derive_ashwa_state_context(&resolution.candidate_projection)
+                let state_context = self
+                    .ashwa_shadow_runner
+                    .derive_state_context_with_cache(dag, &resolution.candidate_projection)
                     .map_err(|error| format!("target state-context derivation for {candidate}: {error}"))?;
 
                 let stored = self
@@ -1101,12 +1171,35 @@ pub fn dhara_pose_last_receipt(
         let resolved = self
             .ashwa_shadow_runner
             .with_dag_snapshot(&reader, [candidate], |dag| -> Result<_, String> {
-                let resolution = resolve_state_valid_projection(dag, candidate, |block, projection| {
-                    let state_context = derive_ashwa_state_context(projection)
-                        .map_err(|error| format!("state-context derivation for {block}: {error}"))?;
+                let resolution = resolve_state_valid_projection_with_fast_status(
+                    dag,
+                    candidate,
+                    |block| {
+                        if block == ORIGIN {
+                            return Ok(Some(true));
+                        }
+                        let status = self
+                            .statuses_store
+                            .read()
+                            .get(block)
+                            .map_err(|error| format!("fast status lookup for {block}: {error:?}"))?;
+                        if status == StatusDisqualifiedFromChain {
+                            return Ok(Some(false));
+                        }
+                        if status == StatusStateValid {
+                            return Ok(Some(true));
+                        }
+                        Ok(None)
+                    },
+                    |block, projection| {
+                        let state_context = self
+                            .ashwa_shadow_runner
+                            .derive_state_context_with_cache(dag, projection)
+                            .map_err(|error| format!("state-context derivation for {block}: {error}"))?;
 
-                    self.validate_block_with_state_context(block, state_context)
-                });
+                        self.validate_block_with_state_context(block, state_context)
+                    },
+                );
 
                 let resolution = match resolution {
                     Ok(resolution) => resolution,
@@ -1118,7 +1211,8 @@ pub fn dhara_pose_last_receipt(
                     }
                 };
 
-                derive_ashwa_state_context(&resolution.candidate_projection)
+                self.ashwa_shadow_runner
+                    .derive_state_context_with_cache(dag, &resolution.candidate_projection)
                     .map_err(|error| format!("candidate state-context derivation for {candidate}: {error}"))
             })
             .map_err(|error| format!("Ashwa original-parent DAG load for {candidate}: {error:?}"))?;
@@ -1307,6 +1401,15 @@ pub fn dhara_pose_last_receipt(
             return true;
         }
 
+        if let Ok(status) = self.statuses_store.read().get(tip) {
+            if status == StatusStateValid {
+                return true;
+            }
+            if status == StatusDisqualifiedFromChain {
+                return false;
+            }
+        }
+
         let result = self
             .resolve_state_context_for_candidate(tip)
             .and_then(|state_context| self.validate_block_with_state_context(tip, state_context));
@@ -1361,6 +1464,7 @@ pub fn dhara_pose_last_receipt(
     }
 
     fn resolve_virtual(self: &Arc<Self>) {
+        let t_rv = std::time::Instant::now();
         let pruning_point = match self.pruning_point_store.read().pruning_point().optional() {
             Ok(Some(pp)) => pp,
             _ => {
@@ -1376,11 +1480,15 @@ pub fn dhara_pose_last_receipt(
                 return;
             }
         };
-        let (ashwa_finality_tip, _, ashwa_finality_metrics) = match self.ashwa_candidate_context(&prev_state.parents) {
-            Ok(candidate) => candidate,
-            Err(error) => {
-                log::error!("ASHWA_FINALITY: cannot resolve previous virtual candidate: {:?}", error);
-                return;
+        let (ashwa_finality_tip, ashwa_finality_dag_score) = if prev_state.ashwa_consensus_data.chain_parent != ORIGIN {
+            (prev_state.ashwa_consensus_data.chain_parent, prev_state.ashwa_consensus_data.dag_score)
+        } else {
+            match self.ashwa_candidate_context(&prev_state.parents) {
+                Ok((cp, _, metrics)) => (cp, metrics.dag_score),
+                Err(error) => {
+                    log::error!("ASHWA_FINALITY: cannot resolve previous virtual candidate: {:?}", error);
+                    return;
+                }
             }
         };
 
@@ -1388,7 +1496,7 @@ pub fn dhara_pose_last_receipt(
 
         let finality_point = match crate::processes::ashwa::depth::calculate_depth_point(
             finality_chain_parent,
-            ashwa_finality_metrics.dag_score,
+            ashwa_finality_dag_score,
             pruning_point,
             self.depth_manager.finality_depth(),
             self.genesis.hash,
@@ -1436,23 +1544,17 @@ pub fn dhara_pose_last_receipt(
             .collect_vec();
         drop(prune_guard);
 
-        let prev_sink = match self.ashwa_candidate_context(&prev_state.parents) {
-            Ok((chain_parent, _, _)) => chain_parent,
-            Err(error) => {
-                log::error!(
-                    "SAHYADRI: cannot resolve previous Ashwa virtual sink from                      persisted virtual parents {:?}: {:?}",
-                    prev_state.parents,
-                    error
-                );
-                return;
-            }
-        };
+        let prev_sink = ashwa_finality_tip;
+        let finality_ms = t_rv.elapsed().as_secs_f64() * 1000.0;
 
+        let t_sink = std::time::Instant::now();
         let (new_sink, virtual_parent_candidates) = self.sink_search_algorithm(prev_sink, tips, finality_point, pruning_point);
+        let sink_search_ms = t_sink.elapsed().as_secs_f64() * 1000.0;
         if !self.ensure_ashwa_chain_state_valid(new_sink) {
             log::error!("SAHYADRI: refusing to publish virtual state because selected sink {} is not Ashwa-state-valid", new_sink);
             return;
         }
+        let t_pick = std::time::Instant::now();
         let (virtual_parents, virtual_ashwa_consensus_data) =
             match self.pick_virtual_parents(new_sink, virtual_parent_candidates, finality_point, pruning_point) {
                 Ok(result) => result,
@@ -1461,18 +1563,15 @@ pub fn dhara_pose_last_receipt(
                     return;
                 }
             };
-        let final_sink = match self.ashwa_candidate_context(&virtual_parents) {
-            Ok((chain_parent, _, _)) => chain_parent,
-            Err(error) => {
-                log::error!("ASHWA_VIRTUAL_SELECTION: cannot derive final chain parent from {:?}: {:?}", virtual_parents, error);
-                return;
-            }
-        };
+        let pick_parents_ms = t_pick.elapsed().as_secs_f64() * 1000.0;
+        let final_sink = virtual_ashwa_consensus_data.chain_parent;
+        let vp_len = virtual_parents.len();
 
         // ASHWA_SELECTED_CHAIN_PATH_V2
         // Reachability is now anchored by Ashwa chain_parent. Therefore the
         // selected-chain delta must connect the previous and new Ashwa sinks.
         // ChainPath remains the generic index/update representation.
+        let t_commit = std::time::Instant::now();
         let chain_path = self.dag_traversal_manager.calculate_chain_path(prev_sink, final_sink, None);
         let new_virtual_state =
             match self.calculate_and_commit_virtual_state(virtual_read, virtual_parents, virtual_ashwa_consensus_data, &chain_path) {
@@ -1482,15 +1581,17 @@ pub fn dhara_pose_last_receipt(
                     return;
                 }
             };
+        let commit_ms = t_commit.elapsed().as_secs_f64() * 1000.0;
+        let total_rv_ms = t_rv.elapsed().as_secs_f64() * 1000.0;
+        if total_rv_ms >= 50.0 {
+            log::info!(
+                "RESOLVE_VIRTUAL_TIMING total={:.1}ms finality={:.1}ms sink_search={:.1}ms pick_parents={:.1}ms commit={:.1}ms parents={}",
+                total_rv_ms, finality_ms, sink_search_ms, pick_parents_ms, commit_ms, vp_len
+            );
+        }
 
-        let (sink_ashwa_chain_parent, _, sink_ashwa_metrics) = match self.ashwa_candidate_context(&new_virtual_state.parents) {
-            Ok(context) => context,
-            Err(error) => {
-                log::error!("ASHWA_PRUNING: cannot derive virtual pruning context: {:?}", error);
-                return;
-            }
-        };
-
+        let sink_ashwa_chain_parent = new_virtual_state.ashwa_consensus_data.chain_parent;
+        let sink_ashwa_dag_score = new_virtual_state.ashwa_consensus_data.dag_score;
         let sink_ashwa_chain_parent = (sink_ashwa_chain_parent != ORIGIN).then_some(sink_ashwa_chain_parent);
 
         // Update the pruning processor about the virtual state change
@@ -1499,7 +1600,7 @@ pub fn dhara_pose_last_receipt(
         let _consume = self.pruning_receiver.try_iter().count();
         if let Err(e) = self
             .pruning_sender
-            .send(PruningProcessingMessage::Process { sink_ashwa_chain_parent, sink_ashwa_dag_score: sink_ashwa_metrics.dag_score })
+            .send(PruningProcessingMessage::Process { sink_ashwa_chain_parent, sink_ashwa_dag_score })
         {
             log::error!("SAHYADRI: failed to send Process to pruning processor: {:?}", e);
         }
@@ -1511,7 +1612,7 @@ pub fn dhara_pose_last_receipt(
             .unwrap_or_else(|e| log::error!("SAHYADRI: notification channel send failed: {:?}", e));
         let _ = virtual_parents; // reserved for future RegistryChanged-equivalent
         self.notification_root
-            .notify(Notification::SinkBlueScoreChanged(SinkBlueScoreChangedNotification::new(sink_ashwa_metrics.dag_score)))
+            .notify(Notification::SinkBlueScoreChanged(SinkBlueScoreChangedNotification::new(sink_ashwa_dag_score)))
             .unwrap_or_else(|e| log::error!("SAHYADRI: notification channel send failed: {:?}", e));
         self.notification_root
             .notify(Notification::VirtualDaaScoreChanged(VirtualDaaScoreChangedNotification::new(new_virtual_state.daa_score)))
@@ -2183,8 +2284,8 @@ pub fn dhara_pose_last_receipt(
                                             log::warn!("DHARA PoF: async enqueue skipped for {}: {}", hash, e);
                                         }
                                     }
-                                    if let Some(ref mut epoch_rt) = *self.dhara_epoch.lock() {
-                                        if let Err(e) = epoch_rt.on_block_committed_with_header(&header, &changes) {
+                                    if let Some(ref epoch_rt) = *self.dhara_epoch.lock() {
+                                        if let Err(e) = epoch_rt.enqueue_block(&header, changes.clone()) {
                                             log::warn!("DHARA Epoch: async enqueue skipped for {}: {}", hash, e);
                                         }
                                     }
@@ -2405,8 +2506,14 @@ pub fn dhara_pose_last_receipt(
         // These tips failed only the chain-parent state-validity check.
         // Preserve their deterministic rejection order for DAG-parent trials.
         let mut state_invalid_sink_candidates: Vec<Hash> = Vec::new();
+        let t_sink_all = std::time::Instant::now();
+        let mut sink_iters = 0usize;
+        let mut sink_ctx_ms = 0.0f64;
+        let mut sink_fin_ms = 0.0f64;
+        let mut sink_state_ms = 0.0f64;
 
         loop {
+            sink_iters += 1;
             if eligible_tips.is_empty() {
                 log::warn!(
                     "ASHWA_VIRTUAL_SELECTION: no eligible tip remains; \
@@ -2420,6 +2527,7 @@ pub fn dhara_pose_last_receipt(
 
             // This computes the canonical DAGKnight chain parent and
             // ordered mergeset for a conceptual child of the current tips.
+            let t_ctx = std::time::Instant::now();
             let (ashwa_sink, ordered_mergeset, _) = match self.ashwa_candidate_context(&eligible_tips) {
                 Ok(result) => result,
                 Err(error) => {
@@ -2433,6 +2541,8 @@ pub fn dhara_pose_last_receipt(
                     return (prev_sink, VecDeque::new());
                 }
             };
+
+            sink_ctx_ms += t_ctx.elapsed().as_secs_f64() * 1000.0;
 
             // A non-genesis virtual candidate must select one of its
             // direct parents as its Ashwa chain parent.
@@ -2448,6 +2558,7 @@ pub fn dhara_pose_last_receipt(
 
             // Keep the existing finality safety fence during the
             // staged migration. This is not the final Ashwa finality design.
+            let t_fin = std::time::Instant::now();
             let ashwa_finality_valid = match self.is_ashwa_chain_ancestor(finality_point, ashwa_sink) {
                 Ok(is_ancestor) => is_ancestor,
                 Err(error) => {
@@ -2455,6 +2566,8 @@ pub fn dhara_pose_last_receipt(
                     false
                 }
             };
+
+            sink_fin_ms += t_fin.elapsed().as_secs_f64() * 1000.0;
 
             if !ashwa_finality_valid {
                 log::warn!(
@@ -2469,7 +2582,10 @@ pub fn dhara_pose_last_receipt(
                 continue;
             }
 
-            if !self.ensure_ashwa_chain_state_valid(ashwa_sink) {
+            let t_state = std::time::Instant::now();
+            let state_valid_ok = self.ensure_ashwa_chain_state_valid(ashwa_sink);
+            sink_state_ms += t_state.elapsed().as_secs_f64() * 1000.0;
+            if !state_valid_ok {
                 log::warn!(
                     "ASHWA_VIRTUAL_SELECTION: excluding {} because its Ashwa \
                      chain-state path is not valid as a chain parent; preserving \
@@ -2527,6 +2643,17 @@ pub fn dhara_pose_last_receipt(
                 eligible_tips.len(),
                 ordered_mergeset.len(),
                 candidates.len()
+            );
+
+            log::info!(
+                "ASHWA_SINK_TIMING raw_tips={} eligible_tips={} iters={} ctx={:.1}ms finality={:.1}ms state_valid={:.1}ms total={:.1}ms",
+                raw_tip_count,
+                eligible_tips.len(),
+                sink_iters,
+                sink_ctx_ms,
+                sink_fin_ms,
+                sink_state_ms,
+                t_sink_all.elapsed().as_secs_f64() * 1000.0
             );
 
             return (ashwa_sink, candidates);
@@ -2601,6 +2728,12 @@ pub fn dhara_pose_last_receipt(
             return Ok((virtual_parents, compatibility));
         }
 
+        let t_pick = std::time::Instant::now();
+        let mut pick_trials: usize = 0;
+        let mut pick_ctx_ms: f64 = 0.0;
+        let mut pick_proj_ms: f64 = 0.0;
+        let mut accepted_consensus: Option<(Hash, Vec<Hash>, AshwaMetricsData)> = None;
+
         while let Some(candidate) = candidates.pop_front() {
             if virtual_parents.len() >= max_block_parents {
                 break;
@@ -2638,10 +2771,22 @@ pub fn dhara_pose_last_receipt(
                 virtual_parents.len()
             );
 
+            // Cheap O(parents) antichain pre-filter before loading full DAG from RocksDB.
+            if virtual_parents.iter().any(|&p| {
+                self.reachability_service.is_dag_ancestor_of(p, candidate)
+                    || self.reachability_service.is_dag_ancestor_of(candidate, p)
+            }) {
+                continue;
+            }
+
             let mut trial_parents = virtual_parents.clone();
             trial_parents.push(candidate);
 
-            let (trial_chain_parent, trial_ordered_mergeset, _) = match self.ashwa_candidate_context(&trial_parents) {
+            pick_trials += 1;
+            let t_c = std::time::Instant::now();
+            let ctx_res = self.ashwa_candidate_context(&trial_parents);
+            pick_ctx_ms += t_c.elapsed().as_secs_f64() * 1000.0;
+            let (trial_chain_parent, trial_ordered_mergeset, trial_metrics) = match ctx_res {
                 Ok(result) => result,
                 Err(error) => {
                     log::warn!(
@@ -2678,7 +2823,13 @@ pub fn dhara_pose_last_receipt(
             // Validate account execution independently against the complete
             // parent-set projection. Invalid side ancestry may be bypassed,
             // but cannot become the canonical chain parent.
-            if let Err(error) = self.resolve_state_context_for_virtual_candidate(&trial_parents) {
+            let t_p = std::time::Instant::now();
+            let proj_res = self.resolve_state_context_for_virtual_candidate_with_known(
+                &trial_parents,
+                Some((trial_chain_parent, &trial_ordered_mergeset)),
+            );
+            pick_proj_ms += t_p.elapsed().as_secs_f64() * 1000.0;
+            if let Err(error) = proj_res {
                 log::warn!(
                     "ASHWA_VIRTUAL_SELECTION: excluding candidate {} because its complete parent set has no valid state projection: {:?}",
                     candidate,
@@ -2732,9 +2883,15 @@ pub fn dhara_pose_last_receipt(
 
             virtual_parents.push(candidate);
             selected_parent = trial_chain_parent;
+            accepted_consensus = Some((trial_chain_parent, trial_ordered_mergeset, trial_metrics));
         }
 
-        let compatibility = self.ashwa_virtual_state_data(&virtual_parents)?;
+        let compatibility = match accepted_consensus {
+            Some((cp, mergeset, metrics)) => {
+                AshwaVirtualStateData::from_ashwa(metrics.dag_score, metrics.cumulative_work, cp, mergeset)
+            }
+            None => self.ashwa_virtual_state_data(&virtual_parents)?,
+        };
 
         log::debug!(
             "ASHWA_VIRTUAL_PARENTS_SELECTED chain_parent={} parent_count={} parents={:?} mergeset_limit={}",
@@ -2742,6 +2899,15 @@ pub fn dhara_pose_last_receipt(
             virtual_parents.len(),
             virtual_parents,
             mergeset_size_limit
+        );
+
+        log::info!(
+            "ASHWA_PICK_TIMING trials={} selected_parents={} ctx={:.1}ms proj={:.1}ms total={:.1}ms",
+            pick_trials,
+            virtual_parents.len(),
+            pick_ctx_ms,
+            pick_proj_ms,
+            t_pick.elapsed().as_secs_f64() * 1000.0,
         );
 
         Ok((virtual_parents, compatibility))
@@ -2866,7 +3032,11 @@ pub fn dhara_pose_last_receipt(
         txs: Vec<Transaction>,
         calculated_fees: Vec<u64>,
     ) -> Result<BlockTemplate, RuleError> {
-        let (_, _, ashwa_dag_score) = self.ashwa_candidate_context(&virtual_state.parents)?;
+        let ashwa_dag_score = if virtual_state.ashwa_consensus_data.chain_parent != ORIGIN {
+            virtual_state.ashwa_consensus_data.dag_score
+        } else {
+            self.ashwa_candidate_context(&virtual_state.parents)?.2.dag_score
+        };
 
         let state_context = self.resolve_state_context_for_virtual_candidate(&virtual_state.parents)?;
 
@@ -2875,7 +3045,7 @@ pub fn dhara_pose_last_receipt(
             miner_data,
             txs,
             calculated_fees,
-            Some((state_context, ashwa_dag_score.dag_score)),
+            Some((state_context, ashwa_dag_score)),
         )?;
 
         self.apply_authoritative_ashwa_daa_to_template(&mut template)?;

@@ -6,7 +6,7 @@
 use std::collections::BTreeSet;
 
 use super::DagSnapshot;
-use super::k_coloring::{ContextualKColoringRules, KColoringError, KColoringRules, k_coloring};
+use super::k_coloring::{ContextualKColoringRules, KColoringError, KColoringMemo, KColoringRules, k_coloring_with_memo};
 use super::umc::{DEFAULT_UMC_FUTURE_CACHE_BYTES, UmcFutureCache, umc_vote_with_cache};
 
 /// Additional context required by Calculate-Rank.
@@ -100,59 +100,629 @@ where
         return Err(RankError::UnknownCandidate);
     }
 
-    let all_blocks: BTreeSet<H> = dag.blocks().collect();
-    // g(k) = floor(sqrt(k)).
-    //
-    // Conservative finite bound for this implementation:
-    // at k = |G|^2, g(k) = |G|. Since the UMC context contains
-    // at most |G| outside blocks and K-Colouring retains the
-    // context genesis in its blue set, this deficit is sufficient
-    // for UMC to pass.
-    //
-    // IMPORTANT: The paper's termination discussion claims the
-    // tighter bound k = |G|. The generated star-DAG regression
-    // demonstrates that the current implementation does not meet
-    // that claim. Keep this conservative bound until the discrepancy
-    // between Algorithm 3, K-Colouring and UMC is resolved.
-    let block_count = all_blocks.len();
+    let block_count = dag.topological_order().len();
     let max_rank = block_count.checked_mul(block_count).ok_or(RankError::RankBoundOverflow)?;
 
-    // Reuse strict-future sets across the k search for each stable
-    // representative context. The cache is bounded and invocation-local.
-    let mut umc_future_cache = UmcFutureCache::new(DEFAULT_UMC_FUTURE_CACHE_BYTES);
+    if dag.genesis().is_some() {
+        return dense_rank::calculate_rank_dense(dag, &representatives, max_rank, rules);
+    }
 
-    for k in 0..=max_rank {
-        for &representative in &representatives {
-            let coloring = match k_coloring(dag, representative, k, false, rules) {
+    // Fallback for invalid multi-root DAGs (preserves exact error semantics).
+    let all_blocks: BTreeSet<H> = dag.blocks().collect();
+    let mut umc_future_cache = UmcFutureCache::new(DEFAULT_UMC_FUTURE_CACHE_BYTES);
+    let mut rep_contexts = Vec::with_capacity(representatives.len());
+    for &representative in &representatives {
+        let mut strict_future = dag.future(representative);
+        strict_future.remove(&representative);
+        let included: BTreeSet<H> = all_blocks.difference(&strict_future).copied().collect();
+        let context = induced_subdag(dag, &included)?;
+        rep_contexts.push((representative, included, context));
+    }
+
+    let mut k = 0usize;
+    while k <= max_rank {
+        let mut memo = KColoringMemo::new();
+        let mut next_change_k: Option<usize> = None;
+        for (representative, included, context) in &rep_contexts {
+            let coloring = match k_coloring_with_memo(dag, *representative, k, false, rules, &mut memo, &mut next_change_k) {
                 Ok(result) => result,
                 Err(KColoringError::NoEligibleParent) => continue,
                 Err(error) => return Err(RankError::Coloring(error)),
             };
-
-            // Paper's future(B) is strict. DagSnapshot::future()
-            // includes B itself, so remove B before constructing G\future(B).
-            let mut strict_future = dag.future(representative);
-            strict_future.remove(&representative);
-
-            let included: BTreeSet<H> = all_blocks.difference(&strict_future).copied().collect();
-
-            let context = induced_subdag(dag, &included)?;
-
-            let cluster: BTreeSet<H> = coloring.blues.intersection(&included).copied().collect();
-
-            if umc_vote_with_cache(&context, &cluster, rank_deficit(k), representative, &mut umc_future_cache) == Some(1) {
+            let cluster: BTreeSet<H> = coloring.blues.intersection(included).copied().collect();
+            if umc_vote_with_cache(context, &cluster, rank_deficit(k), *representative, &mut umc_future_cache) == Some(1) {
                 return Ok(k);
+            }
+        }
+        k = k.saturating_add(1);
+    }
+
+    Err(RankError::NoSatisfyingRank)
+}
+
+mod dense_rank {
+    use std::cmp::Reverse;
+    use std::collections::{BTreeMap, BinaryHeap};
+
+    use super::super::DagSnapshot;
+    use super::super::k_coloring::{KColoringError, KColoringRules};
+    use super::{RankError, rank_deficit};
+
+    const INLINE_WORDS: usize = 8; // Covers up to 512 blocks on the stack with zero heap allocations.
+
+    #[derive(Clone)]
+    enum BitSet {
+        Inline { words: usize, data: [u64; INLINE_WORDS] },
+        Heap(Vec<u64>),
+    }
+
+    impl BitSet {
+        #[inline]
+        fn empty(words: usize) -> Self {
+            if words <= INLINE_WORDS {
+                Self::Inline { words, data: [0u64; INLINE_WORDS] }
+            } else {
+                Self::Heap(vec![0u64; words])
+            }
+        }
+
+        fn full(n: usize, words: usize) -> Self {
+            let mut bs = Self::empty(words);
+            let full_words = n / 64;
+            let rem = n % 64;
+            let slice = bs.as_mut_slice();
+            for w in slice.iter_mut().take(full_words) {
+                *w = u64::MAX;
+            }
+            if rem > 0 {
+                slice[full_words] = (1u64 << rem) - 1;
+            }
+            bs
+        }
+
+        #[inline]
+        fn as_slice(&self) -> &[u64] {
+            match self {
+                Self::Inline { words, data } => &data[..*words],
+                Self::Heap(v) => v.as_slice(),
+            }
+        }
+
+        #[inline]
+        fn as_mut_slice(&mut self) -> &mut [u64] {
+            match self {
+                Self::Inline { words, data } => &mut data[..*words],
+                Self::Heap(v) => v.as_mut_slice(),
+            }
+        }
+
+        #[inline]
+        fn set(&mut self, idx: usize) {
+            self.as_mut_slice()[idx >> 6] |= 1u64 << (idx & 63);
+        }
+
+        #[inline]
+        fn contains(&self, idx: usize) -> bool {
+            (self.as_slice()[idx >> 6] & (1u64 << (idx & 63))) != 0
+        }
+
+        #[inline]
+        fn or_assign(&mut self, other: &Self) {
+            for (a, &b) in self.as_mut_slice().iter_mut().zip(other.as_slice()) {
+                *a |= b;
+            }
+        }
+
+        #[inline]
+        fn and(&self, other: &Self) -> Self {
+            let mut out = Self::empty(self.as_slice().len());
+            for ((dst, &a), &b) in out.as_mut_slice().iter_mut().zip(self.as_slice()).zip(other.as_slice()) {
+                *dst = a & b;
+            }
+            out
+        }
+
+        #[inline]
+        fn and_not(&self, other: &Self) -> Self {
+            let mut out = Self::empty(self.as_slice().len());
+            for ((dst, &a), &b) in out.as_mut_slice().iter_mut().zip(self.as_slice()).zip(other.as_slice()) {
+                *dst = a & !b;
+            }
+            out
+        }
+
+        #[inline]
+        fn count_ones(&self) -> usize {
+            self.as_slice().iter().map(|w| w.count_ones() as usize).sum()
+        }
+
+        #[inline]
+        fn and_count_ones(&self, other: &Self) -> usize {
+            self.as_slice().iter().zip(other.as_slice()).map(|(&a, &b)| (a & b).count_ones() as usize).sum()
+        }
+
+        #[inline]
+        fn is_subset_of(&self, other: &Self) -> bool {
+            self.as_slice().iter().zip(other.as_slice()).all(|(&a, &b)| (a & !b) == 0)
+        }
+
+        #[inline]
+        fn for_each_set_bit(&self, mut f: impl FnMut(usize)) {
+            for (wi, &word) in self.as_slice().iter().enumerate() {
+                let mut w = word;
+                let base = wi << 6;
+                while w != 0 {
+                    let tz = w.trailing_zeros() as usize;
+                    f(base + tz);
+                    w &= w - 1;
+                }
             }
         }
     }
 
-    Err(RankError::NoSatisfyingRank)
+    #[inline]
+    fn record_next_k(slot: &mut Option<usize>, candidate: usize) {
+        *slot = Some(match *slot {
+            Some(prev) => prev.min(candidate),
+            None => candidate,
+        });
+    }
+
+    struct DenseDag<H: Copy + Ord> {
+        n: usize,
+        words: usize,
+        genesis_idx: usize,
+        topo_blocks: Vec<H>,
+        parents: Vec<Vec<usize>>,
+        children: Vec<Vec<usize>>,
+        hash_rank: Vec<usize>,
+        past_inc: Vec<BitSet>,
+        future_strict: Vec<BitSet>,
+        anticone_full: Vec<BitSet>,
+        agrees_cache: Vec<Vec<Option<Result<bool, KColoringError>>>>,
+        rank_cache: Vec<Vec<Option<Result<usize, KColoringError>>>>,
+    }
+
+    impl<H: Copy + Ord> DenseDag<H> {
+        fn new<R: KColoringRules<H>>(dag: &DagSnapshot<H>, rules: &R) -> Result<(Self, BTreeMap<H, usize>), RankError> {
+            let genesis_hash = dag.genesis().ok_or(RankError::Coloring(KColoringError::InvalidContext))?;
+            let topo_blocks: Vec<H> = dag.topological_order().to_vec();
+            let n = topo_blocks.len();
+            let words = ((n + 63) / 64).max(1);
+
+            let mut id_of = BTreeMap::new();
+            for (i, &h) in topo_blocks.iter().enumerate() {
+                id_of.insert(h, i);
+            }
+            let genesis_idx = *id_of.get(&genesis_hash).ok_or(RankError::Coloring(KColoringError::InvalidContext))?;
+
+            let mut parents = vec![Vec::new(); n];
+            let mut children = vec![Vec::new(); n];
+            for (u, &h) in topo_blocks.iter().enumerate() {
+                if let Some(ps) = dag.parents_of(h) {
+                    parents[u].reserve(ps.len());
+                    for &p in ps {
+                        let pi = *id_of.get(&p).ok_or(RankError::Coloring(KColoringError::InvalidPastSubgraph))?;
+                        parents[u].push(pi);
+                        children[pi].push(u);
+                    }
+                }
+            }
+
+            let mut order: Vec<usize> = (0..n).collect();
+            order.sort_by(|&a, &b| rules.compare_hash(&topo_blocks[a], &topo_blocks[b]).then_with(|| topo_blocks[a].cmp(&topo_blocks[b])));
+            let mut hash_rank = vec![0usize; n];
+            for (pos, &u) in order.iter().enumerate() {
+                hash_rank[u] = pos;
+            }
+
+            let mut past_inc = vec![BitSet::empty(words); n];
+            for u in 0..n {
+                past_inc[u].set(u);
+                for &p in &parents[u] {
+                    let p_bits = past_inc[p].clone();
+                    past_inc[u].or_assign(&p_bits);
+                }
+            }
+
+            let mut future_strict = vec![BitSet::empty(words); n];
+            for u in (0..n).rev() {
+                for &c in &children[u] {
+                    future_strict[u].set(c);
+                    let c_bits = future_strict[c].clone();
+                    future_strict[u].or_assign(&c_bits);
+                }
+            }
+
+            let all_mask = BitSet::full(n, words);
+            let mut anticone_full = Vec::with_capacity(n);
+            for u in 0..n {
+                let mut related = past_inc[u].clone();
+                related.or_assign(&future_strict[u]);
+                anticone_full.push(all_mask.and_not(&related));
+            }
+
+            let agrees_cache = parents.iter().map(|ps| vec![None; ps.len()]).collect();
+            let rank_cache = parents.iter().map(|ps| vec![None; ps.len()]).collect();
+
+            Ok((
+                Self {
+                    n,
+                    words,
+                    genesis_idx,
+                    topo_blocks,
+                    parents,
+                    children,
+                    hash_rank,
+                    past_inc,
+                    future_strict,
+                    anticone_full,
+                    agrees_cache,
+                    rank_cache,
+                },
+                id_of,
+            ))
+        }
+
+        fn hash_topological_order(&self, subset: &BitSet) -> Vec<usize> {
+            let mut indegree = vec![0u32; self.n];
+            let mut ready = BinaryHeap::<Reverse<(usize, usize)>>::new();
+
+            subset.for_each_set_bit(|v| {
+                let mut deg = 0u32;
+                for &p in &self.parents[v] {
+                    if subset.contains(p) {
+                        deg += 1;
+                    }
+                }
+                indegree[v] = deg;
+                if deg == 0 {
+                    ready.push(Reverse((self.hash_rank[v], v)));
+                }
+            });
+
+            let mut order = Vec::with_capacity(subset.count_ones());
+            while let Some(Reverse((_, v))) = ready.pop() {
+                order.push(v);
+                for &c in &self.children[v] {
+                    if subset.contains(c) {
+                        indegree[c] -= 1;
+                        if indegree[c] == 0 {
+                            ready.push(Reverse((self.hash_rank[c], c)));
+                        }
+                    }
+                }
+            }
+            order
+        }
+    }
+
+    struct RepContext {
+        rep_idx: usize,
+        included_mask: BitSet,
+        context_len: usize,
+        future_len_in_ctx: Vec<usize>,
+    }
+
+    #[derive(Clone)]
+    enum MemoEntry {
+        Ok { blues: BitSet, blues_len: usize, chain: BitSet, next_k: Option<usize> },
+        NoEligibleParent(Option<usize>),
+    }
+
+    #[inline]
+    fn dense_umc_passes<H: Copy + Ord>(dense: &DenseDag<H>, rep_ctx: &RepContext, cluster: &BitSet, deficit: usize) -> bool {
+        if !cluster.contains(dense.genesis_idx) {
+            return false;
+        }
+
+        let mut pos_votes = BitSet::empty(dense.words);
+        let mut pos_total = 0usize;
+        let deficit_i = deficit as i128;
+
+        // Iterate cluster nodes strictly from highest topological index to lowest.
+        for wi in (0..dense.words).rev() {
+            let mut w = cluster.as_slice()[wi];
+            let base = wi << 6;
+            while w != 0 {
+                let bit = 63 - w.leading_zeros() as usize;
+                let b = base + bit;
+                w &= !(1u64 << bit);
+
+                let pos_in_f = dense.future_strict[b].and_count_ones(&pos_votes) as i128;
+                let total_f = rep_ctx.future_len_in_ctx[b] as i128;
+                if pos_in_f * 2 - total_f + deficit_i >= 0 {
+                    pos_votes.set(b);
+                    pos_total += 1;
+                }
+            }
+        }
+
+        (pos_total as i128) * 2 - (rep_ctx.context_len as i128) + deficit_i >= 0
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn dense_k_coloring<H: Copy + Ord, R: KColoringRules<H>>(
+        orig_dag: &DagSnapshot<H>,
+        dense: &mut DenseDag<H>,
+        u: usize,
+        k: usize,
+        free_search: bool,
+        is_past_subdag: bool,
+        memo: &mut [Option<MemoEntry>],
+        next_k: &mut Option<usize>,
+        anticone_cache: &mut BTreeMap<(usize, usize, bool), Vec<usize>>,
+        rules: &R,
+    ) -> Result<(BitSet, usize, BitSet), KColoringError> {
+        let memo_slot = (u << 1) | (free_search as usize);
+        if is_past_subdag {
+            if let Some(entry) = &memo[memo_slot] {
+                match entry {
+                    MemoEntry::Ok { blues, blues_len, chain, next_k: cached_nk } => {
+                        if let Some(nk) = *cached_nk {
+                            record_next_k(next_k, nk);
+                        }
+                        return Ok((blues.clone(), *blues_len, chain.clone()));
+                    }
+                    MemoEntry::NoEligibleParent(cached_nk) => {
+                        if let Some(nk) = *cached_nk {
+                            record_next_k(next_k, nk);
+                        }
+                        return Err(KColoringError::NoEligibleParent);
+                    }
+                }
+            }
+        }
+
+        let parent_count = dense.parents[u].len();
+        if parent_count == 0 {
+            let empty = BitSet::empty(dense.words);
+            if is_past_subdag {
+                memo[memo_slot] = Some(MemoEntry::Ok {
+                    blues: empty.clone(),
+                    blues_len: 0,
+                    chain: empty.clone(),
+                    next_k: None,
+                });
+            }
+            return Ok((empty.clone(), 0, empty));
+        }
+
+        let mut local_next_k: Option<usize> = None;
+        let mut best: Option<(usize, usize, BitSet, BitSet)> = None;
+
+        for pi in 0..parent_count {
+            let parent = dense.parents[u][pi];
+            let agrees = match &dense.agrees_cache[u][pi] {
+                Some(res) => res.clone()?,
+                None => {
+                    let res = rules.agrees(orig_dag, dense.topo_blocks[parent], dense.topo_blocks[u]);
+                    dense.agrees_cache[u][pi] = Some(res.clone());
+                    res?
+                }
+            };
+
+            let child_free_search = if agrees {
+                Some(free_search)
+            } else if free_search {
+                Some(true)
+            } else {
+                let r = match &dense.rank_cache[u][pi] {
+                    Some(res) => res.clone()?,
+                    None => {
+                        let res = rules.rank_for_disagreeing_parent(orig_dag, dense.topo_blocks[parent], dense.topo_blocks[u]);
+                        dense.rank_cache[u][pi] = Some(res.clone());
+                        res?
+                    }
+                };
+                if k > r {
+                    Some(true)
+                } else {
+                    record_next_k(&mut local_next_k, r.saturating_add(1));
+                    None
+                }
+            };
+
+            if let Some(next_free_search) = child_free_search {
+                let mut child_next_k = None;
+                match dense_k_coloring(
+                    orig_dag,
+                    dense,
+                    parent,
+                    k,
+                    next_free_search,
+                    true,
+                    memo,
+                    &mut child_next_k,
+                    anticone_cache,
+                    rules,
+                ) {
+                    Ok((c_blues, c_blues_len, c_chain)) => {
+                        if let Some(nk) = child_next_k {
+                            record_next_k(&mut local_next_k, nk);
+                        }
+                        let replace = match &best {
+                            None => true,
+                            Some((b_parent, b_len, _, _)) => {
+                                c_blues_len > *b_len
+                                    || (c_blues_len == *b_len && dense.hash_rank[parent] < dense.hash_rank[*b_parent])
+                            }
+                        };
+                        if replace {
+                            best = Some((parent, c_blues_len, c_blues, c_chain));
+                        }
+                    }
+                    Err(err) => {
+                        if let Some(nk) = child_next_k {
+                            record_next_k(&mut local_next_k, nk);
+                        }
+                        if let Some(nk) = local_next_k {
+                            record_next_k(next_k, nk);
+                        }
+                        if is_past_subdag && err == KColoringError::NoEligibleParent {
+                            memo[memo_slot] = Some(MemoEntry::NoEligibleParent(local_next_k));
+                        }
+                        return Err(err);
+                    }
+                }
+            }
+        }
+
+        if let Some(nk) = local_next_k {
+            record_next_k(next_k, nk);
+        }
+
+        let Some((selected_parent, mut blues_len, mut blues, mut chain)) = best else {
+            if is_past_subdag {
+                memo[memo_slot] = Some(MemoEntry::NoEligibleParent(local_next_k));
+            }
+            return Err(KColoringError::NoEligibleParent);
+        };
+
+        if !blues.contains(selected_parent) {
+            blues.set(selected_parent);
+            blues_len += 1;
+        }
+        chain.set(selected_parent);
+
+        let selected_parent_anticone = if is_past_subdag {
+            dense.past_inc[u].and(&dense.anticone_full[selected_parent])
+        } else {
+            dense.anticone_full[selected_parent].clone()
+        };
+
+        let mut blue_selected_anticone_count = blues.and_count_ones(&selected_parent_anticone);
+
+        if blue_selected_anticone_count >= k {
+            if !selected_parent_anticone.is_subset_of(&blues) {
+                record_next_k(&mut local_next_k, blue_selected_anticone_count.saturating_add(1));
+            }
+        } else {
+            let anticone_order = anticone_cache
+                .entry((u, selected_parent, is_past_subdag))
+                .or_insert_with(|| dense.hash_topological_order(&selected_parent_anticone));
+
+            for &candidate in anticone_order.iter() {
+                if blues.contains(candidate) {
+                    continue;
+                }
+                if blue_selected_anticone_count >= k {
+                    record_next_k(&mut local_next_k, blue_selected_anticone_count.saturating_add(1));
+                    break;
+                }
+                let chain_anticone_count = chain.and_count_ones(&dense.anticone_full[candidate]);
+                if chain_anticone_count <= k {
+                    blues.set(candidate);
+                    blues_len += 1;
+                    blue_selected_anticone_count += 1;
+                } else {
+                    record_next_k(&mut local_next_k, chain_anticone_count);
+                }
+            }
+        }
+
+        if let Some(nk) = local_next_k {
+            record_next_k(next_k, nk);
+        }
+
+        if is_past_subdag {
+            memo[memo_slot] = Some(MemoEntry::Ok {
+                blues: blues.clone(),
+                blues_len,
+                chain: chain.clone(),
+                next_k: local_next_k,
+            });
+        }
+
+        Ok((blues, blues_len, chain))
+    }
+
+    pub(super) fn calculate_rank_dense<H: Copy + Ord, R: KColoringRules<H>>(
+        dag: &DagSnapshot<H>,
+        representatives: &[H],
+        max_rank: usize,
+        rules: &R,
+    ) -> Result<usize, RankError> {
+        let (mut dense, id_of) = DenseDag::new(dag, rules)?;
+        let all_mask = BitSet::full(dense.n, dense.words);
+
+        let mut rep_contexts = Vec::with_capacity(representatives.len());
+        for &rep in representatives {
+            let rep_idx = *id_of.get(&rep).ok_or(RankError::UnknownCandidate)?;
+            let included_mask = all_mask.and_not(&dense.future_strict[rep_idx]);
+            let context_len = included_mask.count_ones();
+            let mut future_len_in_ctx = vec![0usize; dense.n];
+            included_mask.for_each_set_bit(|b| {
+                future_len_in_ctx[b] = dense.future_strict[b].and_count_ones(&included_mask);
+            });
+            rep_contexts.push(RepContext { rep_idx, included_mask, context_len, future_len_in_ctx });
+        }
+
+        let mut memo: Vec<Option<MemoEntry>> = vec![None; dense.n * 2];
+        let mut anticone_cache: BTreeMap<(usize, usize, bool), Vec<usize>> = BTreeMap::new();
+        let mut frozen_clusters: Vec<(usize, BitSet)> = Vec::with_capacity(rep_contexts.len());
+
+        let mut k = 0usize;
+        while k <= max_rank {
+            memo.fill(None);
+            frozen_clusters.clear();
+            let mut next_change_k: Option<usize> = None;
+
+            for (ri, rep_ctx) in rep_contexts.iter().enumerate() {
+                let (blues, _, _) = match dense_k_coloring(
+                    dag,
+                    &mut dense,
+                    rep_ctx.rep_idx,
+                    k,
+                    false,
+                    false,
+                    &mut memo,
+                    &mut next_change_k,
+                    &mut anticone_cache,
+                    rules,
+                ) {
+                    Ok(result) => result,
+                    Err(KColoringError::NoEligibleParent) => continue,
+                    Err(error) => return Err(RankError::Coloring(error)),
+                };
+
+                let cluster = blues.and(&rep_ctx.included_mask);
+                if dense_umc_passes(&dense, rep_ctx, &cluster, rank_deficit(k)) {
+                    return Ok(k);
+                }
+                frozen_clusters.push((ri, cluster));
+            }
+
+            let jump_limit = next_change_k.map_or(max_rank, |nk| nk.saturating_sub(1).min(max_rank));
+            let mut d = rank_deficit(k).saturating_add(1);
+            while let Some(k_sq) = d.checked_mul(d) {
+                if k_sq > jump_limit {
+                    break;
+                }
+                for (ri, cluster) in &frozen_clusters {
+                    if dense_umc_passes(&dense, &rep_contexts[*ri], cluster, d) {
+                        return Ok(k_sq);
+                    }
+                }
+                d = d.saturating_add(1);
+            }
+
+            match next_change_k {
+                Some(nk) if nk > k && nk <= max_rank => k = nk,
+                Some(nk) if nk <= k => k = k.saturating_add(1),
+                _ => return Err(RankError::NoSatisfyingRank),
+            }
+        }
+
+        Err(RankError::NoSatisfyingRank)
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::super::order_dag::{OrderDagDecisions, order_dag};
     use super::super::umc::umc_vote;
+    use super::super::k_coloring::k_coloring;
     use super::*;
     use std::cmp::Ordering;
     use std::collections::BTreeMap;

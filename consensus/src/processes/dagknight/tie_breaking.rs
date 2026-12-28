@@ -273,6 +273,13 @@ pub fn tie_break<H: Copy + Ord, R: KColoringRules<H>>(
     let mut maximal_witnesses = Vec::with_capacity(tied_partitions.len());
     let mut conditioned_colorings = 0usize;
 
+    // Precompute anticones of F blocks once instead of every (partition, k_prime).
+    let reference_anticones: Vec<(H, Vec<H>)> = if first_k_prime < block_count {
+        reference_cluster.iter().copied().map(|block| (block, dag.anticone(block))).collect()
+    } else {
+        Vec::new()
+    };
+
     // Algorithm 4, lines 4-7.
     for partition in tied_partitions {
         // C_i is exactly the union of qualifying F blocks.
@@ -280,19 +287,30 @@ pub fn tie_break<H: Copy + Ord, R: KColoringRules<H>>(
         let mut witnesses = BTreeSet::new();
 
         for k_prime in first_k_prime..=mutual_rank {
+            // Exact equivalence: chain is a subset of dag blocks, so
+            // conflict_count <= chain.len() <= block_count <= k_prime.
+            // Thus conflict_count > k_prime is impossible for all k_prime >= block_count.
+            if k_prime >= block_count {
+                let _ = k_coloring_virtual(dag, mutual_rank, false, Some(partition), rules).map_err(TieBreakingError::Coloring)?;
+                conditioned_colorings += mutual_rank - k_prime + 1;
+                break;
+            }
+
             let conditioned = k_coloring_virtual(dag, k_prime, false, Some(partition), rules).map_err(TieBreakingError::Coloring)?;
 
             conditioned_colorings += 1;
 
             let chain: BTreeSet<H> = conditioned.chain.into_iter().collect();
 
-            for &block in &reference_cluster {
-                let anticone = dag.anticone(block);
+            for (block, anticone) in &reference_anticones {
+                if witnesses.contains(block) {
+                    continue;
+                }
 
                 let conflict_count = anticone.iter().filter(|candidate| chain.contains(candidate)).count();
 
                 if conflict_count > k_prime {
-                    witnesses.insert(block);
+                    witnesses.insert(*block);
                 }
             }
         }
