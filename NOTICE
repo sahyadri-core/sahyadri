@@ -1,0 +1,12 @@
+Sahyadri Layer 1 Protocol
+Copyright (c) 2025-2026 Sahyadri Labs
+Copyright (c) 2026 Suraj Datir
+
+This product is licensed under the Apache License, Version 2.0 (see LICENSE).
+
+Third-Party Notices:
+- wallet/bip32/src/mnemonic/mod.rs:
+  Copyright (c) 2017-2018 Stephen Oliver with contributions by Maciej Hirsz.
+- sahyadri-miner/:
+  Dual-licensed under Apache License, Version 2.0 and MIT License.
+  See sahyadri-miner/LICENSE-APACHE and sahyadri-miner/LICENSE-MIT.

@@ -725,11 +725,15 @@ impl DharaPoseRuntime {
         self.blocks_proved
     }
 
-    pub fn verify_peer_receipt(&mut self, receipt: &PofBlockReceipt) -> Result<(), &'static str> {
+    /// Returns `Ok(true)` when cryptographically verified against the local accumulator,
+    /// `Ok(false)` when structurally valid but rooted at a different state (must not be stored/relayed).
+    pub fn verify_peer_receipt(&mut self, receipt: &PofBlockReceipt) -> Result<bool, &'static str> {
         if self.verifier.current_root() == receipt.parent_root {
-            self.verifier.verify_block_receipt(receipt)
+            self.verifier.verify_block_receipt(receipt)?;
+            Ok(true)
         } else {
-            validate_receipt_structure(receipt)
+            validate_receipt_structure(receipt)?;
+            Ok(false)
         }
     }
 }
@@ -902,12 +906,16 @@ impl AsyncDharaPoseRuntime {
         self.shared.lock().map(|s| s.blocks_proved).unwrap_or(0)
     }
 
-    pub fn verify_peer_receipt(&mut self, receipt: &PofBlockReceipt) -> Result<(), &'static str> {
+    /// Returns `Ok(true)` when cryptographically verified against the local accumulator,
+    /// `Ok(false)` when structurally valid but rooted at a different state (must not be stored/relayed).
+    pub fn verify_peer_receipt(&mut self, receipt: &PofBlockReceipt) -> Result<bool, &'static str> {
         let mut st = self.shared.lock().map_err(|_| "DHARA PoF shared state poisoned")?;
         if st.peer_verifier.current_root() == receipt.parent_root {
-            st.peer_verifier.verify_block_receipt(receipt)
+            st.peer_verifier.verify_block_receipt(receipt)?;
+            Ok(true)
         } else {
-            validate_receipt_structure(receipt)
+            validate_receipt_structure(receipt)?;
+            Ok(false)
         }
     }
 }

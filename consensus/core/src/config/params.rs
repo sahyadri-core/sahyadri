@@ -564,7 +564,7 @@ pub const MAINNET_PARAMS: Params = Params {
     // Half a year in seconds = 365.25 / 2 * 24 * 60 * 60 = 15778800
     // The network was down for three days shortly after launch
     // Three days in seconds = 3 * 24 * 60 * 60 = 259200
-    deflationary_phase_daa_score: 126_144_000,
+    deflationary_phase_daa_score: 126_230_400,
     pre_deflationary_phase_base_subsidy: 8_318_123, // 0.08318123 CSM per block
     skip_proof_of_work: false,
     max_block_level: 225,
@@ -618,7 +618,7 @@ pub const TESTNET_PARAMS: Params = Params {
     // Half a year in seconds = 365.25 / 2 * 24 * 60 * 60 = 15778800
     // The network was down for three days shortly after launch
     // Three days in seconds = 3 * 24 * 60 * 60 = 259200
-    deflationary_phase_daa_score: 126_144_000,
+    deflationary_phase_daa_score: 126_230_400,
     pre_deflationary_phase_base_subsidy: 8_318_123, // 0.08318123 CSM per block
     skip_proof_of_work: false,
     max_block_level: 250,
@@ -697,7 +697,7 @@ pub const DEVNET_PARAMS: Params = Params {
 
     storage_mass_parameter: STORAGE_MASS_PARAMETER,
 
-    deflationary_phase_daa_score: 126_144_000,
+    deflationary_phase_daa_score: 126_230_400,
     pre_deflationary_phase_base_subsidy: 8_318_123,
     skip_proof_of_work: false,
     max_block_level: 250,

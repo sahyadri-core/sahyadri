@@ -122,18 +122,14 @@ impl<const BPS: u64> Bps<BPS> {
 
     /// DAA score after which the pre-deflationary period switches to the deflationary period.
     ///
-    /// This number is calculated as follows:
-    ///
-    /// - We define a year as 365.25 days
-    /// - Half a year in seconds = 365.25 / 2 * 24 * 60 * 60 = 15778800
-    /// - The network was down for three days shortly after launch
-    /// - Three days in seconds = 3 * 24 * 60 * 60 = 259200
+    /// Blocks per halving interval at 1 BPS: 4 * 365.25 * 24 * 60 * 60 = 126,230,400.
     pub const fn deflationary_phase_daa_score() -> u64 {
-        BPS * (15778800 - 259200)
+        BPS * 126_230_400
     }
 
+    /// Initial block subsidy scaled by BPS (matches `subsidy_for` base reward).
     pub const fn pre_deflationary_phase_base_subsidy() -> u64 {
-        50000000000 / BPS
+        8_318_123 / BPS
     }
 }
 

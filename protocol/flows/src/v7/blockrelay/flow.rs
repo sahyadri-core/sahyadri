@@ -258,6 +258,14 @@ impl HandleRelayInvsFlow {
             return Err(ProtocolError::OtherOwned(format!("requested block hash {} but got block {}", requested_hash, block.hash())));
         }
         if !pof_receipt.is_empty() {
+            const MAX_PEER_POF_BYTES: usize = 4 * 1024 * 1024;
+            if pof_receipt.len() > MAX_PEER_POF_BYTES {
+                return Err(ProtocolError::OtherOwned(format!(
+                    "oversized DHARA proof payload ({} bytes) on block {}",
+                    pof_receipt.len(),
+                    block.hash()
+                )));
+            }
             let session = self.ctx.consensus().unguarded_session();
             if pof_receipt.starts_with(b"DHET") {
                 session.async_verify_peer_dhara_epoch_terminal(pof_receipt).await.map_err(|e| {

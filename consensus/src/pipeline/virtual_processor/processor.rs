@@ -239,14 +239,19 @@ impl VirtualStateProcessor {
             .map_err(|e| e.to_string())?;
         crate::pipeline::virtual_processor::pof_bridge::validate_receipt_structure(&receipt)
             .map_err(|e| e.to_string())?;
-        if let Some(ref mut rt) = *self.dhara_pof.lock() {
-            rt.verify_peer_receipt(&receipt).map_err(|e| e.to_string())?;
+        let mut guard = self.dhara_pof.lock();
+        let Some(ref mut rt) = *guard else {
+            return Err("DHARA PoF runtime unavailable; rejecting unverified receipt".to_string());
+        };
+        let verified = rt.verify_peer_receipt(&receipt).map_err(|e| e.to_string())?;
+        drop(guard);
+        if verified {
+            let store = crate::pipeline::virtual_processor::pof_bridge::DbPoseStore::new(
+                self.db.clone(),
+                sahyadri_database::prelude::CachePolicy::Empty,
+            );
+            let _ = store.save_receipt(hash, receipt_bytes.to_vec());
         }
-        let store = crate::pipeline::virtual_processor::pof_bridge::DbPoseStore::new(
-            self.db.clone(),
-            sahyadri_database::prelude::CachePolicy::Empty,
-        );
-        let _ = store.save_receipt(hash, receipt_bytes.to_vec());
         Ok(())
     }
 

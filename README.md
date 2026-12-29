@@ -147,7 +147,7 @@ cd sahyadri-miner
 | `-t` | Number of CPU miner threads |
 | `--mine-when-not-synced` | Begin mining immediately, do not wait for full sync |
 
-Rewards are credited to your CSM address at 95% of the block subsidy; 5% goes to the Sahyadri Treasury. Transaction fees are split 90% miner / 10% treasury.
+Block subsidies are split 90% to the miner, 5% to the Sahyadri Treasury, and 5% to the Network Fund (any integer division remainder stays with the miner). Transaction fees are split 90% miner / 10% treasury. Total emission is capped at 21,000,000 CSM via halvings every 126,230,400 blocks at 1 BPS (scaled by BPS).
 
 ## SyncWave — Fast Node Bootstrap
 

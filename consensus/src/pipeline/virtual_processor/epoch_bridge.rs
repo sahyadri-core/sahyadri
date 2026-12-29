@@ -132,11 +132,21 @@ impl DbDhetStore {
             Self::epoch_key(epoch_idx),
             DhetBlob(dhet_bytes.clone()),
         )?;
-        self.dhet.write(
-            DirectDbWriter::new(&self.db),
-            Self::latest_key(),
-            DhetBlob(dhet_bytes),
-        )
+        let should_update_latest = match self.get_latest_epoch_terminal()? {
+            None => true,
+            Some(existing) => match decode_epoch_terminal(&existing) {
+                Ok(term) => epoch_idx >= term.epoch_pub_inputs[33].0,
+                Err(_) => true,
+            },
+        };
+        if should_update_latest {
+            self.dhet.write(
+                DirectDbWriter::new(&self.db),
+                Self::latest_key(),
+                DhetBlob(dhet_bytes),
+            )?;
+        }
+        Ok(())
     }
 
     pub fn get_epoch_terminal(&self, epoch_idx: u64) -> Result<Option<Vec<u8>>, StoreError> {
