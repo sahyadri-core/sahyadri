@@ -43,6 +43,12 @@ impl TransactionValidator {
             return Err(TxRuleError::Message(format!("unsupported tx version: {}", tx.version)));
         }
 
+        if !tx.is_coinbase() && !tx.inputs.is_empty() {
+            return Err(TxRuleError::Message(
+                "Legacy input-based transactions are not supported; use FLASH_TX or a DID operation".into(),
+            ));
+        }
+
         if tx.payload.len() >= 4 {
             let p4 = &tx.payload[..4];
             if p4 == b"DCRT" || p4 == b"DUPD" || p4 == b"DDEC" {

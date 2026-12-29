@@ -228,10 +228,10 @@ impl Mempool {
             return Err(NonStandardError::RejectStorageMass(transaction_id, contextual_mass, MAXIMUM_STANDARD_TRANSACTION_MASS));
         }
         for (i, input) in transaction.tx.inputs.iter().enumerate() {
-            // It is safe to elide existence and index checks here since
-            // they have already been checked prior to calling this
-            // function.
-            let entry = transaction.entries[i].as_ref().unwrap();
+            let entry = match transaction.entries[i].as_ref() {
+                Some(entry) => entry,
+                None => return Err(NonStandardError::RejectMissingRegistryEntry(transaction_id, i)),
+            };
             match ScriptClass::from_script(&entry.script_public_key) {
                 ScriptClass::NonStandard => {
                     return Err(NonStandardError::RejectInputScriptClass(transaction_id, i));

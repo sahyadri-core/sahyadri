@@ -132,6 +132,9 @@ pub enum NonStandardError {
 
     #[error("transaction input #{1} has {2} signature operations which is more than the allowed max amount of {3}")]
     RejectSignatureCount(TransactionId, usize, u64, u8),
+
+    #[error("transaction input #{1} has no populated REGISTRY_UNIT entry")]
+    RejectMissingRegistryEntry(TransactionId, usize),
 }
 
 impl NonStandardError {
@@ -148,6 +151,7 @@ impl NonStandardError {
             NonStandardError::RejectInputScriptClass(id, _) => id,
             NonStandardError::RejectInsufficientFee(id, _, _) => id,
             NonStandardError::RejectSignatureCount(id, _, _, _) => id,
+            NonStandardError::RejectMissingRegistryEntry(id, _) => id,
         }
     }
 }
