@@ -6,7 +6,6 @@ pub mod params;
 use sahyadri_utils::networking::{ContextualNetAddress, NetAddress};
 
 #[cfg(feature = "devnet-prealloc")]
-use std::sync::Arc;
 
 use std::ops::Deref;
 
@@ -86,15 +85,12 @@ impl Config {
             registry_unitindex: false,
             unsafe_rpc: false,
             enable_unsynced_mining: false,
-            enable_saras_tx: false,
+            enable_saras_tx: true,
             enable_mainnet_mining: false,
             user_agent_comments: Default::default(),
             externalip: None,
             p2p_listen_address: ContextualNetAddress::unspecified(),
             block_template_cache_lifetime: None,
-            disable_upnp: false,
-
-            #[cfg(feature = "devnet-prealloc")]
             disable_upnp: false,
             ram_scale: 1.0,
             retention_period_days: None,

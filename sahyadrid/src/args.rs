@@ -12,14 +12,6 @@ use serde_with::{DisplayFromStr, serde_as};
 use std::{ffi::OsString, fs};
 use toml::from_str;
 
-#[cfg(feature = "devnet-prealloc")]
-use sahyadri_addresses::Address;
-#[cfg(feature = "devnet-prealloc")]
-use sahyadri_consensus_core::tx::{RegistryRef, RegistryUnit};
-#[cfg(feature = "devnet-prealloc")]
-use sahyadri_txscript::pay_to_address_script;
-#[cfg(feature = "devnet-prealloc")]
-use std::sync::Arc;
 
 #[serde_as]
 #[derive(Debug, Clone, Deserialize)]
@@ -128,7 +120,7 @@ impl Default for Args {
             rpc_max_clients: 128,
             max_tracked_addresses: 1000,
             enable_unsynced_mining: false,
-            enable_saras_tx: false,
+            enable_saras_tx: true,
             enable_mainnet_mining: true,
             testnet: false,
             testnet_suffix: 10,
@@ -192,30 +184,8 @@ impl Args {
 
         #[cfg(feature = "devnet-prealloc")]
         if let Some(num_prealloc_registry_units) = self.num_prealloc_registry_units {
-            config.initial_registry_unit_set = Arc::new(self.generate_prealloc_registry_units(num_prealloc_registry_units));
+            let _ = (&self.prealloc_address, self.prealloc_amount, num_prealloc_registry_units);
         }
-    }
-
-    #[cfg(feature = "devnet-prealloc")]
-    pub fn generate_prealloc_registry_units(
-        &self,
-        num_prealloc_registry_units: u64,
-    ) -> sahyadri_consensus_core::registry_unit::registry_unit_collection::RegistryUnitCollection {
-        let addr = Address::try_from(&self.prealloc_address.as_ref().unwrap()[..]).unwrap();
-        let spk = pay_to_address_script(&addr);
-        (1..=num_prealloc_registry_units)
-            .map(|i| {
-                (
-                    RegistryRef { transaction_id: i.into(), index: 0 },
-                    RegistryUnit {
-                        amount: self.prealloc_amount,
-                        script_public_key: spk.clone(),
-                        block_daa_score: 0,
-                        is_coinbase: false,
-                    },
-                )
-            })
-            .collect()
     }
 
     pub fn network(&self) -> NetworkId {
@@ -548,7 +518,7 @@ impl Args {
             max_tracked_addresses: arg_match_unwrap_or::<usize>(&m, "max-tracked-addresses", defaults.max_tracked_addresses),
             reset_db: arg_match_unwrap_or::<bool>(&m, "reset-db", defaults.reset_db),
             enable_unsynced_mining: arg_match_unwrap_or::<bool>(&m, "enable-unsynced-mining", defaults.enable_unsynced_mining),
-            enable_saras_tx: arg_match_unwrap_or::<bool>(&m, "enable-saras-tx", defaults.enable_saras_tx),
+            enable_saras_tx: true,
             enable_mainnet_mining: arg_match_unwrap_or::<bool>(&m, "enable-mainnet-mining", defaults.enable_mainnet_mining),
             registry_unitindex: arg_match_unwrap_or::<bool>(&m, "registry_unitindex", defaults.registry_unitindex),
             testnet: arg_match_unwrap_or::<bool>(&m, "testnet", defaults.testnet),
