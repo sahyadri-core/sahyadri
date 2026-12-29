@@ -211,13 +211,8 @@ impl ProofContext {
 
         let original_parents = AshwaOriginalParentsReader::new(&relations_store);
 
-        let max_blocks =
-            std::env::var("SAHYADRI_ASHWA_SHADOW_MAX_BLOCKS").ok().and_then(|value| value.parse::<usize>().ok()).unwrap_or(20_000);
-
-        let max_parent_edges = std::env::var("SAHYADRI_ASHWA_SHADOW_MAX_PARENT_EDGES")
-            .ok()
-            .and_then(|value| value.parse::<usize>().ok())
-            .unwrap_or(100_000);
+        let max_blocks = crate::processes::ashwa::relations_loader::ASHWA_MAX_WINDOW_BLOCKS;
+        let max_parent_edges = crate::processes::ashwa::relations_loader::ASHWA_MAX_WINDOW_PARENT_EDGES;
 
         let runner = AshwaShadowRunner::new(ORIGIN, max_blocks, max_parent_edges);
 

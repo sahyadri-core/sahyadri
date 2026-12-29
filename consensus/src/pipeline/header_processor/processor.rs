@@ -186,15 +186,9 @@ impl HeaderProcessor {
             ashwa_relations_store: storage.ashwa_relations_store.clone(),
             ashwa_shadow_runner: AshwaShadowRunner::new_with_cache_budget(
                 ORIGIN,
-                std::env::var("SAHYADRI_ASHWA_SHADOW_MAX_BLOCKS").ok().and_then(|value| value.parse::<usize>().ok()).unwrap_or(20_000),
-                std::env::var("SAHYADRI_ASHWA_SHADOW_MAX_PARENT_EDGES")
-                    .ok()
-                    .and_then(|value| value.parse::<usize>().ok())
-                    .unwrap_or(100_000),
-                std::env::var("SAHYADRI_ASHWA_ORDER_CACHE_BYTES")
-                    .ok()
-                    .and_then(|value| value.parse::<usize>().ok())
-                    .unwrap_or(64 * 1024 * 1024),
+                crate::processes::ashwa::relations_loader::ASHWA_MAX_WINDOW_BLOCKS,
+                crate::processes::ashwa::relations_loader::ASHWA_MAX_WINDOW_PARENT_EDGES,
+                crate::processes::ashwa::relations_loader::ASHWA_ORDER_CACHE_BYTES,
             ),
             statuses_store: storage.statuses_store.clone(),
             pruning_point_store: storage.pruning_point_store.clone(),
@@ -578,17 +572,47 @@ impl HeaderProcessor {
 
                 crate::processes::ashwa::AshwaBlockConsensusResult { chain_parent: Some(chain_parent), ordered_mergeset: Vec::new() }
             } else {
-                // Multi-parent and genesis candidates retain full DAGKnight.
+                // Multi-parent and genesis candidates use a deterministic dominator-anchored window.
                 let t_prep = std::time::Instant::now();
-                let prepared = runner
-                    .prepare_candidate_with_cache(&original_parents, ctx.hash, direct_parents.iter().copied())
-                    .map_err(|error| RuleError::AshwaConsensusFailed(format!("candidate DAG context: {error:?}")))?;
+                let window_anchor = if ctx.hash == self.genesis.hash {
+                    ORIGIN
+                } else {
+                    crate::processes::ashwa::relations_loader::find_common_dominator_anchor(
+                        &original_parents,
+                        &*self.ashwa_metrics_store,
+                        ORIGIN,
+                        direct_parents.iter().copied(),
+                        crate::processes::ashwa::relations_loader::ASHWA_MAX_WINDOW_BLOCKS,
+                    )
+                    .map_err(|error| RuleError::AshwaConsensusFailed(format!("candidate dominator anchor: {error:?}")))?
+                };
+                let (prepared, use_window_runner) = if window_anchor == ORIGIN {
+                    (
+                        runner
+                            .prepare_candidate_with_cache(&original_parents, ctx.hash, direct_parents.iter().copied())
+                            .map_err(|error| RuleError::AshwaConsensusFailed(format!("candidate DAG context: {error:?}")))?,
+                        None,
+                    )
+                } else {
+                    let window_runner = AshwaShadowRunner::new_with_cache_budget(
+                        window_anchor,
+                        crate::processes::ashwa::relations_loader::ASHWA_MAX_WINDOW_BLOCKS,
+                        crate::processes::ashwa::relations_loader::ASHWA_MAX_WINDOW_PARENT_EDGES,
+                        0,
+                    );
+                    let prep = window_runner
+                        .prepare_candidate(&original_parents, ctx.hash, direct_parents.iter().copied())
+                        .map_err(|error| RuleError::AshwaConsensusFailed(format!("windowed candidate DAG context: {error:?}")))?;
+                    (prep, Some(window_runner))
+                };
                 let prep_ms = t_prep.elapsed().as_secs_f64() * 1000.0;
 
                 let t_ord = std::time::Instant::now();
-                let ordered = runner
-                    .order_prepared_candidate(prepared)
-                    .map_err(|error| RuleError::AshwaConsensusFailed(format!("candidate ORDER-DAG: {error:?}")))?;
+                let ordered = match use_window_runner {
+                    Some(window_runner) => window_runner.order_prepared_candidate(prepared),
+                    None => runner.order_prepared_candidate(prepared),
+                }
+                .map_err(|error| RuleError::AshwaConsensusFailed(format!("candidate ORDER-DAG: {error:?}")))?;
                 let ord_ms = t_ord.elapsed().as_secs_f64() * 1000.0;
 
                 log::info!(

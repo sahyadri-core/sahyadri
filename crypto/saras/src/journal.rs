@@ -1,12 +1,19 @@
 use crate::hash_suite::HashSuite;
 use crate::{commitment_at, AccountIdentity, Address, Commitment, MasterSecret};
+use sha3::{Digest, Sha3_256};
 use std::fs::{self, File, OpenOptions};
 use std::io::Write;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 
 const JOURNAL_MAGIC: &[u8; 8] = b"SALHRWAL";
-const JOURNAL_VERSION: u8 = 1;
-const JOURNAL_SIZE: usize = 8 + 1 + 1 + 32 + 8 + 1 + 32; // 83 bytes fixed
+const JOURNAL_VERSION_V1: u8 = 1;
+const JOURNAL_VERSION_V2: u8 = 2;
+const JOURNAL_SIZE_V1: usize = 8 + 1 + 1 + 32 + 8 + 1 + 32; // 83 bytes
+const JOURNAL_SIZE_V2: usize = JOURNAL_SIZE_V1 + 8 + 8 + 32; // 131 bytes
+const JOURNAL_MAC_DOMAIN: &[u8] = b"SAHYADRI_SARAS_WAL_V2";
+
+static TMP_COUNTER: AtomicU64 = AtomicU64::new(0);
 
 #[repr(u8)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -51,6 +58,8 @@ pub struct WalletJournal {
     state: JournalState,
     current_index: u64,
     reserved_body_hash: Option<[u8; 32]>,
+    local_spent_epoch: u64,
+    local_spent_bitmap: u64,
 }
 
 impl WalletJournal {
@@ -64,7 +73,15 @@ impl WalletJournal {
             }
             Ok(journal)
         } else {
-            let journal = Self { path: path_buf, address, state: JournalState::Available, current_index: 0, reserved_body_hash: None };
+            let journal = Self {
+                path: path_buf,
+                address,
+                state: JournalState::Available,
+                current_index: 0,
+                reserved_body_hash: None,
+                local_spent_epoch: 0,
+                local_spent_bitmap: 0,
+            };
             journal.persist_atomic()?;
             Ok(journal)
         }
@@ -78,6 +95,8 @@ impl WalletJournal {
             state: JournalState::RecoveryRequired,
             current_index: 0,
             reserved_body_hash: None,
+            local_spent_epoch: 0,
+            local_spent_bitmap: 0,
         };
         journal.persist_atomic()?;
         Ok(journal)
@@ -95,6 +114,39 @@ impl WalletJournal {
         self.reserved_body_hash
     }
 
+    pub fn local_spent_epoch(&self) -> u64 {
+        self.local_spent_epoch
+    }
+
+    pub fn local_spent_bitmap(&self) -> u64 {
+        self.local_spent_bitmap
+    }
+
+    fn is_slot_locally_spent(&self, index: u64) -> bool {
+        let slots = crate::params::EPOCH_SLOTS as u64;
+        let epoch = index / slots;
+        let slot = (index % slots) as u32;
+        if epoch < self.local_spent_epoch {
+            return true;
+        }
+        if epoch == self.local_spent_epoch {
+            return (self.local_spent_bitmap & (1u64 << slot)) != 0;
+        }
+        false
+    }
+
+    fn mark_slot_locally_spent(&mut self, index: u64) {
+        let slots = crate::params::EPOCH_SLOTS as u64;
+        let epoch = index / slots;
+        let slot = (index % slots) as u32;
+        if epoch > self.local_spent_epoch {
+            self.local_spent_epoch = epoch;
+            self.local_spent_bitmap = 1u64 << slot;
+        } else if epoch == self.local_spent_epoch {
+            self.local_spent_bitmap |= 1u64 << slot;
+        }
+    }
+
     /// MUST be called and fsynced BEFORE invoking SARAS authorize().
     /// Allows deterministic retry of the exact same body_hash; hard-blocks any different tx at the same index.
     pub fn reserve_for_signing(&mut self, index: u64, body_hash: [u8; 32]) -> Result<(), JournalError> {
@@ -107,8 +159,12 @@ impl WalletJournal {
 
         match self.state {
             JournalState::Available => {
+                if self.is_slot_locally_spent(index) {
+                    return Err(JournalError::StateReuseBlocked { index });
+                }
                 self.state = JournalState::Reserved;
                 self.reserved_body_hash = Some(body_hash);
+                self.mark_slot_locally_spent(index);
                 self.persist_atomic()?;
                 Ok(())
             }
@@ -132,6 +188,7 @@ impl WalletJournal {
             return Err(JournalError::StateReuseBlocked { index });
         }
         self.state = JournalState::Broadcast;
+        self.mark_slot_locally_spent(index);
         self.persist_atomic()?;
         Ok(())
     }
@@ -140,6 +197,7 @@ impl WalletJournal {
         if confirmed_index != self.current_index {
             return Err(JournalError::IndexMismatch { expected: self.current_index, got: confirmed_index });
         }
+        self.mark_slot_locally_spent(confirmed_index);
         self.current_index += 1;
         self.state = JournalState::Available;
         self.reserved_body_hash = None;
@@ -183,14 +241,13 @@ impl WalletJournal {
             self.reserved_body_hash = None;
             self.persist_atomic()?;
         }
-        // If onchain_index == self.current_index and state is Reserved/Broadcast,
-        // preserve reserved_body_hash so only the identical tx can be rebroadcast.
         Ok(())
     }
 
     /// Reconcile local WAL against on-chain Epoch Merkle Window state
     /// `(onchain_epoch, onchain_root, onchain_used_bitmap)`.
     /// Tracks `current_index` as global slot `epoch * EPOCH_SLOTS + slot`.
+    /// Never rolls back epoch or reuses any locally spent slot even if an RPC node omits it.
     pub fn reconcile_epoch_with_chain<H: HashSuite>(
         &mut self,
         hasher: &H,
@@ -215,27 +272,47 @@ impl WalletJournal {
             _ => return Err(JournalError::CommitmentMismatch),
         }
 
+        if self.state != JournalState::RecoveryRequired && onchain_epoch < self.local_spent_epoch {
+            return Err(JournalError::StateReuseBlocked { index: self.current_index });
+        }
+
         let slots = crate::params::EPOCH_SLOTS as u64;
         let full_mask = crate::params::EPOCH_FULL_MASK;
-        let free_mask = (!onchain_used_bitmap) & full_mask;
+
+        if onchain_epoch > self.local_spent_epoch {
+            self.local_spent_epoch = onchain_epoch;
+            self.local_spent_bitmap = onchain_used_bitmap & full_mask;
+        } else {
+            self.local_spent_bitmap |= onchain_used_bitmap & full_mask;
+        }
+
+        let effective_used = self.local_spent_bitmap & full_mask;
+        let free_mask = (!effective_used) & full_mask;
         if free_mask == 0 {
-            return Err(JournalError::CommitmentMismatch);
+            return Err(JournalError::StateReuseBlocked { index: self.current_index });
         }
 
         let cur_epoch = self.current_index / slots;
         let cur_slot = (self.current_index % slots) as u32;
-        let cur_slot_spent =
+        let cur_slot_onchain_spent =
             cur_epoch < onchain_epoch || (cur_epoch == onchain_epoch && (onchain_used_bitmap & (1u64 << cur_slot)) != 0);
 
-        if cur_slot_spent || self.state == JournalState::RecoveryRequired {
+        if cur_slot_onchain_spent || self.state == JournalState::RecoveryRequired {
             let next_slot = free_mask.trailing_zeros() as u64;
-            self.current_index = onchain_epoch * slots + next_slot;
+            let candidate = onchain_epoch * slots + next_slot;
+            if self.state != JournalState::RecoveryRequired && candidate < self.current_index && cur_epoch == onchain_epoch {
+                let higher_free = free_mask & !((1u64 << (cur_slot + 1)) - 1);
+                if higher_free == 0 {
+                    return Err(JournalError::StateReuseBlocked { index: self.current_index });
+                }
+                self.current_index = onchain_epoch * slots + higher_free.trailing_zeros() as u64;
+            } else {
+                self.current_index = candidate;
+            }
             self.state = JournalState::Available;
             self.reserved_body_hash = None;
             self.persist_atomic()?;
         } else if self.state == JournalState::Broadcast && cur_epoch == onchain_epoch {
-            // Previous tx was already broadcast on `cur_slot`; advance to next free slot
-            // in the same epoch to allow parallel out-of-order sends.
             let higher_free = free_mask & !((1u64 << (cur_slot + 1)) - 1);
             if higher_free != 0 {
                 let next_slot = higher_free.trailing_zeros() as u64;
@@ -243,17 +320,27 @@ impl WalletJournal {
                 self.state = JournalState::Available;
                 self.reserved_body_hash = None;
                 self.persist_atomic()?;
+            } else {
+                return Err(JournalError::StateReuseBlocked { index: self.current_index });
             }
         }
-        // If `state == Reserved` on an unspent slot, preserve `reserved_body_hash`
-        // so crash-recovery only permits re-signing the exact same transaction.
         Ok(())
     }
 
-    fn encode(&self) -> [u8; JOURNAL_SIZE] {
-        let mut buf = [0u8; JOURNAL_SIZE];
+    fn compute_tag(payload: &[u8]) -> [u8; 32] {
+        let mut h = Sha3_256::new();
+        h.update(JOURNAL_MAC_DOMAIN);
+        h.update(payload);
+        let digest = h.finalize();
+        let mut out = [0u8; 32];
+        out.copy_from_slice(&digest);
+        out
+    }
+
+    fn encode(&self) -> [u8; JOURNAL_SIZE_V2] {
+        let mut buf = [0u8; JOURNAL_SIZE_V2];
         buf[0..8].copy_from_slice(JOURNAL_MAGIC);
-        buf[8] = JOURNAL_VERSION;
+        buf[8] = JOURNAL_VERSION_V2;
         buf[9] = self.state as u8;
         buf[10..42].copy_from_slice(&self.address);
         buf[42..50].copy_from_slice(&self.current_index.to_le_bytes());
@@ -263,45 +350,104 @@ impl WalletJournal {
         } else {
             buf[50] = 0;
         }
+        buf[83..91].copy_from_slice(&self.local_spent_epoch.to_le_bytes());
+        buf[91..99].copy_from_slice(&self.local_spent_bitmap.to_le_bytes());
+        let tag = Self::compute_tag(&buf[0..99]);
+        buf[99..131].copy_from_slice(&tag);
         buf
     }
 
     fn decode(path: PathBuf, bytes: &[u8]) -> Result<Self, JournalError> {
-        if bytes.len() != JOURNAL_SIZE || &bytes[0..8] != JOURNAL_MAGIC || bytes[8] != JOURNAL_VERSION {
+        if bytes.len() < 9 || &bytes[0..8] != JOURNAL_MAGIC {
             return Err(JournalError::Corrupted);
         }
-        let state = JournalState::from_u8(bytes[9])?;
-        let mut address = [0u8; 32];
-        address.copy_from_slice(&bytes[10..42]);
-        let current_index = u64::from_le_bytes(bytes[42..50].try_into().unwrap());
-        let reserved_body_hash = if bytes[50] == 1 {
-            let mut h = [0u8; 32];
-            h.copy_from_slice(&bytes[51..83]);
-            Some(h)
-        } else {
-            None
-        };
-        Ok(Self { path, address, state, current_index, reserved_body_hash })
+        let version = bytes[8];
+        if version == JOURNAL_VERSION_V1 && bytes.len() == JOURNAL_SIZE_V1 {
+            let state = JournalState::from_u8(bytes[9])?;
+            let mut address = [0u8; 32];
+            address.copy_from_slice(&bytes[10..42]);
+            let current_index = u64::from_le_bytes(bytes[42..50].try_into().map_err(|_| JournalError::Corrupted)?);
+            let reserved_body_hash = if bytes[50] == 1 {
+                let mut h = [0u8; 32];
+                h.copy_from_slice(&bytes[51..83]);
+                Some(h)
+            } else {
+                None
+            };
+            let slots = crate::params::EPOCH_SLOTS as u64;
+            let local_spent_epoch = current_index / slots;
+            let cur_slot = (current_index % slots) as u32;
+            let mut local_spent_bitmap = if cur_slot > 0 { (1u64 << cur_slot) - 1 } else { 0 };
+            if matches!(state, JournalState::Reserved | JournalState::Broadcast | JournalState::Confirmed) {
+                local_spent_bitmap |= 1u64 << cur_slot;
+            }
+            return Ok(Self {
+                path,
+                address,
+                state,
+                current_index,
+                reserved_body_hash,
+                local_spent_epoch,
+                local_spent_bitmap,
+            });
+        }
+
+        if version == JOURNAL_VERSION_V2 && bytes.len() == JOURNAL_SIZE_V2 {
+            let expected_tag = Self::compute_tag(&bytes[0..99]);
+            if bytes[99..131] != expected_tag {
+                return Err(JournalError::Corrupted);
+            }
+            let state = JournalState::from_u8(bytes[9])?;
+            let mut address = [0u8; 32];
+            address.copy_from_slice(&bytes[10..42]);
+            let current_index = u64::from_le_bytes(bytes[42..50].try_into().map_err(|_| JournalError::Corrupted)?);
+            let reserved_body_hash = if bytes[50] == 1 {
+                let mut h = [0u8; 32];
+                h.copy_from_slice(&bytes[51..83]);
+                Some(h)
+            } else {
+                None
+            };
+            let local_spent_epoch = u64::from_le_bytes(bytes[83..91].try_into().map_err(|_| JournalError::Corrupted)?);
+            let local_spent_bitmap = u64::from_le_bytes(bytes[91..99].try_into().map_err(|_| JournalError::Corrupted)?);
+            return Ok(Self {
+                path,
+                address,
+                state,
+                current_index,
+                reserved_body_hash,
+                local_spent_epoch,
+                local_spent_bitmap,
+            });
+        }
+
+        Err(JournalError::Corrupted)
     }
 
     fn persist_atomic(&self) -> Result<(), JournalError> {
         let mut tmp_path = self.path.clone();
         let mut name = self.path.file_name().ok_or(JournalError::Corrupted)?.to_os_string();
-        name.push(".tmp");
+        let seq = TMP_COUNTER.fetch_add(1, Ordering::Relaxed);
+        name.push(format!(".{}.{}.tmp", std::process::id(), seq));
         tmp_path.set_file_name(name);
 
         let data = self.encode();
         {
-            let mut f = OpenOptions::new()
-                .write(true)
-                .create(true)
-                .truncate(true)
-                .open(&tmp_path)
-                .map_err(|e| JournalError::Io(e.to_string()))?;
+            let mut opts = OpenOptions::new();
+            opts.write(true).create_new(true);
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::OpenOptionsExt;
+                opts.mode(0o600);
+            }
+            let mut f = opts.open(&tmp_path).map_err(|e| JournalError::Io(e.to_string()))?;
             f.write_all(&data).map_err(|e| JournalError::Io(e.to_string()))?;
             f.sync_all().map_err(|e| JournalError::Io(e.to_string()))?;
         }
-        fs::rename(&tmp_path, &self.path).map_err(|e| JournalError::Io(e.to_string()))?;
+        fs::rename(&tmp_path, &self.path).map_err(|e| {
+            let _ = fs::remove_file(&tmp_path);
+            JournalError::Io(e.to_string())
+        })?;
 
         if let Some(parent) = self.path.parent() {
             if !parent.as_os_str().is_empty() {
@@ -311,5 +457,46 @@ impl WalletJournal {
             }
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::epoch::keygen_epoch;
+    use crate::hash_suite::Shake256Suite;
+
+    #[test]
+    fn test_untrusted_bitmap_cannot_force_slot_reuse() {
+        let hasher = Shake256Suite;
+        let sk = MasterSecret([0x42u8; 32]);
+        let id = keygen_epoch(&hasher, &sk);
+
+        let dir = std::env::temp_dir().join(format!("saras_wal_test_{}", std::process::id()));
+        let _ = fs::create_dir_all(&dir);
+        let wal_path = dir.join("wallet.wal");
+        let _ = fs::remove_file(&wal_path);
+
+        let mut wal = WalletJournal::open_or_create(&wal_path, id.address).unwrap();
+        assert_eq!(wal.current_index(), 0);
+
+        // Sign and broadcast slot 0
+        wal.reserve_for_signing(0, [1u8; 32]).unwrap();
+        wal.mark_broadcast(0, [1u8; 32]).unwrap();
+
+        // Malicious RPC claims slot 0 is NOT used (bitmap = 0)
+        wal.reconcile_epoch_with_chain(&hasher, &id, &sk, 0, Some(&id.epoch0_root), 0).unwrap();
+        assert_eq!(wal.current_index(), 1, "must advance past locally spent slot 0");
+
+        // Sign and broadcast slot 1
+        wal.reserve_for_signing(1, [2u8; 32]).unwrap();
+        wal.mark_broadcast(1, [2u8; 32]).unwrap();
+
+        // Malicious RPC claims only slot 1 is used (bitmap = 0b10), attempting to push wallet back to slot 0
+        wal.reconcile_epoch_with_chain(&hasher, &id, &sk, 0, Some(&id.epoch0_root), 0b10).unwrap();
+        assert_eq!(wal.current_index(), 2, "must never roll back to locally spent slot 0");
+
+        let _ = fs::remove_file(&wal_path);
+        let _ = fs::remove_dir(&dir);
     }
 }

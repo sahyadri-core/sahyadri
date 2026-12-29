@@ -73,8 +73,6 @@ impl ConnectionHandler {
 
         tokio::spawn(async move {
             let proto_server = ProtoP2pServer::new(connection_handler)
-                .accept_compressed(tonic::codec::CompressionEncoding::Gzip)
-                .send_compressed(tonic::codec::CompressionEncoding::Gzip)
                 .max_decoding_message_size(P2P_MAX_MESSAGE_SIZE);
 
             // TODO: check whether we should set tcp_keepalive
@@ -113,8 +111,6 @@ impl ConnectionHandler {
             .service(channel);
 
         let mut client = ProtoP2pClient::new(channel)
-            .send_compressed(tonic::codec::CompressionEncoding::Gzip)
-            .accept_compressed(tonic::codec::CompressionEncoding::Gzip)
             .max_decoding_message_size(P2P_MAX_MESSAGE_SIZE);
 
         let (outgoing_route, outgoing_receiver) = mpsc_channel(Self::outgoing_network_channel_size());

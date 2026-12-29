@@ -322,13 +322,11 @@ pub fn dhara_pose_last_receipt(
         mining_rules: Arc<MiningRules>,
         enable_saras_tx: bool,
     ) -> Self {
-        let env_usize =
-            |name: &str, default: usize| std::env::var(name).ok().and_then(|value| value.parse::<usize>().ok()).unwrap_or(default);
         let ashwa_shadow_runner = AshwaShadowRunner::new_with_cache_budget(
             ORIGIN,
-            env_usize("SAHYADRI_ASHWA_SHADOW_MAX_BLOCKS", 20_000),
-            env_usize("SAHYADRI_ASHWA_SHADOW_MAX_PARENT_EDGES", 100_000),
-            env_usize("SAHYADRI_ASHWA_ORDER_CACHE_BYTES", 64 * 1024 * 1024),
+            crate::processes::ashwa::relations_loader::ASHWA_MAX_WINDOW_BLOCKS,
+            crate::processes::ashwa::relations_loader::ASHWA_MAX_WINDOW_PARENT_EDGES,
+            crate::processes::ashwa::relations_loader::ASHWA_ORDER_CACHE_BYTES,
         );
         let pof_db = db.clone();
         let processor = Self {
@@ -511,14 +509,36 @@ pub fn dhara_pose_last_receipt(
         }
         let candidate =
             candidate.ok_or_else(|| RuleError::AshwaConsensusFailed("could not reserve synthetic Ashwa candidate hash".into()))?;
-        let prepared = self
-            .ashwa_shadow_runner
-            .prepare_candidate_with_cache(&reader, candidate, direct_parents.iter().copied())
-            .map_err(|e| RuleError::AshwaConsensusFailed(format!("Ashwa virtual candidate context: {e:?}")))?;
-        let result = self
-            .ashwa_shadow_runner
-            .order_prepared_virtual_candidate(prepared)
-            .map_err(|e| RuleError::AshwaConsensusFailed(format!("Ashwa virtual candidate ordering: {e:?}")))?;
+        let window_anchor = crate::processes::ashwa::relations_loader::find_common_dominator_anchor(
+            &reader,
+            &*self.ashwa_metrics_store,
+            ORIGIN,
+            direct_parents.iter().copied(),
+            crate::processes::ashwa::relations_loader::ASHWA_MAX_WINDOW_BLOCKS,
+        )
+        .map_err(|e| RuleError::AshwaConsensusFailed(format!("Ashwa virtual candidate dominator anchor: {e:?}")))?;
+        let result = if window_anchor == ORIGIN {
+            let prepared = self
+                .ashwa_shadow_runner
+                .prepare_candidate_with_cache(&reader, candidate, direct_parents.iter().copied())
+                .map_err(|e| RuleError::AshwaConsensusFailed(format!("Ashwa virtual candidate context: {e:?}")))?;
+            self.ashwa_shadow_runner
+                .order_prepared_virtual_candidate(prepared)
+                .map_err(|e| RuleError::AshwaConsensusFailed(format!("Ashwa virtual candidate ordering: {e:?}")))?
+        } else {
+            let window_runner = AshwaShadowRunner::new_with_cache_budget(
+                window_anchor,
+                crate::processes::ashwa::relations_loader::ASHWA_MAX_WINDOW_BLOCKS,
+                crate::processes::ashwa::relations_loader::ASHWA_MAX_WINDOW_PARENT_EDGES,
+                0,
+            );
+            let prepared = window_runner
+                .prepare_candidate(&reader, candidate, direct_parents.iter().copied())
+                .map_err(|e| RuleError::AshwaConsensusFailed(format!("Ashwa windowed virtual candidate context: {e:?}")))?;
+            window_runner
+                .order_prepared_virtual_candidate(prepared)
+                .map_err(|e| RuleError::AshwaConsensusFailed(format!("Ashwa windowed virtual candidate ordering: {e:?}")))?
+        };
         let chain_parent = result
             .block_consensus
             .chain_parent
@@ -595,14 +615,11 @@ pub fn dhara_pose_last_receipt(
     /// A separate Ashwa loader is used for state execution after the
     /// checkpoint. The canonical full-DAG Ashwa runner remains ORIGIN-anchored.
     fn checkpoint_state_runner(&self, checkpoint_hash: Hash) -> AshwaShadowRunner {
-        let env_usize =
-            |name: &str, default: usize| std::env::var(name).ok().and_then(|value| value.parse::<usize>().ok()).unwrap_or(default);
-
         AshwaShadowRunner::new_with_cache_budget(
             checkpoint_hash,
-            env_usize("SAHYADRI_ASHWA_SHADOW_MAX_BLOCKS", 20_000),
-            env_usize("SAHYADRI_ASHWA_SHADOW_MAX_PARENT_EDGES", 100_000),
-            env_usize("SAHYADRI_ASHWA_ORDER_CACHE_BYTES", 64 * 1024 * 1024),
+            crate::processes::ashwa::relations_loader::ASHWA_MAX_WINDOW_BLOCKS,
+            crate::processes::ashwa::relations_loader::ASHWA_MAX_WINDOW_PARENT_EDGES,
+            crate::processes::ashwa::relations_loader::ASHWA_ORDER_CACHE_BYTES,
         )
     }
 
@@ -2926,6 +2943,11 @@ pub fn dhara_pose_last_receipt(
             virtual_daa_score,
             virtual_past_median_time,
         )?;
+        if mutable_tx.tx.payload.starts_with(b"FLASH_TX") {
+            let flash = sahyadri_consensus_core::tx::FlashTransaction::from_transaction(&mutable_tx.tx)
+                .ok_or_else(|| sahyadri_consensus_core::errors::tx::TxRuleError::Message("Malformed FLASH_TX payload".into()))?;
+            self.transaction_validator.validate_saras_flash_transaction(&flash, virtual_daa_score)?;
+        }
         Ok(())
     }
 
@@ -3269,8 +3291,55 @@ pub fn dhara_pose_last_receipt(
             SAHYADRI_TREASURY_PUBKEY_HEX,
         );
 
-        let mut actual_flash_txs = self.validated_flash_for_block(&template_flash_txs, virtual_state.daa_score)?;
-        actual_flash_txs.sort_by_key(|tx| (tx.sender_addr, tx.state_index, tx.flash_id()));
+        let actual_flash_txs = if self.enable_saras_tx {
+            let mut candidates = template_flash_txs.clone();
+            candidates.sort_by_key(|tx| (tx.sender_addr, tx.state_index, tx.flash_id()));
+            let mut accepted = Vec::with_capacity(candidates.len());
+            let mut seen_slots: std::collections::HashSet<([u8; 32], u64)> = std::collections::HashSet::new();
+            let mut sender_spent: std::collections::HashMap<[u8; 32], u64> = std::collections::HashMap::new();
+            let mut sender_rotated: std::collections::HashSet<[u8; 32]> = std::collections::HashSet::new();
+
+            for ftx in candidates {
+                if sender_rotated.contains(&ftx.sender_addr) {
+                    continue;
+                }
+                if !seen_slots.insert((ftx.sender_addr, ftx.state_index)) {
+                    continue;
+                }
+                if let Err(e) = self.transaction_validator.validate_saras_flash_transaction(&ftx, virtual_state.daa_score) {
+                    log::warn!("SAHYADRI template: skipping invalid FLASH_TX ({:?}): {}", ftx.flash_id(), e);
+                    continue;
+                }
+                let Some(tx_cost) = ftx.amount.checked_add(ftx.fee) else {
+                    continue;
+                };
+                let sender_spk = crate::pipeline::virtual_processor::flash_tx::flash_addr_to_spk(&ftx.sender_addr);
+                let balance = match crate::model::stores::account_store::AccountStoreReader::get(&*self.account_store, &sender_spk) {
+                    Ok(state) => state.balance,
+                    Err(_) => continue,
+                };
+                let prev_spent = sender_spent.get(&ftx.sender_addr).copied().unwrap_or(0);
+                let Some(new_spent) = prev_spent.checked_add(tx_cost) else {
+                    continue;
+                };
+                if new_spent > balance {
+                    log::warn!("SAHYADRI template: skipping overdrawn FLASH_TX ({:?})", ftx.flash_id());
+                    continue;
+                }
+                let epoch = ftx.state_index / (saras::params::EPOCH_SLOTS as u64);
+                let rotates = saras::epoch::SarasEpochPayload::from_bytes(&ftx.auth_payload, epoch == 0)
+                    .map(|p| p.rotate_epoch)
+                    .unwrap_or(true);
+                if rotates {
+                    sender_rotated.insert(ftx.sender_addr);
+                }
+                sender_spent.insert(ftx.sender_addr, new_spent);
+                accepted.push(ftx);
+            }
+            accepted
+        } else {
+            Vec::new()
+        };
 
         let accepted_flash_ids: std::collections::HashSet<_> =
             actual_flash_txs.iter().map(|tx| tx.flash_id()).collect();

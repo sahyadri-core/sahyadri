@@ -46,7 +46,7 @@ use tokio::{
     time::timeout,
 };
 use tokio_stream::{StreamExt, wrappers::ReceiverStream};
-use tonic::{Request, Response, codec::CompressionEncoding, transport::Server as TonicServer};
+use tonic::{Request, Response, transport::Server as TonicServer};
 
 #[derive(Clone)]
 pub struct ServerContext {
@@ -158,8 +158,6 @@ impl ConnectionHandler {
         // Spawn server task
         let server_handle = tokio::spawn(async move {
             let wire_server = RpcServer::new(connection_handler)
-                .accept_compressed(CompressionEncoding::Gzip)
-                .send_compressed(CompressionEncoding::Gzip)
                 .max_decoding_message_size(RPC_MAX_MESSAGE_SIZE);
 
             // TODO: check whether we should set tcp_keepalive

@@ -228,7 +228,7 @@ impl Mempool {
             return Err(NonStandardError::RejectStorageMass(transaction_id, contextual_mass, MAXIMUM_STANDARD_TRANSACTION_MASS));
         }
         for (i, input) in transaction.tx.inputs.iter().enumerate() {
-            let entry = match transaction.entries[i].as_ref() {
+            let entry = match transaction.entries.get(i).and_then(|e| e.as_ref()) {
                 Some(entry) => entry,
                 None => return Err(NonStandardError::RejectMissingRegistryEntry(transaction_id, i)),
             };

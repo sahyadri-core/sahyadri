@@ -6,7 +6,7 @@
 //!
 //! This module does not modify legacy ordering state or consensus storage.
 
-use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, BinaryHeap, VecDeque};
 
 use sahyadri_consensus_core::blockhash::BlockHashes;
 use sahyadri_database::prelude::StoreError;
@@ -18,6 +18,103 @@ use crate::{
 };
 
 use super::{DagContext, DagContextError};
+
+/// Fixed protocol window limits for local Ashwa DAG ordering contexts.
+pub const ASHWA_MAX_WINDOW_BLOCKS: usize = 20_000;
+pub const ASHWA_MAX_WINDOW_PARENT_EDGES: usize = 100_000;
+pub const ASHWA_ORDER_CACHE_BYTES: usize = 64 * 1024 * 1024;
+
+/// Resolves the nearest common dominator anchor for `tips` by walking backward
+/// in strict reverse-topological `dag_score` order until the active frontier
+/// collapses to a single block.
+pub fn find_common_dominator_anchor<R, M, I>(
+    relations: &R,
+    metrics: &M,
+    fallback_anchor: Hash,
+    tips: I,
+    max_blocks: usize,
+) -> Result<Hash, RelationsDagLoadError>
+where
+    R: DagParentReader,
+    M: crate::model::stores::ashwa_metrics::AshwaMetricsStoreReader,
+    I: IntoIterator<Item = Hash>,
+{
+    if max_blocks == 0 {
+        return Err(RelationsDagLoadError::InvalidBlockLimit);
+    }
+
+    let mut frontier = BTreeSet::new();
+    let mut visited = BTreeSet::new();
+    let mut heap = BinaryHeap::<(u64, bool, Hash)>::new();
+
+    for tip in tips {
+        if visited.insert(tip) {
+            if visited.len() > max_blocks {
+                return Err(RelationsDagLoadError::BlockLimitExceeded { limit: max_blocks });
+            }
+            let score = if tip == fallback_anchor {
+                0
+            } else {
+                match metrics.get_metrics(tip) {
+                    Ok(m) => m.dag_score,
+                    Err(StoreError::KeyNotFound(_)) => return Err(RelationsDagLoadError::TipNotFound(tip)),
+                    Err(e) => return Err(RelationsDagLoadError::Store(e)),
+                }
+            };
+            frontier.insert(tip);
+            heap.push((score, tip != fallback_anchor, tip));
+        }
+    }
+
+    if frontier.is_empty() {
+        return Err(RelationsDagLoadError::EmptyTips);
+    }
+
+    while frontier.len() > 1 {
+        let Some((_, _, current)) = heap.pop() else {
+            break;
+        };
+        if !frontier.remove(&current) {
+            continue;
+        }
+        if current == fallback_anchor {
+            frontier.insert(current);
+            break;
+        }
+        let parents = match relations.get_parents(current) {
+            Ok(p) => p,
+            Err(StoreError::KeyNotFound(_)) => {
+                return Err(RelationsDagLoadError::MissingParent { block: current, parent: current });
+            }
+            Err(e) => return Err(RelationsDagLoadError::Store(e)),
+        };
+        if parents.is_empty() {
+            return Err(RelationsDagLoadError::DisconnectedFromAnchor { block: current });
+        }
+        for &parent in parents.iter() {
+            if visited.insert(parent) {
+                if visited.len() > max_blocks {
+                    return Err(RelationsDagLoadError::BlockLimitExceeded { limit: max_blocks });
+                }
+                let score = if parent == fallback_anchor {
+                    0
+                } else {
+                    match metrics.get_metrics(parent) {
+                        Ok(m) => m.dag_score,
+                        Err(StoreError::KeyNotFound(_)) => {
+                            return Err(RelationsDagLoadError::MissingParent { block: current, parent });
+                        }
+                        Err(e) => return Err(RelationsDagLoadError::Store(e)),
+                    }
+                };
+                frontier.insert(parent);
+                heap.push((score, parent != fallback_anchor, parent));
+            }
+        }
+    }
+
+    frontier.into_iter().next().ok_or(RelationsDagLoadError::EmptyTips)
+}
 
 /// Errors encountered while building an Ashwa DAG from stored relations.
 #[derive(Debug)]
@@ -472,4 +569,82 @@ mod tests {
 
         assert!(matches!(loader.load(&relations, [b]), Err(RelationsDagLoadError::InvalidSnapshot(DagSnapshotError::CycleDetected))));
     }
+
+    #[test]
+    fn test_bounded_dominator_window_past_20k_blocks() {
+        use crate::model::ashwa_metrics::AshwaMetricsData;
+        use crate::model::stores::ashwa_metrics::AshwaMetricsStoreReader;
+        use sahyadri_consensus_core::BlueWorkType;
+
+        struct MemMetrics(BTreeMap<Hash, AshwaMetricsData>);
+        impl AshwaMetricsStoreReader for MemMetrics {
+            fn get_metrics(&self, hash: Hash) -> Result<AshwaMetricsData, StoreError> {
+                self.0.get(&hash).copied().ok_or_else(|| StoreError::KeyNotFound(sahyadri_database::prelude::DbKey::new(&[], hash.as_bytes())))
+            }
+            fn has(&self, hash: Hash) -> Result<bool, StoreError> {
+                Ok(self.0.contains_key(&hash))
+            }
+        }
+
+        struct MemParents(BTreeMap<Hash, BlockHashes>);
+        impl DagParentReader for MemParents {
+            fn get_parents(&self, hash: Hash) -> Result<BlockHashes, StoreError> {
+                self.0.get(&hash).cloned().ok_or(StoreError::KeyNotFound(
+                    sahyadri_database::prelude::DbKey::new(&[], hash.as_bytes()),
+                ))
+            }
+            fn has(&self, hash: Hash) -> Result<bool, StoreError> {
+                Ok(self.0.contains_key(&hash))
+            }
+        }
+
+        let origin = Hash::from_u64_word(0);
+        let mut parents = BTreeMap::new();
+        let mut metrics = BTreeMap::new();
+        parents.insert(origin, BlockHashes::new(vec![]));
+        metrics.insert(origin, AshwaMetricsData::origin());
+
+        let mut prev = origin;
+        for i in 1u64..=25_000 {
+            let h = Hash::from_u64_word(i);
+            parents.insert(h, BlockHashes::new(vec![prev]));
+            metrics.insert(
+                h,
+                AshwaMetricsData { dag_score: i, cumulative_work: BlueWorkType::from(i), block_work: BlueWorkType::from(1u64) },
+            );
+            prev = h;
+        }
+
+        // Create a multi-parent fork above block 25,000
+        let left = Hash::from_u64_word(25_001);
+        let right = Hash::from_u64_word(25_002);
+        parents.insert(left, BlockHashes::new(vec![prev]));
+        parents.insert(right, BlockHashes::new(vec![prev]));
+        metrics.insert(
+            left,
+            AshwaMetricsData { dag_score: 25_001, cumulative_work: BlueWorkType::from(25_001u64), block_work: BlueWorkType::from(1u64) },
+        );
+        metrics.insert(
+            right,
+            AshwaMetricsData { dag_score: 25_001, cumulative_work: BlueWorkType::from(25_001u64), block_work: BlueWorkType::from(1u64) },
+        );
+
+        let p_reader = MemParents(parents);
+        let m_reader = MemMetrics(metrics);
+
+        // Origin-anchored loader must fail past 20k blocks
+        let origin_loader = RelationsDagLoader::new(origin, ASHWA_MAX_WINDOW_BLOCKS, ASHWA_MAX_WINDOW_PARENT_EDGES);
+        assert!(matches!(
+            origin_loader.load(&p_reader, [left, right]),
+            Err(RelationsDagLoadError::BlockLimitExceeded { limit: ASHWA_MAX_WINDOW_BLOCKS })
+        ));
+
+        // Dominator-anchored loader resolves the fork in 3 blocks at height 25,000+
+        let anchor = find_common_dominator_anchor(&p_reader, &m_reader, origin, [left, right], ASHWA_MAX_WINDOW_BLOCKS).unwrap();
+        assert_eq!(anchor, prev);
+        let bounded_loader = RelationsDagLoader::new(anchor, ASHWA_MAX_WINDOW_BLOCKS, ASHWA_MAX_WINDOW_PARENT_EDGES);
+        let ctx = bounded_loader.load(&p_reader, [left, right]).unwrap();
+        assert_eq!(ctx.len(), 3);
+    }
+
 }

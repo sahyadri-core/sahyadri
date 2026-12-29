@@ -33,6 +33,9 @@ impl Hub {
     /// Starts a loop for receiving central hub events from all peer routers. This mechanism is used for
     /// managing a collection of active peers and for supporting a broadcast operation.
     pub(crate) fn start_event_loop(self, mut hub_receiver: MpscReceiver<HubEvent>, initializer: Arc<dyn ConnectionInitializer>) {
+        const MAX_PENDING_INBOUND_HANDSHAKES: usize = 32;
+        let inbound_handshake_permits = Arc::new(tokio::sync::Semaphore::new(MAX_PENDING_INBOUND_HANDSHAKES));
+
         tokio::spawn(async move {
             while let Some(new_event) = hub_receiver.recv().await {
                 match new_event {
@@ -42,27 +45,42 @@ impl Hub {
                             info!("P2P Connected to outgoing peer {} (outbound: {})", new_router, self.peers_query(true) + 1);
                             self.insert_new_router(new_router).await;
                         } else {
-                            match initializer.initialize_connection(new_router.clone()).await {
-                                Ok(()) => {
-                                    info!("P2P Connected to incoming peer {} (inbound: {})", new_router, self.peers_query(false) + 1);
-                                    self.insert_new_router(new_router).await;
-                                }
-                                Err(err) => {
-                                    new_router.try_sending_reject_message(&err).await;
-                                    // Ignoring the new router
-                                    new_router.close().await;
+                            match inbound_handshake_permits.clone().try_acquire_owned() {
+                                Ok(permit) => {
+                                    let hub = self.clone();
+                                    let initializer = initializer.clone();
+                                    tokio::spawn(async move {
+                                        let _permit = permit;
+                                        match initializer.initialize_connection(new_router.clone()).await {
+                                            Ok(()) => {
+                                                info!(
+                                                    "P2P Connected to incoming peer {} (inbound: {})",
+                                                    new_router,
+                                                    hub.peers_query(false) + 1
+                                                );
+                                                hub.insert_new_router(new_router).await;
+                                            }
+                                            Err(err) => {
+                                                new_router.try_sending_reject_message(&err).await;
+                                                new_router.close().await;
 
-                                    match err {
-                                        ProtocolError::LoopbackConnection(_)
-                                        | ProtocolError::PeerAlreadyExists(_)
-                                        | ProtocolError::VersionMismatch(_, ..=6) => {
-                                            // version 6 and below is prior raigad, silencing logs on deprecated versions
-                                            debug!("P2P, handshake failed for inbound peer {}: {}", new_router, err);
+                                                match err {
+                                                    ProtocolError::LoopbackConnection(_)
+                                                    | ProtocolError::PeerAlreadyExists(_)
+                                                    | ProtocolError::VersionMismatch(_, ..=6) => {
+                                                        debug!("P2P, handshake failed for inbound peer {}: {}", new_router, err);
+                                                    }
+                                                    _ => {
+                                                        warn!("P2P, handshake failed for inbound peer {}: {}", new_router, err);
+                                                    }
+                                                }
+                                            }
                                         }
-                                        _ => {
-                                            warn!("P2P, handshake failed for inbound peer {}: {}", new_router, err);
-                                        }
-                                    }
+                                    });
+                                }
+                                Err(_) => {
+                                    warn!("P2P, rejecting inbound peer {}: pending handshake limit reached", new_router);
+                                    new_router.close().await;
                                 }
                             }
                         }
