@@ -51,7 +51,6 @@ fn benchmark_all(c: &mut Criterion) {
         1000,
         100,
         1000,
-        sahyadri_consensus_core::KType::from(10u16),
         Default::default(),
         account_store.clone(),
     );

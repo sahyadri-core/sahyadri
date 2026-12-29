@@ -297,7 +297,14 @@ mod tests {
         fn get_block_proof(
             &self,
             _block_hash: sahyadri_hashes::Hash,
-        ) -> Result<Option<BlockProof>, sahyadri_consensus_core::errors::consensus::ConsensusError> {
+        ) -> Result<Option<sahyadri_consensus_core::api::BlockProof>, sahyadri_consensus_core::errors::consensus::ConsensusError> {
+            Ok(None)
+        }
+
+        fn get_chain_proof(
+            &self,
+            _block_hash: sahyadri_hashes::Hash,
+        ) -> Result<Option<sahyadri_consensus_core::api::ChainProofDto>, sahyadri_consensus_core::errors::consensus::ConsensusError> {
             Ok(None)
         }
 
