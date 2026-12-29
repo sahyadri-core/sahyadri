@@ -94,25 +94,19 @@ pub fn hash_branch(left: &H256, right: &H256) -> H256 {
 }
 
 pub fn hash_key(data: &[u8]) -> H256 {
-    let mut len_bytes = [0u8; 32];
-    len_bytes[..8].copy_from_slice(&(data.len() as u64).to_le_bytes());
-
-    let mut padded = data.to_vec();
-    while padded.len() % 32 != 0 {
-        padded.push(0);
+    // Pack arbitrary bytes into 7-byte (56-bit) Goldilocks limbs so every limb
+    // is strictly less than p = 2^64 - 2^32 + 1, preventing modular aliasing.
+    let mut input: Vec<Fp> = Vec::with_capacity(1 + data.len().div_ceil(7).max(1));
+    input.push(Fp::new(data.len() as u64));
+    if data.is_empty() {
+        input.push(Fp::ZERO);
+    } else {
+        for chunk in data.chunks(7) {
+            let mut buf = [0u8; 8];
+            buf[..chunk.len()].copy_from_slice(chunk);
+            input.push(Fp::new(u64::from_le_bytes(buf)));
+        }
     }
-    if padded.is_empty() {
-        padded.resize(32, 0);
-    }
-
-    let mut input: Vec<Fp> = Vec::with_capacity(4 + (padded.len() / 32) * 4);
-    input.extend_from_slice(&bytes_to_goldilocks(&len_bytes));
-    for chunk in padded.chunks(32) {
-        let mut arr = [0u8; 32];
-        arr.copy_from_slice(chunk);
-        input.extend_from_slice(&bytes_to_goldilocks(&arr));
-    }
-
     goldilocks_to_bytes(&sponge_hash(DOMAIN_SMT_KEY, &input))
 }
 
@@ -683,5 +677,20 @@ mod chain_link_tests {
         let v = hash_chain_link(0, &h(1), &[h(2), h(3)]);
         let hex: String = v.iter().map(|b| format!("{b:02x}")).collect();
         println!("LINK_VECTOR_DHARA_POSEIDON2 -> {hex}");
+    }
+}
+
+#[cfg(test)]
+mod key_canonical_tests {
+    use super::*;
+
+    #[test]
+    fn hash_key_prevents_goldilocks_modulus_aliasing() {
+        const GOLDILOCKS_P: u64 = 0xffff_ffff_0000_0001;
+        let mut a = [0u8; 32];
+        let mut b = [0u8; 32];
+        a[..8].copy_from_slice(&1u64.to_le_bytes());
+        b[..8].copy_from_slice(&(1u64 + GOLDILOCKS_P).to_le_bytes());
+        assert_ne!(hash_key(&a), hash_key(&b));
     }
 }

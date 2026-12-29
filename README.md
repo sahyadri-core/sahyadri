@@ -119,7 +119,7 @@ Testnet uses port suffix conventions (`16210`–`16213`).
 
 ## Mining on Sahyadri
 
-Sahyadri uses a memory-hard, ASIC-resistant PoW algorithm (**SahyadriX** — BLAKE3 chain + 16 MB memory loop + Poseidon2). Mining requires a running full node and a miner client.
+Sahyadri uses **SahyadriX** (a sequential BLAKE3 chain + 16 MB read-only memory loop + Poseidon2 PoW). Mining requires a running full node and a miner client.
 
 **1. Start the node** (in one terminal):
 

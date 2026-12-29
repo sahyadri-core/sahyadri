@@ -19,6 +19,7 @@ sahyadri-consensus-client.workspace = true
 sahyadri-addresses.workspace = true
 sahyadri-txscript.workspace = true
 sahyadri-hashes.workspace = true
+sahyadri-smt.workspace = true
 sahyadri-utils.workspace = true
 
 cfg-if.workspace = true

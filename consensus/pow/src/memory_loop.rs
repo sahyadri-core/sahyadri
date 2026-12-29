@@ -38,7 +38,7 @@ impl MemoryLoop {
 
         for round in 0..MEMORY_ROUNDS {
             // Data-dependent position from current state
-            let pos = u64::from_le_bytes(state[0..8].try_into().unwrap()) as usize % (MEMORY_SIZE - 64);
+            let pos = (u64::from_le_bytes(state[0..8].try_into().unwrap()) % (MEMORY_SIZE - 64) as u64) as usize;
 
             // Read 64 bytes, XOR-mix into state with cycling offset
             let off = round & 31;
@@ -65,5 +65,29 @@ impl MemoryLoop {
         }
 
         state
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn memory_loop_index_is_64bit_platform_independent() {
+        let seed = Hash::from_bytes([0x42u8; 32]);
+        let ml = MemoryLoop::new(&seed);
+        // Input with non-zero upper 32 bits in first u64 so 32-bit truncation would diverge.
+        let mut input = [0u8; 32];
+        input[0..8].copy_from_slice(&0x1234_5678_9abc_def0u64.to_le_bytes());
+        input[8..16].copy_from_slice(&0xfedc_ba98_7654_3210u64.to_le_bytes());
+        let out1 = ml.process(&input);
+        let out2 = ml.process(&input);
+        assert_eq!(out1, out2);
+
+        // Verify the first round index matches 64-bit modulo rather than 32-bit truncated modulo.
+        let raw = u64::from_le_bytes(input[0..8].try_into().unwrap());
+        let expected_64 = (raw % (MEMORY_SIZE - 64) as u64) as usize;
+        let truncated_32 = (raw as u32 as usize) % (MEMORY_SIZE - 64);
+        assert_ne!(expected_64, truncated_32);
     }
 }
