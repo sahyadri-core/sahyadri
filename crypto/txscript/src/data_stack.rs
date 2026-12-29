@@ -373,7 +373,7 @@ mod tests {
             TestCase { num: 2147483647, serialized: hex::decode("ffffff7f").expect("failed parsing hex") },
             TestCase { num: -2147483647, serialized: hex::decode("ffffffff").expect("failed parsing hex") },
             // Values that are out of range for data that is interpreted as
-            // numbers before KIP-10 enabled, but are allowed as the result of numeric operations.
+            // numbers before introspection enabled, but are allowed as the result of numeric operations.
             TestCase { num: 2147483648, serialized: hex::decode("0000008000").expect("failed parsing hex") },
             TestCase { num: -2147483648, serialized: hex::decode("0000008080").expect("failed parsing hex") },
             TestCase { num: 2415919104, serialized: hex::decode("0000009000").expect("failed parsing hex") },
@@ -498,7 +498,7 @@ mod tests {
             }, // 7340032
                // Values above 8 bytes should always return error
         ];
-        let kip10_tests = vec![
+        let introspection_tests = vec![
             TestCase::<i64> { serialized: hex::decode("0000008000").expect("failed parsing hex"), result: Ok(2147483648i64) },
             TestCase::<i64> { serialized: hex::decode("0000008080").expect("failed parsing hex"), result: Ok(-2147483648i64) },
             TestCase::<i64> { serialized: hex::decode("0000009000").expect("failed parsing hex"), result: Ok(2415919104i64) },
@@ -633,7 +633,7 @@ mod tests {
             // code matches the value specified in the test instance.
             assert_eq!(test.serialized.deserialize(), test.result);
         }
-        for test in kip10_tests {
+        for test in introspection_tests {
             // Ensure the error code is of the expected type and the error
             // code matches the value specified in the test instance.
             assert_eq!(test.serialized.deserialize(), test.result);

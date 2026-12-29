@@ -108,7 +108,7 @@ impl RegistryUnitPlurality for TransactionOutput {
 /// # Plurality
 ///
 /// Each `RegistryUnitCell` now has a `plurality` field reflecting how many 100-byte "storage units"
-/// this REGISTRY_UNIT effectively occupies. This generalizes KIP-0009 to support REGISTRY_UNITs with
+/// this REGISTRY_UNIT effectively occupies. This generalizes storage mass to support REGISTRY_UNITs with
 /// script public keys larger than the standard 33-byte limit. For a REGISTRY_UNIT of byte-size
 /// `entry.size`, we define:
 ///
@@ -119,7 +119,7 @@ impl RegistryUnitPlurality for TransactionOutput {
 /// Conceptually, we treat a large REGISTRY_UNIT as `p` sub-entries each holding `entry.amount / p`,
 /// preserving the total locked amount but increasing the "count" proportionally to script size.
 ///
-/// Refer to the KIP-0009 specification for more details.
+/// See the storage mass rules for details.
 #[derive(Clone, Copy)]
 pub struct RegistryUnitCell {
     /// The plurality (number of "storage units") for this REGISTRY_UNIT
@@ -285,7 +285,7 @@ impl MassCalculator {
     }
 }
 
-/// Calculates the storage mass (KIP-0009) for a given set of inputs and outputs.
+/// Calculates the storage mass (storage mass) for a given set of inputs and outputs.
 ///
 /// This function has been generalized for REGISTRY_UNIT entries that may exceed
 /// the max standard 33-byte script public key size. Each `RegistryUnitCell::plurality` indicates
@@ -306,7 +306,7 @@ impl MassCalculator {
 /// - `H(O)` is the harmonic mean of the outputs' amounts, generalized to account for per-REGISTRY_UNIT
 ///   `plurality`.
 ///
-///   In standard KIP-0009, one has:
+///   In the standard storage mass formula:
 ///
 ///   ```ignore
 ///   |O| / H(O) = Σ (1 / o)
@@ -327,7 +327,7 @@ impl MassCalculator {
 /// we compute the harmonic mean for inputs as well; otherwise, we use the arithmetic
 /// approach for inputs.
 ///
-/// Refer to KIP-0009 for more details.
+/// See the storage mass rules for details.
 ///
 /// Assumptions which must be verified before this call:
 ///   1. All input/output values are non-zero
@@ -346,7 +346,7 @@ pub fn calc_storage_mass(
     }
 
     /*
-        In KIP-0009 terms, the canonical formula is:
+        The canonical storage mass formula is:
             max(0, C * (|O|/H(O) - |I|/A(I))).
 
         We first calculate the harmonic portion for outputs in a single pass,
@@ -365,7 +365,7 @@ pub fn calc_storage_mass(
     )?;
 
     /*
-        KIP-0009 defines a relaxed formula for the cases:
+        A relaxed storage mass formula applies when:
             |O| = 1  or  |O| <= |I| <= 2
 
         The relaxed formula is:

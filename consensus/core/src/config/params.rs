@@ -202,7 +202,7 @@ pub struct OverrideParams {
     pub mass_per_sig_op: Option<u64>,
     pub max_block_mass: Option<u64>,
 
-    /// The parameter for scaling inverse CSM value to mass units (KIP-0009)
+    /// The parameter for scaling inverse CSM value to mass units (storage mass)
     pub storage_mass_parameter: Option<u64>,
 
     /// DAA score after which the pre-deflationary period switches to the deflationary period
@@ -293,7 +293,7 @@ pub struct Params {
     pub mass_per_sig_op: u64,
     pub max_block_mass: u64,
 
-    /// The parameter for scaling inverse CSM value to mass units (KIP-0009)
+    /// The parameter for scaling inverse CSM value to mass units (storage mass)
     pub storage_mass_parameter: u64,
 
     /// DAA score after which the pre-deflationary period switches to the deflationary period
@@ -397,7 +397,7 @@ impl Params {
     }
 
     /// Returns the depth at which the anticone of a chain block is final (i.e., is a permanently closed set).
-    /// Based on the analysis at <https://github.com/sahyadrinet/docs/blob/main/Reference/prunality/Prunality.pdf>
+    /// Based on the analysis at <https://docs.sahyadri.io>
     /// and on the decomposition of merge depth (rule R-I therein) from finality depth (φ)
     pub fn anticone_finalization_depth(&self) -> u64 {
         let anticone_finalization_depth = self.blockrate.finality_depth
@@ -544,7 +544,7 @@ pub const MAINNET_PARAMS: Params = Params {
     // Transient mass enforces a limit of 125Kb, however script engine max scripts size is 10Kb so there's no point in surpassing that.
     max_signature_script_len: 10_000,
     // Compute mass enforces a limit of ~45.5Kb, however script engine max scripts size is 10Kb so there's no point in surpassing that.
-    // Note that storage mass will kick in and gradually penalize also for lower lengths (generalized KIP-0009, plurality will be high).
+    // Note that storage mass will kick in and gradually penalize also for lower lengths (generalized storage mass).
     max_script_public_key_len: 10_000,
 
     mass_per_tx_byte: 1,
@@ -600,7 +600,7 @@ pub const TESTNET_PARAMS: Params = Params {
     // Transient mass enforces a limit of 125Kb, however script engine max scripts size is 10Kb so there's no point in surpassing that.
     max_signature_script_len: 10_000,
     // Compute mass enforces a limit of ~45.5Kb, however script engine max scripts size is 10Kb so there's no point in surpassing that.
-    // Note that storage mass will kick in and gradually penalize also for lower lengths (generalized KIP-0009, plurality will be high).
+    // Note that storage mass will kick in and gradually penalize also for lower lengths (generalized storage mass).
     max_script_public_key_len: 10_000,
 
     mass_per_tx_byte: 1,

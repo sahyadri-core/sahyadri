@@ -121,7 +121,7 @@ fn parse_script<T: VerifiableTransaction, Reused: SigHashReusedValues>(
 /// # Arguments
 /// * `tx` - The transaction containing the input to analyze
 /// * `input_idx` - Index of the input to analyze
-/// * `kip10_enabled` - Whether KIP-10 features are enabled
+/// * `introspection_enabled` - Whether introspection features are enabled
 ///
 /// # Returns
 /// * `Ok(u8)` - The exact number of signature operations executed
@@ -245,7 +245,7 @@ impl<'a, T: VerifiableTransaction, Reused: SigHashReusedValues> TxScriptEngine<'
     /// * `registry_unit_entry` - REGISTRY_UNIT entry being spent
     /// * `reused_values` - Reused values for signature hashing
     /// * `sig_cache` - Cache for signature verification
-    /// * `kip10_enabled` - Whether KIP-10 transaction introspection opcodes are enabled
+    /// * `introspection_enabled` - Whether introspection transaction introspection opcodes are enabled
     ///
     /// # Panics
     /// * When input_idx >= number of inputs in transaction (malformed input)
@@ -1454,11 +1454,11 @@ mod bitcoind_tests {
     #[test]
     #[ignore]
     fn test_bitcoind_tests() {
-        // Script test files are split into two versions to test behavior after KIP-10:
+        // Script test files are split into two versions to test behavior after introspection:
         //
-        // - script_tests.json: Tests expanded functionality with KIP-10 enabled
+        // - script_tests.json: Tests expanded functionality with introspection enabled
         //
-        // KIP-10 introduces two major changes:
+        // introspection introduces two major changes:
         //
         // 1. Support for 8-byte integer arithmetic (previously limited to 4 bytes)
         //    This enables working with larger numbers in scripts and reduces artificial constraints
@@ -1473,7 +1473,7 @@ mod bitcoind_tests {
         //    - OpTxOutputSpk (0xc3): Get output script public key
         //
         // These changes were added to support mutual transactions and auto-compounding addresses.
-        // When KIP-10 is disabled (pre-activation), the new opcodes will return an InvalidOpcode error
+        // When introspection is disabled (pre-activation), the new opcodes will return an InvalidOpcode error
         // and arithmetic is limited to 4 bytes. When enabled, scripts gain full access to transaction
         // data and 8-byte arithmetic capabilities.
         let file_name = "script_tests.json";

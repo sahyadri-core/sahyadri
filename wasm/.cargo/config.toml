@@ -1,2 +1,0 @@
-[target.wasm32-unknown-unknown]
-rustflags = ["-Ctarget-cpu=mvp", "--cfg", 'getrandom_backend="wasm_js"']

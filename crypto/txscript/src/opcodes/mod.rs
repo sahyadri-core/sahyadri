@@ -2978,7 +2978,7 @@ mod test {
         ])
     }
 
-    mod kip10 {
+    mod introspection {
         use super::*;
         use crate::{
             SpkEncoding,
@@ -2990,7 +2990,7 @@ mod test {
         use sahyadri_consensus_core::tx::MutableTransaction;
 
         #[derive(Clone, Debug)]
-        struct Kip10Mock {
+        struct IntrospectionMock {
             spk: ScriptPublicKey,
             amount: u64,
         }
@@ -3001,17 +3001,17 @@ mod test {
             pay_to_address_script(&addr)
         }
 
-        fn kip_10_tx_mock(inputs: Vec<Kip10Mock>, outputs: Vec<Kip10Mock>) -> (Transaction, Vec<RegistryUnit>) {
+        fn introspection_tx_mock(inputs: Vec<IntrospectionMock>, outputs: Vec<IntrospectionMock>) -> (Transaction, Vec<RegistryUnit>) {
             let dummy_prev_out = RegistryRef::new(sahyadri_hashes::Hash::from_u64_word(1), 1);
             let dummy_sig_script = vec![0u8; 65];
             let (registry_units, tx_inputs) = inputs
                 .into_iter()
-                .map(|Kip10Mock { spk, amount }| {
+                .map(|IntrospectionMock { spk, amount }| {
                     (RegistryUnit::new(amount, spk, 0, false), TransactionInput::new(dummy_prev_out, dummy_sig_script.clone(), 10, 0))
                 })
                 .unzip();
 
-            let tx_out = outputs.into_iter().map(|Kip10Mock { spk, amount }| TransactionOutput::new(amount, spk));
+            let tx_out = outputs.into_iter().map(|IntrospectionMock { spk, amount }| TransactionOutput::new(amount, spk));
 
             let tx = Transaction::new(TX_VERSION + 1, tx_inputs, tx_out.collect(), 0, SUBNETWORK_ID_NATIVE, 0, vec![]);
             (tx, registry_units)
@@ -3050,11 +3050,11 @@ mod test {
             let output_spk2 = create_mock_spk(4);
 
             let inputs =
-                vec![Kip10Mock { spk: input_spk1.clone(), amount: 1111 }, Kip10Mock { spk: input_spk2.clone(), amount: 2222 }];
+                vec![IntrospectionMock { spk: input_spk1.clone(), amount: 1111 }, IntrospectionMock { spk: input_spk2.clone(), amount: 2222 }];
             let outputs =
-                vec![Kip10Mock { spk: output_spk1.clone(), amount: 3333 }, Kip10Mock { spk: output_spk2.clone(), amount: 4444 }];
+                vec![IntrospectionMock { spk: output_spk1.clone(), amount: 3333 }, IntrospectionMock { spk: output_spk2.clone(), amount: 4444 }];
 
-            let (tx, registry_unit_entries) = kip_10_tx_mock(inputs, outputs);
+            let (tx, registry_unit_entries) = introspection_tx_mock(inputs, outputs);
             let tx = PopulatedTransaction::new(&tx, registry_unit_entries);
             let sig_cache = Cache::new(10_000);
             let reused_values = SigHashReusedValuesUnsync::new();
@@ -3252,22 +3252,22 @@ mod test {
             let dummy_sig_script = vec![0u8; 65];
 
             // Create inputs with different SPKs and amounts
-            let inputs: Vec<Kip10Mock> =
-                (0..input_count).map(|i| Kip10Mock { spk: create_mock_spk(i as u8), amount: 1000 + i as u64 }).collect();
+            let inputs: Vec<IntrospectionMock> =
+                (0..input_count).map(|i| IntrospectionMock { spk: create_mock_spk(i as u8), amount: 1000 + i as u64 }).collect();
 
             // Create outputs with different SPKs and amounts
-            let outputs: Vec<Kip10Mock> =
-                (0..output_count).map(|i| Kip10Mock { spk: create_mock_spk((100 + i) as u8), amount: 2000 + i as u64 }).collect();
+            let outputs: Vec<IntrospectionMock> =
+                (0..output_count).map(|i| IntrospectionMock { spk: create_mock_spk((100 + i) as u8), amount: 2000 + i as u64 }).collect();
 
             let (registry_units, tx_inputs): (Vec<_>, Vec<_>) = inputs
                 .into_iter()
-                .map(|Kip10Mock { spk, amount }| {
+                .map(|IntrospectionMock { spk, amount }| {
                     (RegistryUnit::new(amount, spk, 0, false), TransactionInput::new(dummy_prev_out, dummy_sig_script.clone(), 10, 0))
                 })
                 .unzip();
 
             let tx_outputs: Vec<_> =
-                outputs.into_iter().map(|Kip10Mock { spk, amount }| TransactionOutput::new(amount, spk)).collect();
+                outputs.into_iter().map(|IntrospectionMock { spk, amount }| TransactionOutput::new(amount, spk)).collect();
 
             let tx = Transaction::new(TX_VERSION + 1, tx_inputs, tx_outputs, 0, SUBNETWORK_ID_NATIVE, 0, vec![]);
 
@@ -3344,10 +3344,10 @@ mod test {
             let spk = pay_to_script_hash_script(&redeem_script);
 
             // Create transaction with output amount 100
-            let input_mock = Kip10Mock { spk: spk.clone(), amount: 200 };
-            let output_mock = Kip10Mock { spk: create_mock_spk(1), amount: 100 };
+            let input_mock = IntrospectionMock { spk: spk.clone(), amount: 200 };
+            let output_mock = IntrospectionMock { spk: create_mock_spk(1), amount: 100 };
 
-            let (tx, registry_unit_entries) = kip_10_tx_mock(vec![input_mock.clone()], vec![output_mock]);
+            let (tx, registry_unit_entries) = introspection_tx_mock(vec![input_mock.clone()], vec![output_mock]);
             let mut tx = MutableTransaction::with_entries(tx, registry_unit_entries);
 
             // Set signature script to push redeem script
@@ -3373,11 +3373,11 @@ mod test {
 
             // Test failure case with wrong amount
             {
-                let output_mock = Kip10Mock {
+                let output_mock = IntrospectionMock {
                     spk: create_mock_spk(1),
                     amount: 99, // Wrong amount
                 };
-                let (tx, registry_unit_entries) = kip_10_tx_mock(vec![input_mock.clone()], vec![output_mock]);
+                let (tx, registry_unit_entries) = introspection_tx_mock(vec![input_mock.clone()], vec![output_mock]);
                 let mut tx = MutableTransaction::with_entries(tx, registry_unit_entries);
                 tx.tx.inputs[0].signature_script = ScriptBuilder::new().add_data(&redeem_script).unwrap().drain();
 
@@ -3414,10 +3414,10 @@ mod test {
 
             // Test success case
             {
-                let input_mock = Kip10Mock { spk: spk.clone(), amount: 200 };
-                let output_mock = Kip10Mock { spk: create_mock_spk(1), amount: 100 };
+                let input_mock = IntrospectionMock { spk: spk.clone(), amount: 200 };
+                let output_mock = IntrospectionMock { spk: create_mock_spk(1), amount: 100 };
 
-                let (tx, registry_unit_entries) = kip_10_tx_mock(vec![input_mock], vec![output_mock]);
+                let (tx, registry_unit_entries) = introspection_tx_mock(vec![input_mock], vec![output_mock]);
                 let mut tx = MutableTransaction::with_entries(tx, registry_unit_entries);
                 tx.tx.inputs[0].signature_script = ScriptBuilder::new().add_data(&redeem_script).unwrap().drain();
                 let tx = tx.as_verifiable();
@@ -3435,13 +3435,13 @@ mod test {
 
             // Test failure case
             {
-                let input_mock = Kip10Mock {
+                let input_mock = IntrospectionMock {
                     spk: spk.clone(),
                     amount: 199, // Wrong amount
                 };
-                let output_mock = Kip10Mock { spk: create_mock_spk(1), amount: 100 };
+                let output_mock = IntrospectionMock { spk: create_mock_spk(1), amount: 100 };
 
-                let (tx, registry_unit_entries) = kip_10_tx_mock(vec![input_mock], vec![output_mock]);
+                let (tx, registry_unit_entries) = introspection_tx_mock(vec![input_mock], vec![output_mock]);
                 let mut tx = MutableTransaction::with_entries(tx, registry_unit_entries);
                 tx.tx.inputs[0].signature_script = ScriptBuilder::new().add_data(&redeem_script).unwrap().drain();
 
@@ -3469,7 +3469,7 @@ mod test {
             let redeem_script = ScriptBuilder::new().add_ops(&[Op0, OpTxInputSpk, OpNop]).unwrap().drain();
             let spk = pay_to_script_hash_script(&redeem_script);
 
-            let (tx, registry_unit_entries) = kip_10_tx_mock(vec![Kip10Mock { spk, amount: 100 }], vec![]);
+            let (tx, registry_unit_entries) = introspection_tx_mock(vec![IntrospectionMock { spk, amount: 100 }], vec![]);
             let mut tx = MutableTransaction::with_entries(tx, registry_unit_entries);
             tx.tx.inputs[0].signature_script = ScriptBuilder::new().add_data(&redeem_script).unwrap().drain();
 
@@ -3496,10 +3496,10 @@ mod test {
             // Verifies that two different inputs have different SPKs
             let redeem_script = ScriptBuilder::new().add_ops(&[Op0, OpTxInputSpk, Op1, OpTxInputSpk, OpEqual, OpNot]).unwrap().drain();
             let spk = pay_to_script_hash_script(&redeem_script);
-            let input_mock1 = Kip10Mock { spk, amount: 100 };
-            let input_mock2 = Kip10Mock { spk: create_mock_spk(2), amount: 100 }; // Different SPK
+            let input_mock1 = IntrospectionMock { spk, amount: 100 };
+            let input_mock2 = IntrospectionMock { spk: create_mock_spk(2), amount: 100 }; // Different SPK
 
-            let (tx, registry_unit_entries) = kip_10_tx_mock(vec![input_mock1, input_mock2], vec![]);
+            let (tx, registry_unit_entries) = introspection_tx_mock(vec![input_mock1, input_mock2], vec![]);
             let mut tx = MutableTransaction::with_entries(tx, registry_unit_entries);
             tx.tx.inputs[0].signature_script = ScriptBuilder::new().add_data(&redeem_script).unwrap().drain();
 
@@ -3527,10 +3527,10 @@ mod test {
             let redeem_script = ScriptBuilder::new().add_ops(&[Op0, OpTxInputSpk, Op1, OpTxInputSpk, OpEqual]).unwrap().drain();
 
             let spk = pay_to_script_hash_script(&redeem_script);
-            let input_mock1 = Kip10Mock { spk: spk.clone(), amount: 100 };
-            let input_mock2 = Kip10Mock { spk, amount: 100 };
+            let input_mock1 = IntrospectionMock { spk: spk.clone(), amount: 100 };
+            let input_mock2 = IntrospectionMock { spk, amount: 100 };
 
-            let (tx, registry_unit_entries) = kip_10_tx_mock(vec![input_mock1, input_mock2], vec![]);
+            let (tx, registry_unit_entries) = introspection_tx_mock(vec![input_mock1, input_mock2], vec![]);
             let mut tx = MutableTransaction::with_entries(tx, registry_unit_entries);
             tx.tx.inputs[0].signature_script = ScriptBuilder::new().add_data(&redeem_script).unwrap().drain();
 
@@ -3571,10 +3571,10 @@ mod test {
 
             // Test success case
             {
-                let input_mock = Kip10Mock { spk: spk.clone(), amount: 200 };
-                let output_mock = Kip10Mock { spk: expected_spk.clone(), amount: 100 };
+                let input_mock = IntrospectionMock { spk: spk.clone(), amount: 200 };
+                let output_mock = IntrospectionMock { spk: expected_spk.clone(), amount: 100 };
 
-                let (tx, registry_unit_entries) = kip_10_tx_mock(vec![input_mock], vec![output_mock]);
+                let (tx, registry_unit_entries) = introspection_tx_mock(vec![input_mock], vec![output_mock]);
                 let mut tx = MutableTransaction::with_entries(tx, registry_unit_entries);
                 tx.tx.inputs[0].signature_script = ScriptBuilder::new().add_data(&redeem_script).unwrap().drain();
 
@@ -3593,13 +3593,13 @@ mod test {
 
             // Test failure case
             {
-                let input_mock = Kip10Mock { spk: spk.clone(), amount: 200 };
-                let output_mock = Kip10Mock {
+                let input_mock = IntrospectionMock { spk: spk.clone(), amount: 200 };
+                let output_mock = IntrospectionMock {
                     spk: create_mock_spk(43), // Different SPK
                     amount: 100,
                 };
 
-                let (tx, registry_unit_entries) = kip_10_tx_mock(vec![input_mock], vec![output_mock]);
+                let (tx, registry_unit_entries) = introspection_tx_mock(vec![input_mock], vec![output_mock]);
                 let mut tx = MutableTransaction::with_entries(tx, registry_unit_entries);
                 tx.tx.inputs[0].signature_script = ScriptBuilder::new().add_data(&redeem_script).unwrap().drain();
 
@@ -3628,10 +3628,10 @@ mod test {
             let reused_values = SigHashReusedValuesUnsync::new();
             // Test first input (success case)
             {
-                let input_mock = Kip10Mock { spk: spk.clone(), amount: 200 };
-                let output_mock = Kip10Mock { spk: create_mock_spk(1), amount: 100 };
+                let input_mock = IntrospectionMock { spk: spk.clone(), amount: 200 };
+                let output_mock = IntrospectionMock { spk: create_mock_spk(1), amount: 100 };
 
-                let (tx, registry_unit_entries) = kip_10_tx_mock(vec![input_mock], vec![output_mock]);
+                let (tx, registry_unit_entries) = introspection_tx_mock(vec![input_mock], vec![output_mock]);
                 let mut tx = MutableTransaction::with_entries(tx, registry_unit_entries);
                 tx.tx.inputs[0].signature_script = ScriptBuilder::new().add_data(&redeem_script).unwrap().drain();
 
@@ -3650,11 +3650,11 @@ mod test {
 
             // Test second input (failure case)
             {
-                let input_mock1 = Kip10Mock { spk: create_mock_spk(1), amount: 100 };
-                let input_mock2 = Kip10Mock { spk: spk.clone(), amount: 200 };
-                let output_mock = Kip10Mock { spk: create_mock_spk(2), amount: 100 };
+                let input_mock1 = IntrospectionMock { spk: create_mock_spk(1), amount: 100 };
+                let input_mock2 = IntrospectionMock { spk: spk.clone(), amount: 200 };
+                let output_mock = IntrospectionMock { spk: create_mock_spk(2), amount: 100 };
 
-                let (tx, registry_unit_entries) = kip_10_tx_mock(vec![input_mock1, input_mock2], vec![output_mock]);
+                let (tx, registry_unit_entries) = introspection_tx_mock(vec![input_mock1, input_mock2], vec![output_mock]);
                 let mut tx = MutableTransaction::with_entries(tx, registry_unit_entries);
                 tx.tx.inputs[1].signature_script = ScriptBuilder::new().add_data(&redeem_script).unwrap().drain();
 
@@ -3689,14 +3689,14 @@ mod test {
             let output_spk = pay_to_script_hash_script(&output_count_script);
 
             // Create transaction with 2 inputs and 3 outputs
-            let input_mock1 = Kip10Mock { spk: input_spk.clone(), amount: 100 };
-            let input_mock2 = Kip10Mock { spk: output_spk.clone(), amount: 200 };
-            let output_mock1 = Kip10Mock { spk: create_mock_spk(1), amount: 50 };
-            let output_mock2 = Kip10Mock { spk: create_mock_spk(2), amount: 100 };
-            let output_mock3 = Kip10Mock { spk: create_mock_spk(3), amount: 150 };
+            let input_mock1 = IntrospectionMock { spk: input_spk.clone(), amount: 100 };
+            let input_mock2 = IntrospectionMock { spk: output_spk.clone(), amount: 200 };
+            let output_mock1 = IntrospectionMock { spk: create_mock_spk(1), amount: 50 };
+            let output_mock2 = IntrospectionMock { spk: create_mock_spk(2), amount: 100 };
+            let output_mock3 = IntrospectionMock { spk: create_mock_spk(3), amount: 150 };
 
             let (tx, registry_unit_entries) =
-                kip_10_tx_mock(vec![input_mock1.clone(), input_mock2.clone()], vec![output_mock1, output_mock2, output_mock3]);
+                introspection_tx_mock(vec![input_mock1.clone(), input_mock2.clone()], vec![output_mock1, output_mock2, output_mock3]);
 
             // Test InputCount
             {

@@ -674,7 +674,7 @@ impl IbdFlow {
         staging_consensus: &ConsensusProxy,
     ) -> Result<(), ProtocolError> {
         // The purpose of this check is to prevent the potential abuse explained here:
-        // https://github.com/sahyadrinet/research/issues/3#issuecomment-895243792
+        // https://docs.sahyadri.io
         let staging_hst = staging_consensus.async_get_header(staging_consensus.async_get_headers_selected_tip().await).await.unwrap();
         let current_hst = consensus.async_get_header(consensus.async_get_headers_selected_tip().await).await.unwrap();
         // If staging is behind current or within 10 minutes ahead of it, then something is wrong and we reject the IBD

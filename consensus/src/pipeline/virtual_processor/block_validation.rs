@@ -456,7 +456,7 @@ impl VirtualStateProcessor {
     }
 
     /// Calculates the accepted_id_merkle_root based on the current DAA score and the accepted tx ids
-    /// refer KIP-15 for more details
+    /// see payload commitment rules for details
     pub(super) fn calc_accepted_id_merkle_root(
         &self,
         accepted_tx_ids: impl ExactSizeIterator<Item = Hash>,

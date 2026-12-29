@@ -48,7 +48,7 @@ pub mod consensus {
     //
 
     /// Minimal size of the difficulty window. Affects the DA algorithm at the starting period of a new net.
-    /// Also used during BPS fork transitions to stabilize the new rate before applying DA (see KIP-14).
+    /// Also used during BPS fork transitions to stabilize the new rate before applying DA.
     /// With 4 seconds sampling interval, a value of 150 indicates 10 minutes of fixed
     /// difficulty until the window grows large enough.
     pub const MIN_DIFFICULTY_WINDOW_SIZE: usize = 10;

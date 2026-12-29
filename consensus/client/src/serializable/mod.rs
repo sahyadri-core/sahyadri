@@ -13,7 +13,6 @@
 //! via JSON in JavaScript environments and later conversion to `bigint` types.
 //!
 //! These data structures can be used for manual transport of transactions using JSON.
-//! For more advanced use cases, please refer to `PSKT` in the [`sahyadri_wallet_pskt`](https://docs.rs/sahyadri_wallet_pskt)
 //! crate.
 //!
 

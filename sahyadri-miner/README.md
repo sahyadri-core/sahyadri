@@ -1,8 +1,8 @@
 # Sahyadri-miner
-[![Build status](https://github.com/elichai/sahyadri-miner/workflows/ci/badge.svg)](https://github.com/elichai/sahyadri-miner/actions)
+[![Build status](https://github.com/sahyadri-core/sahyadri/workflows/ci/badge.svg)](https://github.com/sahyadri-core/sahyadri/actions)
 [![Latest version](https://img.shields.io/crates/v/sahyadri-miner.svg)](https://crates.io/crates/sahyadri-miner)
 ![License](https://img.shields.io/crates/l/sahyadri-miner.svg)
-[![dependency status](https://deps.rs/repo/github/elichai/sahyadri-miner/status.svg)](https://deps.rs/repo/github/elichai/sahyadri-miner)
+[![dependency status](https://deps.rs/repo/github/sahyadri-core/sahyadri/status.svg)](https://deps.rs/repo/github/sahyadri-core/sahyadri)
 
 A Rust binary for file encryption to multiple participants. 
 
@@ -16,7 +16,7 @@ cargo install sahyadri-miner
 ```
 
 ### From Binaries
-The [release page](https://github.com/elichai/sahyadri-miner/releases) includes precompiled binaries for Linux, macOS and Windows.
+The [release page](https://github.com/sahyadri-core/sahyadri/releases) includes precompiled binaries for Linux, macOS and Windows.
 
 
 # Usage

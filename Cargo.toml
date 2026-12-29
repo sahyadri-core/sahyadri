@@ -2,16 +2,8 @@
 resolver = "2"
 members = [
     "components/proof_prover",
-    "daemon",
-    "cli",
     "core",
-    "wallet/macros",
-    "wallet/core",
-    "wallet/native",
-    "wallet/wasm",
     "wallet/bip32",
-    "wallet/keys",
-    "wallet/pskt",
     "consensus",
     "consensus/core",
     "consensus/client",
@@ -20,7 +12,6 @@ members = [
     "consensus/wasm",
     "sahyadrid",
     "yugat",
-    "wasm",
     "wasm/core",
     "math",
     "crypto/hashes",
@@ -42,7 +33,6 @@ members = [
     "rpc/wrpc/server",
     "rpc/wrpc/client",
     "rpc/wrpc/proxy",
-    "rpc/wrpc/wasm",
     "rpc/wrpc/examples/subscriber",
     "rpc/wrpc/examples/simple_client",
     "rpc/wrpc/examples/vcc_v2",
@@ -53,7 +43,6 @@ members = [
     "components/addressmanager",
     "components/connectionmanager",
     "components/consensusmanager",
-    "bridge",
     "database",
     "crypto/txscript",
     "crypto/txscript/errors",
@@ -91,7 +80,6 @@ sahyadri-testing-integration = { version = "1.1.0", path = "testing/integration"
 sahyadri-addresses = { version = "1.1.0", path = "crypto/addresses" }
 sahyadri-addressmanager = { version = "1.1.0", path = "components/addressmanager" }
 sahyadri-bip32 = { version = "1.1.0", path = "wallet/bip32" }
-sahyadri-cli = { version = "1.1.0", path = "cli" }
 sahyadri-connectionmanager = { version = "1.1.0", path = "components/connectionmanager" }
 sahyadri-consensus = { version = "1.1.0", path = "consensus" }
 sahyadri-consensus-core = { version = "1.1.0", path = "consensus/core" }
@@ -100,7 +88,6 @@ sahyadri-consensus-notify = { version = "1.1.0", path = "consensus/notify" }
 sahyadri-consensus-wasm = { version = "1.1.0", path = "consensus/wasm" }
 sahyadri-consensusmanager = { version = "1.1.0", path = "components/consensusmanager" }
 sahyadri-core = { version = "1.1.0", path = "core" }
-sahyadri-daemon = { version = "1.1.0", path = "daemon" }
 sahyadri-database = { version = "1.1.0", path = "database" }
 sahyadri-grpc-client = { version = "1.1.0", path = "rpc/grpc/client" }
 sahyadri-grpc-core = { version = "1.1.0", path = "rpc/grpc/core" }
@@ -128,18 +115,10 @@ sahyadri-txscript = { version = "1.1.0", path = "crypto/txscript" }
 sahyadri-txscript-errors = { version = "1.1.0", path = "crypto/txscript/errors" }
 sahyadri-utils = { version = "1.1.0", path = "utils" }
 sahyadri-utils-tower = { version = "1.1.0", path = "utils/tower" }
-sahyadri-wallet = { version = "1.1.0", path = "wallet/native" }
-sahyadri-wallet-cli-wasm = { version = "1.1.0", path = "wallet/wasm" }
-sahyadri-wallet-keys = { version = "1.1.0", path = "wallet/keys" }
-sahyadri-wallet-pskt = { version = "1.1.0", path = "wallet/pskt" }
-sahyadri-wallet-core = { version = "1.1.0", path = "wallet/core" }
-sahyadri-wallet-macros = { version = "1.1.0", path = "wallet/macros" }
-sahyadri-wasm = { version = "1.1.0", path = "wasm" }
 sahyadri-wasm-core = { version = "1.1.0", path = "wasm/core" }
 sahyadri-wrpc-client = { version = "1.1.0", path = "rpc/wrpc/client" }
 sahyadri-wrpc-proxy = { version = "1.1.0", path = "rpc/wrpc/proxy" }
 sahyadri-wrpc-server = { version = "1.1.0", path = "rpc/wrpc/server" }
-sahyadri-wrpc-wasm = { version = "1.1.0", path = "rpc/wrpc/wasm" }
 sahyadri-wrpc-example-subscriber = { version = "1.1.0", path = "rpc/wrpc/examples/subscriber" }
 sahyadrid = { version = "1.1.0", path = "sahyadrid" }
 sahyadri-alloc = { version = "1.1.0", path = "utils/alloc" }
@@ -329,7 +308,6 @@ workflow-wasm = { version = "0.18.0" }
 # workflow-store = { git = "https://github.com/workflow-rs/workflow-rs.git", branch = "master" }
 # workflow-terminal = { git = "https://github.com/workflow-rs/workflow-rs.git", branch = "master" }
 # workflow-wasm = { git = "https://github.com/workflow-rs/workflow-rs.git", branch = "master" }
-# https://github.com/aspectron/nw-sys
 # nw-sys = { path = "../nw-sys" }
 
 [profile.release]

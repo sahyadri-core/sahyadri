@@ -84,7 +84,7 @@ impl Inner {
 ///
 /// # Resolver - a client for obtaining public Sahyadri wRPC endpoints.
 ///
-/// This client operates against [Sahyadri Resolver](https://github.com/aspectron/sahyadri-resolver) service
+/// This client operates against [Sahyadri Resolver](https://github.com/sahyadri-core/sahyadri) service
 /// that provides load-balancing and failover capabilities for Sahyadri wRPC endpoints. The default
 /// configuration allows access to public Sahyadri nodes, while custom configurations can be supplied
 /// if you are running your own custom Sahyadri node cluster.

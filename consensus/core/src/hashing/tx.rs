@@ -58,7 +58,7 @@ fn write_transaction<T: Hasher>(hasher: &mut T, tx: &Transaction, encoding_flags
     hasher.update(tx.lock_time.to_le_bytes()).update(&tx.subnetwork_id).update(tx.gas.to_le_bytes()).write_var_bytes(&tx.payload);
 
     /*
-       Design principles (mostly related to the new mass commitment field; see KIP-0009):
+       Design principles (mostly related to the new mass commitment field; see storage mass spec):
            1. The new mass field should not modify tx::id (since it is essentially a commitment by the miner re block space usage
               so there is no need to modify the id definition which will require wide-spread changes in ecosystem software).
            2. Coinbase tx hash should ideally remain unchanged

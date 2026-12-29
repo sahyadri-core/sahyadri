@@ -1689,15 +1689,15 @@ async fn staging_consensus_test() {
     core.join(joins);
 }
 
-/// Tests the KIP-10 transaction introspection opcodes by verifying that:
+/// Tests the introspection transaction introspection opcodes by verifying that:
 /// 1. Transactions using these opcodes are accepted from genesis (DAA score 0)
 /// 2. The introspection opcodes (like OpInputSpk) function correctly in transaction validation
 ///
-/// KIP-10 is now enabled by default from the genesis block, allowing scripts to access
+/// introspection is now enabled by default from the genesis block, allowing scripts to access
 /// transaction data through introspection opcodes for advanced smart contract capabilities.
 #[tokio::test]
 #[ignore]
-async fn kip10_test() {
+async fn introspection_test() {
     use sahyadri_consensus_core::subnets::SUBNETWORK_ID_NATIVE;
     use sahyadri_txscript::opcodes::codes::{Op0, OpTxInputSpk};
     use sahyadri_txscript::pay_to_script_hash_script;
@@ -1706,7 +1706,7 @@ async fn kip10_test() {
     init_allocator_with_default_settings();
 
     // Create P2SH script that attempts to use OpInputSpk - this will be our test subject
-    // The script should fail before KIP-10 activation and succeed after
+    // The script should fail before introspection activation and succeed after
     let redeem_script = ScriptBuilder::new()
             .add_op(Op0).unwrap() // Push 0 for input index
             .add_op(OpTxInputSpk).unwrap() // Get the input's script pubkey
@@ -1719,7 +1719,7 @@ async fn kip10_test() {
         RegistryUnit { amount: KANA_PER_SAHYADRI, script_public_key: spk.clone(), block_daa_score: 0, is_coinbase: false },
     )];
 
-    // Initialize consensus with KIP-10 activation point
+    // Initialize consensus with introspection activation point
     let config = ConfigBuilder::new(DEVNET_PARAMS)
         .skip_proof_of_work()
         .apply_args(|cfg| {
@@ -1745,7 +1745,7 @@ async fn kip10_test() {
     // Start from genesis block
     let index = 0;
 
-    // Create transaction that attempts to use the KIP-10 opcode
+    // Create transaction that attempts to use the introspection opcode
     let mut tx = Transaction::new(
         0,
         vec![TransactionInput::new(
@@ -1767,7 +1767,7 @@ async fn kip10_test() {
     // This triggers storage mass population
     let _ = consensus.validate_mempool_transaction(&mut tx, &TransactionValidationArgs::default());
     let tx = tx.tx.unwrap_or_clone();
-    // Verify the transaction with KIP-10 opcodes is accepted
+    // Verify the transaction with introspection opcodes is accepted
     let status =
         consensus.add_registry_unit_valid_block_with_parents((index + 1).into(), vec![config.genesis.hash], vec![tx.clone()]).await;
     assert!(matches!(status, Ok(BlockStatus::StatusStateValid)));

@@ -3602,14 +3602,14 @@
     "ADD NOP",
     "",
     "OK",
-    "numbers up to 8 bytes are supported since kip10"
+    "numbers up to 8 bytes are supported since introspection"
   ],
   [
     "-2147483648 0",
     "ADD NOP",
     "",
     "OK",
-    "numbers up to 8 bytes are supported since kip10"
+    "numbers up to 8 bytes are supported since introspection"
   ],
   [
     "-9223372036854775808 0",
@@ -3623,14 +3623,14 @@
     "DUP ADD 4294967294 NUMEQUAL",
     "",
     "OK",
-    "NUMEQUAL is in numeric range since kip10"
+    "NUMEQUAL is in numeric range since introspection"
   ],
   [
     "'abcdef'",
     "NOT 0 EQUAL",
     "",
     "OK",
-    "numbers up to 8 bytes are supported since kip10"
+    "numbers up to 8 bytes are supported since introspection"
   ],
   [
     "'abcdefghi'",
@@ -3707,14 +3707,14 @@
     "IF 0xb3 ELSE 1 ENDIF",
     "",
     "OK",
-    "OpTxInputCount is enabled since kip10"
+    "OpTxInputCount is enabled since introspection"
   ],
   [
     "1",
     "IF 0xb4 ELSE 1 ENDIF",
     "",
     "OK",
-    "OpTxOutputCount is enabled since kip10"
+    "OpTxOutputCount is enabled since introspection"
   ],
   [
     "1",
@@ -3749,7 +3749,7 @@
     "IF 0xb9 0 NUMEQUAL ELSE 1 ENDIF",
     "",
     "OK",
-    "OpTxInputIndex is enabled since kip10"
+    "OpTxInputIndex is enabled since introspection"
   ],
   [
     "1",
@@ -3784,14 +3784,14 @@
     "IF 0xbe 0 NUMEQUAL ELSE 1 ENDIF",
     "",
     "OK",
-    "OpTxInputAmount is enabled since kip10"
+    "OpTxInputAmount is enabled since introspection"
   ],
   [
     "0 1",
     "IF 0xbf ELSE 1 ENDIF",
     "",
     "OK",
-    "OpTxInputSpk is enabled since kip10"
+    "OpTxInputSpk is enabled since introspection"
   ],
   [
     "1",
@@ -3812,14 +3812,14 @@
     "IF 0xc2 0 NUMEQUAL ELSE 1 ENDIF",
     "",
     "OK",
-    "OpTxOutputAmount is enabled since kip10"
+    "OpTxOutputAmount is enabled since introspection"
   ],
   [
     "0 1",
     "IF 0xc3 0x02 0x0000 EQUAL ELSE 1 ENDIF",
     "",
     "OK",
-    "OpTxOutputSpk is enabled since kip10"
+    "OpTxOutputSpk is enabled since introspection"
   ],
   [
     "1",
@@ -4315,49 +4315,49 @@
     "1ADD 2147483649 NUMEQUAL",
     "",
     "OK",
-    "We can do math on 5-byte integers since kip10"
+    "We can do math on 5-byte integers since introspection"
   ],
   [
     "2147483648",
     "NEGATE -2147483648 NUMEQUAL",
     "",
     "OK",
-    "We can do math on 5-byte integers since kip10"
+    "We can do math on 5-byte integers since introspection"
   ],
   [
     "-2147483648",
     "1ADD -2147483647 NUMEQUAL",
     "",
     "OK",
-    "We can do math on 5-byte integers since kip10"
+    "We can do math on 5-byte integers since introspection"
   ],
   [
     "2147483647",
     "DUP 1ADD 1SUB NUMEQUAL",
     "",
     "OK",
-    "We can do math on 5-byte integers since kip10"
+    "We can do math on 5-byte integers since introspection"
   ],
   [
     "2147483648",
     "1SUB 2147483647 NUMEQUAL",
     "",
     "OK",
-    "We can do math on 5-byte integers since kip10"
+    "We can do math on 5-byte integers since introspection"
   ],
   [
     "2147483648 1",
     "BOOLOR 1 EQUAL",
     "",
     "OK",
-    "We can do math on 5-byte integers since kip10"
+    "We can do math on 5-byte integers since introspection"
   ],
   [
     "2147483648 1",
     "BOOLAND 1 EQUAL",
     "",
     "OK",
-    "We can do math on 5-byte integers since kip10"
+    "We can do math on 5-byte integers since introspection"
   ],
   [
     "-9223372036854775808",
