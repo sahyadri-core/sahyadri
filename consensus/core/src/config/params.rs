@@ -576,10 +576,9 @@ pub const MAINNET_PARAMS: Params = Params {
 
 pub const TESTNET_PARAMS: Params = Params {
     dns_seeders: &[
-        // This DNS seeder is run by Tiram
-        "seeder1-testnet.sahyadrid.net",
+        "seed1-testnet.sahyadri.io",
         // This DNS seeder is run by -gerri-
-        "dnsseeder-sahyadri-testnet.x-con.at",
+        "seed2-testnet.sahyadri.io",
         // This DNS seeder is run by supertypo
         "n-testnet-10.sahyadri.ws",
     ],
