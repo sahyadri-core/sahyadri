@@ -526,7 +526,11 @@ impl From<NetworkId> for Params {
 }
 
 pub const MAINNET_PARAMS: Params = Params {
-    dns_seeders: &[],
+    dns_seeders: &[
+        "seed1.sahyadri.io",
+        "seed2.sahyadri.io",
+        "seed3.sahyadri.io",
+    ],
     net: NetworkId::new(NetworkType::Mainnet),
     genesis: GENESIS,
     timestamp_deviation_tolerance: TIMESTAMP_DEVIATION_TOLERANCE,

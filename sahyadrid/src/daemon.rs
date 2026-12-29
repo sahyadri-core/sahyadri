@@ -572,18 +572,24 @@ Do you confirm? (y/n)";
         (parts.next().unwrap_or("").to_string(), parts.next().unwrap_or("").to_string())
     });
 
-    // Warn on non-loopback without TLS or auth (does not refuse — ease of use).
+    // Enforce auth when exposing unsafe RPC on non-loopback interfaces; warn on plaintext/unauth safe binds.
     {
         let addr_str = grpc_server_addr.to_string();
         let is_loopback = addr_str.starts_with("127.") || addr_str.contains("::1") || addr_str.contains("localhost");
-        if !is_loopback && rpc_tls_config.is_none() && !args.unsafe_rpc {
-            warn!(
-                "gRPC on non-loopback {} without TLS — traffic is plaintext. Use --rpccert/--rpckey or --unsaferpc.",
+        if !is_loopback && args.unsafe_rpc && rpc_auth_credentials.is_none() {
+            panic!(
+                "Refusing to start gRPC on non-loopback {} with --unsaferpc and no --rpcauth=user:pass.",
                 grpc_server_addr
             );
         }
-        if !is_loopback && rpc_auth_credentials.is_none() && !args.unsafe_rpc {
-            warn!("gRPC on non-loopback {} without auth — anyone can submit blocks. Use --rpcauth=user:pass.", grpc_server_addr);
+        if !is_loopback && rpc_tls_config.is_none() {
+            warn!(
+                "gRPC on non-loopback {} without TLS — traffic is plaintext. Configure --rpccert and --rpckey.",
+                grpc_server_addr
+            );
+        }
+        if !is_loopback && rpc_auth_credentials.is_none() {
+            warn!("gRPC on non-loopback {} without auth — configure --rpcauth=user:pass.", grpc_server_addr);
         }
     }
 
@@ -750,13 +756,22 @@ Do you confirm? (y/n)";
     .into_iter()
     .filter_map(|(listen_address, encoding, wrpc_server_counters)| {
         listen_address.map(|listen_address| {
+            let resolved_addr = listen_address.to_address(&network.network_type, &encoding).to_string();
+            let is_loopback =
+                resolved_addr.starts_with("127.") || resolved_addr.contains("::1") || resolved_addr.contains("localhost");
+            if !is_loopback && args.unsafe_rpc {
+                panic!(
+                    "Refusing to bind wRPC on non-loopback {} while --unsaferpc is enabled; keep wRPC on loopback or disable --unsaferpc.",
+                    resolved_addr
+                );
+            }
             Arc::new(WrpcService::new(
                 wrpc_service_tasks,
                 Some(rpc_core_service.clone()),
                 &encoding,
                 wrpc_server_counters,
                 WrpcServerOptions {
-                    listen_address: listen_address.to_address(&network.network_type, &encoding).to_string(), // TODO: use a normalized ContextualNetAddress instead of a String
+                    listen_address: resolved_addr,
                     verbose: args.wrpc_verbose,
                     ..WrpcServerOptions::default()
                 },
