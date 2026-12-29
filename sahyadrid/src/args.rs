@@ -385,8 +385,6 @@ Setting to 0 prevents the preallocation and sets the maximum to {}, leading to 0
                 .value_parser(clap::value_parser!(u32))
                 .help("Testnet network suffix number"),
         )
-        .arg(arg!(--devnet "Use the development test network").env("SAHYADRID_DEVNET"))
-        .arg(arg!(--simnet "Use the simulation test network").env("SAHYADRID_SIMNET"))
         .arg(arg!(--archival "Run as an archival node: avoids deleting old block data when moving the pruning point (Warning: heavy disk usage)").env("SAHYADRID_ARCHIVAL"))
         .arg(arg!(--sanity "Enable various sanity checks which might be compute-intensive (mostly performed during pruning)").env("SAHYADRID_SANITY"))
         .arg(arg!(--yes "Answer yes to all interactive console questions").env("SAHYADRID_NONINTERACTIVE"))
@@ -555,8 +553,8 @@ impl Args {
             registry_unitindex: arg_match_unwrap_or::<bool>(&m, "registry_unitindex", defaults.registry_unitindex),
             testnet: arg_match_unwrap_or::<bool>(&m, "testnet", defaults.testnet),
             testnet_suffix: arg_match_unwrap_or::<u32>(&m, "netsuffix", defaults.testnet_suffix),
-            devnet: arg_match_unwrap_or::<bool>(&m, "devnet", defaults.devnet),
-            simnet: arg_match_unwrap_or::<bool>(&m, "simnet", defaults.simnet),
+            devnet: false,
+            simnet: false,
             archival: arg_match_unwrap_or::<bool>(&m, "archival", defaults.archival),
             sanity: arg_match_unwrap_or::<bool>(&m, "sanity", defaults.sanity),
             yes: arg_match_unwrap_or::<bool>(&m, "yes", defaults.yes),
@@ -683,8 +681,6 @@ fn arg_match_many_unwrap_or<T: Clone + Send + Sync + 'static>(m: &clap::ArgMatch
       --enable-unsynced-mining              Allow the node to accept blocks from RPC while not synced
                                             (required when initiating a new network from genesis)
       --testnet                             Use the test network
-      --simnet                              Use the simulation test network
-      --devnet                              Use the development test network
       --override-dag-params-file=           Overrides DAG params (allowed only on devnet)
   -s, --service=                            Service command {install, remove, start, stop}
       --nogrpc                              Don't initialize the gRPC server
