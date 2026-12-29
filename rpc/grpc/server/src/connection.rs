@@ -14,7 +14,7 @@ use parking_lot::Mutex;
 use sahyadri_core::{debug, info, trace, warn};
 use sahyadri_grpc_core::{
     ops::SahyadridPayloadOps,
-    sahyadri_wire::{SahyadridRequest, SahyadridResponse},
+    sahyadri_rpc::{SahyadridRequest, SahyadridResponse},
 };
 use sahyadri_notify::{
     connection::Connection as ConnectionT,

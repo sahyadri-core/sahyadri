@@ -1,7 +1,7 @@
 
 ## WASM32 bindings for Sahyadri SDK
 
-[<img alt="github" src="https://img.shields.io/badge/github-sahyadrinet/sahyadri-8da0cb?style=for-the-badge&labelColor=555555&color=8da0cb&logo=github" height="20">](https://github.com/sahyadrinet/sahyadri/tree/master/wasm)
+[<img alt="github" src="https://img.shields.io/badge/github-sahyadri-core/sahyadri-8da0cb?style=for-the-badge&labelColor=555555&color=8da0cb&logo=github" height="20">](https://github.com/sahyadri-core/sahyadri/tree/master/wasm)
 [<img alt="crates.io" src="https://img.shields.io/crates/v/sahyadri-wasm.svg?maxAge=2592000&style=for-the-badge&color=fc8d62&logo=rust" height="20">](https://crates.io/crates/sahyadri-wasm)
 [<img alt="docs.rs" src="https://img.shields.io/badge/docs.rs-sahyadri--wasm-56c2a5?maxAge=2592000&style=for-the-badge&logo=docs.rs" height="20">](https://docs.rs/sahyadri-wasm)
 <img alt="license" src="https://img.shields.io/crates/l/sahyadri-wasm.svg?maxAge=2592000&color=6ac&style=for-the-badge&logoColor=fff" height="20">
@@ -65,7 +65,7 @@ file in a web browser.
 ## Building from Source
 
 To build the WASM32 SDK from source, you need to have the Rust environment installed. To do that,
-follow instructions in the [Sahyadri README](https://github.com/sahyadrinet/sahyadri).
+follow instructions in the [Sahyadri README](https://github.com/sahyadri-core/sahyadri).
 
 Once you have Rust installed, you can build the WASM32 SDK as follows:
 

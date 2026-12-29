@@ -1,14 +1,14 @@
 use std::str::FromStr;
 
-use crate::sahyadri_wire;
+use crate::sahyadri_rpc;
 use crate::{from, try_from};
 use sahyadri_rpc_core::{RpcError, RpcNodeId, RpcPeerAddress};
 
 // ----------------------------------------------------------------------------
-// rpc_core to sahyadri_wire
+// rpc_core to sahyadri_rpc
 // ----------------------------------------------------------------------------
 
-from!(item: &sahyadri_rpc_core::RpcPeerInfo, sahyadri_wire::GetConnectedPeerInfoMessage, {
+from!(item: &sahyadri_rpc_core::RpcPeerInfo, sahyadri_rpc::GetConnectedPeerInfoMessage, {
     Self {
         id: item.id.to_string(),
         address: item.address.to_string(),
@@ -22,14 +22,14 @@ from!(item: &sahyadri_rpc_core::RpcPeerInfo, sahyadri_wire::GetConnectedPeerInfo
     }
 });
 
-from!(item: &sahyadri_rpc_core::RpcPeerAddress, sahyadri_wire::GetPeerAddressesKnownAddressMessage, { Self { addr: item.to_string() } });
-from!(item: &sahyadri_rpc_core::RpcIpAddress, sahyadri_wire::GetPeerAddressesKnownAddressMessage, { Self { addr: item.to_string() } });
+from!(item: &sahyadri_rpc_core::RpcPeerAddress, sahyadri_rpc::GetPeerAddressesKnownAddressMessage, { Self { addr: item.to_string() } });
+from!(item: &sahyadri_rpc_core::RpcIpAddress, sahyadri_rpc::GetPeerAddressesKnownAddressMessage, { Self { addr: item.to_string() } });
 
 // ----------------------------------------------------------------------------
-// sahyadri_wire to rpc_core
+// sahyadri_rpc to rpc_core
 // ----------------------------------------------------------------------------
 
-try_from!(item: &sahyadri_wire::GetConnectedPeerInfoMessage, sahyadri_rpc_core::RpcPeerInfo, {
+try_from!(item: &sahyadri_rpc::GetConnectedPeerInfoMessage, sahyadri_rpc_core::RpcPeerInfo, {
     Self {
         id: RpcNodeId::from_str(&item.id)?,
         address: RpcPeerAddress::from_str(&item.address)?,
@@ -43,5 +43,5 @@ try_from!(item: &sahyadri_wire::GetConnectedPeerInfoMessage, sahyadri_rpc_core::
     }
 });
 
-try_from!(item: &sahyadri_wire::GetPeerAddressesKnownAddressMessage, sahyadri_rpc_core::RpcPeerAddress, { Self::from_str(&item.addr)? });
-try_from!(item: &sahyadri_wire::GetPeerAddressesKnownAddressMessage, sahyadri_rpc_core::RpcIpAddress, { Self::from_str(&item.addr)? });
+try_from!(item: &sahyadri_rpc::GetPeerAddressesKnownAddressMessage, sahyadri_rpc_core::RpcPeerAddress, { Self::from_str(&item.addr)? });
+try_from!(item: &sahyadri_rpc::GetPeerAddressesKnownAddressMessage, sahyadri_rpc_core::RpcIpAddress, { Self::from_str(&item.addr)? });

@@ -1,29 +1,29 @@
-use crate::sahyadri_wire;
+use crate::sahyadri_rpc;
 use crate::{from, try_from};
 use sahyadri_rpc_core::{RpcError, RpcHash};
 use std::str::FromStr;
 
 // ----------------------------------------------------------------------------
-// rpc_core to sahyadri_wire
+// rpc_core to sahyadri_rpc
 // ----------------------------------------------------------------------------
 
-from!(item: &sahyadri_rpc_core::RpcBlock, sahyadri_wire::RpcBlock, {
+from!(item: &sahyadri_rpc_core::RpcBlock, sahyadri_rpc::RpcBlock, {
     Self {
-        header: Some(sahyadri_wire::RpcBlockHeader::from(&item.header)),
-        transactions: item.transactions.iter().map(sahyadri_wire::RpcTransaction::from).collect(),
+        header: Some(sahyadri_rpc::RpcBlockHeader::from(&item.header)),
+        transactions: item.transactions.iter().map(sahyadri_rpc::RpcTransaction::from).collect(),
         verbose_data: item.verbose_data.as_ref().map(|x| x.into()),
     }
 });
 
-from!(item: &sahyadri_rpc_core::RpcRawBlock, sahyadri_wire::RpcBlock, {
+from!(item: &sahyadri_rpc_core::RpcRawBlock, sahyadri_rpc::RpcBlock, {
     Self {
-        header: Some(sahyadri_wire::RpcBlockHeader::from(&item.header)),
-        transactions: item.transactions.iter().map(sahyadri_wire::RpcTransaction::from).collect(),
+        header: Some(sahyadri_rpc::RpcBlockHeader::from(&item.header)),
+        transactions: item.transactions.iter().map(sahyadri_rpc::RpcTransaction::from).collect(),
         verbose_data: None,
     }
 });
 
-from!(item: &sahyadri_rpc_core::RpcBlockVerboseData, sahyadri_wire::RpcBlockVerboseData, {
+from!(item: &sahyadri_rpc_core::RpcBlockVerboseData, sahyadri_rpc::RpcBlockVerboseData, {
     Self {
         hash: item.hash.to_string(),
         difficulty: item.difficulty,
@@ -39,10 +39,10 @@ from!(item: &sahyadri_rpc_core::RpcBlockVerboseData, sahyadri_wire::RpcBlockVerb
 });
 
 // ----------------------------------------------------------------------------
-// sahyadri_wire to rpc_core
+// sahyadri_rpc to rpc_core
 // ----------------------------------------------------------------------------
 
-try_from!(item: &sahyadri_wire::RpcBlock, sahyadri_rpc_core::RpcOptionalBlock, {
+try_from!(item: &sahyadri_rpc::RpcBlock, sahyadri_rpc_core::RpcOptionalBlock, {
     Self {
         header: item
             .header
@@ -54,7 +54,7 @@ try_from!(item: &sahyadri_wire::RpcBlock, sahyadri_rpc_core::RpcOptionalBlock, {
     }
 });
 
-try_from!(item: &sahyadri_wire::RpcBlock, sahyadri_rpc_core::RpcBlock, {
+try_from!(item: &sahyadri_rpc::RpcBlock, sahyadri_rpc_core::RpcBlock, {
     Self {
         header: item
             .header
@@ -66,14 +66,14 @@ try_from!(item: &sahyadri_wire::RpcBlock, sahyadri_rpc_core::RpcBlock, {
     }
 });
 
-try_from!(item: &sahyadri_wire::RpcBlock, sahyadri_rpc_core::RpcRawBlock, {
+try_from!(item: &sahyadri_rpc::RpcBlock, sahyadri_rpc_core::RpcRawBlock, {
     Self {
     header: sahyadri_rpc_core::RpcRawHeader::try_from(item.header.as_ref().ok_or(RpcError::MissingRpcFieldError("RpcBlock".to_string(), "header".to_string()))?)?,
     transactions: item.transactions.iter().map(sahyadri_rpc_core::RpcTransaction::try_from).collect::<Result<Vec<_>, _>>()?,
     }
 });
 
-try_from!(item: &sahyadri_wire::RpcBlockVerboseData, sahyadri_rpc_core::RpcBlockVerboseData, {
+try_from!(item: &sahyadri_rpc::RpcBlockVerboseData, sahyadri_rpc_core::RpcBlockVerboseData, {
     Self {
         hash: RpcHash::from_str(&item.hash)?,
         difficulty: item.difficulty,

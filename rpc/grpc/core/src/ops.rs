@@ -1,4 +1,4 @@
-use crate::sahyadri_wire::{sahyadrid_request::Payload as RequestPayload, sahyadrid_response::Payload as ResponsePayload, *};
+use crate::sahyadri_rpc::{sahyadrid_request::Payload as RequestPayload, sahyadrid_response::Payload as ResponsePayload, *};
 use sahyadri_rpc_core::RpcError;
 use workflow_core::enums::Describe;
 

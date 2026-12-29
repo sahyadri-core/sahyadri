@@ -1,7 +1,7 @@
 syntax = "proto3";
-package sahyadri_wire;
+package sahyadri_rpc;
 
-option go_package = "github.com/sahyadrinet/sahyadrid/sahyadri_wire";
+option go_package = "github.com/sahyadri-core/sahyadri/sahyadri_rpc";
 
 import "p2p.proto";
 

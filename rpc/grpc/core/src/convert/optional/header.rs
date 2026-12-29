@@ -1,20 +1,20 @@
-use crate::sahyadri_wire;
+use crate::sahyadri_rpc;
 use crate::{from, try_from};
 use sahyadri_rpc_core::{FromRpcHex, RpcError, RpcHash, RpcResult, ToRpcHex};
 use std::{convert::TryFrom, str::FromStr};
 
-fn compressed_parents_to_wire(parents: &sahyadri_rpc_core::RpcCompressedParents) -> Vec<sahyadri_wire::RpcBlockLevelRun> {
+fn compressed_parents_to_wire(parents: &sahyadri_rpc_core::RpcCompressedParents) -> Vec<sahyadri_rpc::RpcBlockLevelRun> {
     parents
         .raw()
         .iter()
-        .map(|(cumulative_level, hashes)| sahyadri_wire::RpcBlockLevelRun {
+        .map(|(cumulative_level, hashes)| sahyadri_rpc::RpcBlockLevelRun {
             cumulative_level: *cumulative_level as u32,
             parent_hashes: hashes.iter().map(|h| h.to_string()).collect(),
         })
         .collect()
 }
 
-fn compressed_parents_from_wire(runs: &[sahyadri_wire::RpcBlockLevelRun]) -> RpcResult<sahyadri_rpc_core::RpcCompressedParents> {
+fn compressed_parents_from_wire(runs: &[sahyadri_rpc::RpcBlockLevelRun]) -> RpcResult<sahyadri_rpc_core::RpcCompressedParents> {
     let mut tuples = Vec::with_capacity(runs.len());
     for run in runs.iter() {
         let cumulative_level = u8::try_from(run.cumulative_level)?;
@@ -25,10 +25,10 @@ fn compressed_parents_from_wire(runs: &[sahyadri_wire::RpcBlockLevelRun]) -> Rpc
 }
 
 // ----------------------------------------------------------------------------
-// rpc_core to sahyadri_wire
+// rpc_core to sahyadri_rpc
 // ----------------------------------------------------------------------------
 
-from!(item: &sahyadri_rpc_core::RpcOptionalHeader, sahyadri_wire::RpcOptionalHeader, {
+from!(item: &sahyadri_rpc_core::RpcOptionalHeader, sahyadri_rpc::RpcOptionalHeader, {
     Self {
         version: item.version.map(|x| x.into()),
         hash: item.hash.map(|x| x.to_string()),
@@ -47,10 +47,10 @@ from!(item: &sahyadri_rpc_core::RpcOptionalHeader, sahyadri_wire::RpcOptionalHea
 });
 
 // ----------------------------------------------------------------------------
-// sahyadri_wire to rpc_core
+// sahyadri_rpc to rpc_core
 // ----------------------------------------------------------------------------
 
-try_from!(item: &sahyadri_wire::RpcOptionalHeader, sahyadri_rpc_core::RpcOptionalHeader, {
+try_from!(item: &sahyadri_rpc::RpcOptionalHeader, sahyadri_rpc_core::RpcOptionalHeader, {
     Self {
         version: item.version.map(|x| x as u16),
         hash: item.hash.as_ref().map(|x| RpcHash::from_str(x)).transpose()?,

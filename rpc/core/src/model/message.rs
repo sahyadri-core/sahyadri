@@ -1115,7 +1115,7 @@ pub struct GetSahyadriDagInfoResponse {
     pub header_count: u64,
     pub tip_hashes: Vec<RpcHash>,
     pub difficulty: f64,
-    pub past_median_time: u64, // NOTE: i64 in gRPC sahyadri_wire
+    pub past_median_time: u64, // NOTE: i64 in gRPC sahyadri_rpc
     pub virtual_parent_hashes: Vec<RpcHash>,
     pub pruning_point_hash: RpcHash,
     pub virtual_daa_score: u64,

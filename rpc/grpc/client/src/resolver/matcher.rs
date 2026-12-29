@@ -1,4 +1,4 @@
-use sahyadri_grpc_core::sahyadri_wire::{SahyadridRequest, SahyadridResponse, sahyadrid_request, sahyadrid_response};
+use sahyadri_grpc_core::sahyadri_rpc::{SahyadridRequest, SahyadridResponse, sahyadrid_request, sahyadrid_response};
 
 pub(crate) trait Matcher<T> {
     fn is_matching(&self, response: T) -> bool;

@@ -5,7 +5,7 @@ use crate::{
 use sahyadri_core::trace;
 use sahyadri_grpc_core::{
     ops::SahyadridPayloadOps,
-    sahyadri_wire::{SahyadridRequest, SahyadridResponse},
+    sahyadri_rpc::{SahyadridRequest, SahyadridResponse},
 };
 use std::{
     collections::HashMap,

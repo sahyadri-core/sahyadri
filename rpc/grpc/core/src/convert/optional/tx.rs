@@ -1,17 +1,17 @@
-use crate::sahyadri_wire;
+use crate::sahyadri_rpc;
 use crate::{from, try_from};
 use sahyadri_rpc_core::{FromRpcHex, RpcAddress, RpcError, RpcResult, RpcScriptClass, RpcSubnetworkId, ToRpcHex};
 use std::str::FromStr;
 
 // ----------------------------------------------------------------------------
-// rpc_core to sahyadri_wire
+// rpc_core to sahyadri_rpc
 // ----------------------------------------------------------------------------
 
-from!(item: &sahyadri_rpc_core::RpcOptionalTransaction, sahyadri_wire::RpcOptionalTransaction, {
+from!(item: &sahyadri_rpc_core::RpcOptionalTransaction, sahyadri_rpc::RpcOptionalTransaction, {
     Self {
         version: item.version.map(|x| x.into()),
-        inputs: item.inputs.iter().map(sahyadri_wire::RpcOptionalTransactionInput::from).collect(),
-        outputs: item.outputs.iter().map(sahyadri_wire::RpcOptionalTransactionOutput::from).collect(),
+        inputs: item.inputs.iter().map(sahyadri_rpc::RpcOptionalTransactionInput::from).collect(),
+        outputs: item.outputs.iter().map(sahyadri_rpc::RpcOptionalTransactionOutput::from).collect(),
         lock_time: item.lock_time,
         subnetwork_id: item.subnetwork_id.as_ref().map(|x| x.to_string()),
         gas: item.gas,
@@ -21,7 +21,7 @@ from!(item: &sahyadri_rpc_core::RpcOptionalTransaction, sahyadri_wire::RpcOption
     }
 });
 
-from!(item: &sahyadri_rpc_core::RpcOptionalTransactionInput, sahyadri_wire::RpcOptionalTransactionInput, {
+from!(item: &sahyadri_rpc_core::RpcOptionalTransactionInput, sahyadri_rpc::RpcOptionalTransactionInput, {
     Self {
         previous_outpoint: item.previous_outpoint.as_ref().map(|x| x.into()),
         signature_script: item.signature_script.as_ref().map(|x| x.to_rpc_hex()),
@@ -31,7 +31,7 @@ from!(item: &sahyadri_rpc_core::RpcOptionalTransactionInput, sahyadri_wire::RpcO
     }
 });
 
-from!(item: &sahyadri_rpc_core::RpcOptionalTransactionOutput, sahyadri_wire::RpcOptionalTransactionOutput, {
+from!(item: &sahyadri_rpc_core::RpcOptionalTransactionOutput, sahyadri_rpc::RpcOptionalTransactionOutput, {
     Self {
         value: item.value,
         script_public_key: item.script_public_key.as_ref().map(|x| x.into()),
@@ -39,14 +39,14 @@ from!(item: &sahyadri_rpc_core::RpcOptionalTransactionOutput, sahyadri_wire::Rpc
     }
 });
 
-from!(item: &sahyadri_rpc_core::RpcOptionalRegistryRef, sahyadri_wire::RpcOptionalRegistryRef, {
+from!(item: &sahyadri_rpc_core::RpcOptionalRegistryRef, sahyadri_rpc::RpcOptionalRegistryRef, {
     Self {
         transaction_id: item.transaction_id.map(|x| x.to_string()),
         index: item.index,
     }
 });
 
-from!(item: &sahyadri_rpc_core::RpcOptionalTransactionVerboseData, sahyadri_wire::RpcOptionalTransactionVerboseData, {
+from!(item: &sahyadri_rpc_core::RpcOptionalTransactionVerboseData, sahyadri_rpc::RpcOptionalTransactionVerboseData, {
     Self {
         transaction_id: item.transaction_id.map(|v| v.to_string()),
         hash: item.hash.map(|v| v.to_string()),
@@ -56,20 +56,20 @@ from!(item: &sahyadri_rpc_core::RpcOptionalTransactionVerboseData, sahyadri_wire
     }
 });
 
-from!(item: &sahyadri_rpc_core::RpcOptionalTransactionInputVerboseData, sahyadri_wire::RpcOptionalTransactionInputVerboseData, {
+from!(item: &sahyadri_rpc_core::RpcOptionalTransactionInputVerboseData, sahyadri_rpc::RpcOptionalTransactionInputVerboseData, {
     Self {
         registry_unit_entry: item.registry_unit_entry.as_ref().map(|x| x.into()),
     }
 });
 
-from!(item: &sahyadri_rpc_core::RpcOptionalTransactionOutputVerboseData, sahyadri_wire::RpcOptionalTransactionOutputVerboseData, {
+from!(item: &sahyadri_rpc_core::RpcOptionalTransactionOutputVerboseData, sahyadri_rpc::RpcOptionalTransactionOutputVerboseData, {
     Self {
         script_public_key_type: item.script_public_key_type.as_ref().map(|x| x.to_string()),
         script_public_key_address: item.script_public_key_address.as_ref().map(|x| x.to_string()),
     }
 });
 
-from!(item: &sahyadri_rpc_core::RpcOptionalRegistryUnit, sahyadri_wire::RpcOptionalRegistryUnit, {
+from!(item: &sahyadri_rpc_core::RpcOptionalRegistryUnit, sahyadri_rpc::RpcOptionalRegistryUnit, {
     Self {
         amount: item.amount,
         script_public_key: item.script_public_key.as_ref().map(|x| x.into()),
@@ -79,7 +79,7 @@ from!(item: &sahyadri_rpc_core::RpcOptionalRegistryUnit, sahyadri_wire::RpcOptio
     }
 });
 
-from!(item: &sahyadri_rpc_core::RpcOptionalRegistryUnitVerboseData, sahyadri_wire::RpcOptionalRegistryUnitVerboseData, {
+from!(item: &sahyadri_rpc_core::RpcOptionalRegistryUnitVerboseData, sahyadri_rpc::RpcOptionalRegistryUnitVerboseData, {
     Self {
         script_public_key_type: item.script_public_key_type.as_ref().map(|x| x.to_string()),
         script_public_key_address: item.script_public_key_address.as_ref().map(|x| x.to_string()),
@@ -87,10 +87,10 @@ from!(item: &sahyadri_rpc_core::RpcOptionalRegistryUnitVerboseData, sahyadri_wir
 });
 
 // ----------------------------------------------------------------------------
-// sahyadri_wire to rpc_core
+// sahyadri_rpc to rpc_core
 // ----------------------------------------------------------------------------
 
-try_from!(item: &sahyadri_wire::RpcOptionalTransaction, sahyadri_rpc_core::RpcOptionalTransaction, {
+try_from!(item: &sahyadri_rpc::RpcOptionalTransaction, sahyadri_rpc_core::RpcOptionalTransaction, {
     Self {
         version: item.version.map(|x| x as u16),
         inputs: item.inputs.iter().map(sahyadri_rpc_core::RpcOptionalTransactionInput::try_from).collect::<RpcResult<_>>()?,
@@ -104,7 +104,7 @@ try_from!(item: &sahyadri_wire::RpcOptionalTransaction, sahyadri_rpc_core::RpcOp
     }
 });
 
-try_from!(item: &sahyadri_wire::RpcOptionalTransactionInput, sahyadri_rpc_core::RpcOptionalTransactionInput, {
+try_from!(item: &sahyadri_rpc::RpcOptionalTransactionInput, sahyadri_rpc_core::RpcOptionalTransactionInput, {
     Self {
         previous_outpoint: item.previous_outpoint.as_ref().map(sahyadri_rpc_core::RpcOptionalRegistryRef::try_from).transpose()?,
         signature_script: item.signature_script.as_ref().map(|x| Vec::from_rpc_hex(x)).transpose()?,
@@ -114,7 +114,7 @@ try_from!(item: &sahyadri_wire::RpcOptionalTransactionInput, sahyadri_rpc_core::
     }
 });
 
-try_from!(item: &sahyadri_wire::RpcOptionalTransactionOutput, sahyadri_rpc_core::RpcOptionalTransactionOutput, {
+try_from!(item: &sahyadri_rpc::RpcOptionalTransactionOutput, sahyadri_rpc_core::RpcOptionalTransactionOutput, {
     Self {
         value: item.value,
         script_public_key: item.script_public_key.as_ref().map(sahyadri_rpc_core::RpcScriptPublicKey::try_from).transpose()?,
@@ -122,14 +122,14 @@ try_from!(item: &sahyadri_wire::RpcOptionalTransactionOutput, sahyadri_rpc_core:
     }
 });
 
-try_from!(item: &sahyadri_wire::RpcOptionalRegistryRef, sahyadri_rpc_core::RpcOptionalRegistryRef, {
+try_from!(item: &sahyadri_rpc::RpcOptionalRegistryRef, sahyadri_rpc_core::RpcOptionalRegistryRef, {
     Self {
         transaction_id: item.transaction_id.as_ref().map(|x| sahyadri_rpc_core::RpcHash::from_str(x)).transpose()?,
         index: item.index,
     }
 });
 
-try_from!(item: &sahyadri_wire::RpcOptionalTransactionVerboseData, sahyadri_rpc_core::RpcOptionalTransactionVerboseData, {
+try_from!(item: &sahyadri_rpc::RpcOptionalTransactionVerboseData, sahyadri_rpc_core::RpcOptionalTransactionVerboseData, {
     Self {
         transaction_id: item.transaction_id.as_ref().map(|x| sahyadri_rpc_core::RpcHash::from_str(x)).transpose()?,
         hash: item.hash.as_ref().map(|x| sahyadri_rpc_core::RpcHash::from_str(x)).transpose()?,
@@ -139,20 +139,20 @@ try_from!(item: &sahyadri_wire::RpcOptionalTransactionVerboseData, sahyadri_rpc_
     }
 });
 
-try_from!(item: &sahyadri_wire::RpcOptionalTransactionInputVerboseData, sahyadri_rpc_core::RpcOptionalTransactionInputVerboseData, {
+try_from!(item: &sahyadri_rpc::RpcOptionalTransactionInputVerboseData, sahyadri_rpc_core::RpcOptionalTransactionInputVerboseData, {
     Self {
         registry_unit_entry: item.registry_unit_entry.as_ref().map(sahyadri_rpc_core::RpcOptionalRegistryUnit::try_from).transpose()?,
     }
 });
 
-try_from!(item: &sahyadri_wire::RpcOptionalTransactionOutputVerboseData, sahyadri_rpc_core::RpcOptionalTransactionOutputVerboseData, {
+try_from!(item: &sahyadri_rpc::RpcOptionalTransactionOutputVerboseData, sahyadri_rpc_core::RpcOptionalTransactionOutputVerboseData, {
     Self {
         script_public_key_type: item.script_public_key_type.as_ref().map(|x| RpcScriptClass::from_str(x)).transpose()?,
         script_public_key_address: item.script_public_key_address.as_ref().map(|x| RpcAddress::try_from(x.as_str())).transpose()?,
     }
 });
 
-try_from!(item: &sahyadri_wire::RpcOptionalRegistryUnit, sahyadri_rpc_core::RpcOptionalRegistryUnit, {
+try_from!(item: &sahyadri_rpc::RpcOptionalRegistryUnit, sahyadri_rpc_core::RpcOptionalRegistryUnit, {
     Self {
         amount: item.amount,
         script_public_key: item.script_public_key.as_ref().map(|x| x.try_into()).transpose()?,
@@ -162,7 +162,7 @@ try_from!(item: &sahyadri_wire::RpcOptionalRegistryUnit, sahyadri_rpc_core::RpcO
     }
 });
 
-try_from!(item: &sahyadri_wire::RpcOptionalRegistryUnitVerboseData, sahyadri_rpc_core::RpcOptionalRegistryUnitVerboseData, {
+try_from!(item: &sahyadri_rpc::RpcOptionalRegistryUnitVerboseData, sahyadri_rpc_core::RpcOptionalRegistryUnitVerboseData, {
     Self {
         script_public_key_type: item.script_public_key_type.as_ref().map(|x| RpcScriptClass::from_str(x)).transpose()?,
         script_public_key_address: item.script_public_key_address.as_ref().map(|x| RpcAddress::try_from(x.as_str())).transpose()?,

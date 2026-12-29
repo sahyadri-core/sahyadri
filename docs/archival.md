@@ -194,7 +194,7 @@ version: '3.8'
 
 services:
   sahyadrid-archive:
-    image: sahyadrinet/sahyadrid:latest
+    image: sahyadricore/sahyadrid:latest
     container_name: sahyadrid-archive
     restart: unless-stopped
     command:
@@ -239,7 +239,7 @@ docker run -d \
   -p 16111:16111 \
   -p 17110:17110 \
   -p 18110:18110 \
-  sahyadrinet/sahyadrid:latest \
+  sahyadricore/sahyadrid:latest \
     --archival \
     --rocksdb-preset=hdd \
     --ram-scale=1.0 \

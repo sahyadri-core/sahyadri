@@ -7,7 +7,7 @@
 //
 //
 syntax = "proto3";
-package sahyadri_wire;
+package sahyadri_rpc;
 
 // RPCError represents a generic non-internal error.
 //

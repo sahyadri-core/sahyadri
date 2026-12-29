@@ -27,7 +27,7 @@ mod target;
 
 pub mod proto {
     #![allow(clippy::derive_partial_eq_without_eq)]
-    tonic::include_proto!("sahyadri_wire");
+    tonic::include_proto!("sahyadri_rpc");
 }
 
 pub type Error = Box<dyn StdError + Send + Sync + 'static>;

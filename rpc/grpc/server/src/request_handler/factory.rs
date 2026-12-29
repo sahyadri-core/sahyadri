@@ -11,8 +11,8 @@ use crate::{
     connection_handler::ServerContext,
     error::GrpcServerError,
 };
-use sahyadri_grpc_core::sahyadri_wire::{sahyadrid_request::Payload, *};
-use sahyadri_grpc_core::{ops::SahyadridPayloadOps, sahyadri_wire::NotifyFinalityConflictResponseMessage};
+use sahyadri_grpc_core::sahyadri_rpc::{sahyadrid_request::Payload, *};
+use sahyadri_grpc_core::{ops::SahyadridPayloadOps, sahyadri_rpc::NotifyFinalityConflictResponseMessage};
 use sahyadri_notify::{scope::FinalityConflictResolvedScope, subscriber::SubscriptionManager};
 use sahyadri_rpc_core::{SubmitBlockRejectReason, SubmitBlockReport, SubmitBlockResponse};
 use sahyadri_rpc_macros::build_grpc_server_interface;

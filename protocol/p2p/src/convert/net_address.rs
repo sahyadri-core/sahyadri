@@ -1,16 +1,16 @@
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 
 use super::error::ConversionError;
-use crate::pb as sahyadri_wire;
+use crate::pb as sahyadri_rpc;
 
 use itertools::Itertools;
 use sahyadri_utils::networking::{IpAddress, NetAddress};
 
 // ----------------------------------------------------------------------------
-// consensus_core to sahyadri_wire
+// consensus_core to sahyadri_rpc
 // ----------------------------------------------------------------------------
 
-impl From<(IpAddress, u16)> for sahyadri_wire::NetAddress {
+impl From<(IpAddress, u16)> for sahyadri_rpc::NetAddress {
     fn from((ip, port): (IpAddress, u16)) -> Self {
         Self {
             timestamp: 0, // This field is not used anymore
@@ -24,20 +24,20 @@ impl From<(IpAddress, u16)> for sahyadri_wire::NetAddress {
     }
 }
 
-impl From<NetAddress> for sahyadri_wire::NetAddress {
+impl From<NetAddress> for sahyadri_rpc::NetAddress {
     fn from(item: NetAddress) -> Self {
         (item.ip, item.port).into()
     }
 }
 
 // ----------------------------------------------------------------------------
-// sahyadri_wire to consensus_core
+// sahyadri_rpc to consensus_core
 // ----------------------------------------------------------------------------
 
-impl TryFrom<sahyadri_wire::NetAddress> for (IpAddress, u16) {
+impl TryFrom<sahyadri_rpc::NetAddress> for (IpAddress, u16) {
     type Error = ConversionError;
 
-    fn try_from(addr: sahyadri_wire::NetAddress) -> Result<Self, Self::Error> {
+    fn try_from(addr: sahyadri_rpc::NetAddress) -> Result<Self, Self::Error> {
         // We follow the IP encoding of golang's net.IP type
         let ip: IpAddress = match addr.ip.len() {
             4 => Ok(Ipv4Addr::new(addr.ip[0], addr.ip[1], addr.ip[2], addr.ip[3]).into()),
@@ -56,10 +56,10 @@ impl TryFrom<sahyadri_wire::NetAddress> for (IpAddress, u16) {
     }
 }
 
-impl TryFrom<sahyadri_wire::NetAddress> for NetAddress {
+impl TryFrom<sahyadri_rpc::NetAddress> for NetAddress {
     type Error = ConversionError;
 
-    fn try_from(item: sahyadri_wire::NetAddress) -> Result<Self, Self::Error> {
+    fn try_from(item: sahyadri_rpc::NetAddress) -> Result<Self, Self::Error> {
         let (ip, port) = item.try_into()?;
         Ok(NetAddress::new(ip, port))
     }

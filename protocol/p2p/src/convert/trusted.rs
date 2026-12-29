@@ -1,13 +1,13 @@
 use sahyadri_consensus_core::trusted::{ExternalAshwaConsensusData, TrustedHeader, TrustedSahyadriConsensusData};
 
 use crate::convert::header::HeaderFormat;
-use crate::pb as sahyadri_wire;
+use crate::pb as sahyadri_rpc;
 
 // ----------------------------------------------------------------------------
-// consensus_core to sahyadri_wire
+// consensus_core to sahyadri_rpc
 // ----------------------------------------------------------------------------
 
-impl From<(HeaderFormat, &TrustedHeader)> for sahyadri_wire::DaaBlockV4 {
+impl From<(HeaderFormat, &TrustedHeader)> for sahyadri_rpc::DaaBlockV4 {
     fn from(value: (HeaderFormat, &TrustedHeader)) -> Self {
         let (header_format, item) = value;
         Self {
@@ -18,13 +18,13 @@ impl From<(HeaderFormat, &TrustedHeader)> for sahyadri_wire::DaaBlockV4 {
     }
 }
 
-impl From<&ExternalAshwaConsensusData> for sahyadri_wire::AshwaConsensusData {
+impl From<&ExternalAshwaConsensusData> for sahyadri_rpc::AshwaConsensusData {
     fn from(item: &ExternalAshwaConsensusData) -> Self {
         Self { chain_parent: item.chain_parent.map(|hash| hash.into()) }
     }
 }
 
-impl From<&TrustedSahyadriConsensusData> for sahyadri_wire::BlockSahyadriConsensusDataHashPair {
+impl From<&TrustedSahyadriConsensusData> for sahyadri_rpc::BlockSahyadriConsensusDataHashPair {
     fn from(item: &TrustedSahyadriConsensusData) -> Self {
         Self { hash: Some(item.hash.into()), sahyadri_consensus_data: Some((&item.sahyadri_consensus).into()) }
     }

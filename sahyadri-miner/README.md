@@ -20,8 +20,8 @@ The [release page](https://github.com/elichai/sahyadri-miner/releases) includes 
 
 
 # Usage
-To start mining you need to run [sahyadrid](https://github.com/sahyadrinet/sahyadrid) and have an address to send the rewards to.
-There's a guide here on how to run a full node and how to generate addresses: https://github.com/sahyadrinet/docs/blob/main/Getting%20Started/Full%20Node%20Installation.md
+To start mining you need to run [sahyadrid](https://github.com/sahyadri-core/sahyadri) and have an address to send the rewards to.
+There's a guide here on how to run a full node and how to generate addresses: https://github.com/sahyadri-core/sahyadri-docs/blob/main/Getting%20Started/Full%20Node%20Installation.md
 
 Help:
 ```

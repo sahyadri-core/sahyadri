@@ -2,7 +2,7 @@ use super::error::Result;
 use core::fmt::Debug;
 use sahyadri_grpc_core::{
     ops::SahyadridPayloadOps,
-    sahyadri_wire::{SahyadridRequest, SahyadridResponse},
+    sahyadri_rpc::{SahyadridRequest, SahyadridResponse},
 };
 use std::{sync::Arc, time::Duration};
 use tokio::sync::oneshot;

@@ -6,7 +6,7 @@ fn main() {
         .build_server(true)
         .build_client(true)
 
-        // In case we want sahyadri_wire.rs to be explicitly integrated in the crate code,
+        // In case we want sahyadri_rpc.rs to be explicitly integrated in the crate code,
         // uncomment this line and reflect the change in src/lib.rs
         //.out_dir("./src")
 

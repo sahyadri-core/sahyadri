@@ -1,6 +1,6 @@
 use super::{error::ConversionError, option::TryIntoOptionEx};
 use crate::convert::header::Versioned;
-use crate::pb as sahyadri_wire;
+use crate::pb as sahyadri_rpc;
 use sahyadri_consensus_core::{
     BlockHashMap, BlueWorkType, HashMapCustomHasher, KType,
     trusted::{ExternalAshwaConsensusData, ExternalSahyadriConsensusData, TrustedHeader, TrustedSahyadriConsensusData},
@@ -9,10 +9,10 @@ use sahyadri_hashes::Hash;
 use std::sync::Arc;
 
 // ----------------------------------------------------------------------------
-// consensus_core to sahyadri_wire
+// consensus_core to sahyadri_rpc
 // ----------------------------------------------------------------------------
 
-impl From<&ExternalSahyadriConsensusData> for sahyadri_wire::SahyadriConsensusData {
+impl From<&ExternalSahyadriConsensusData> for sahyadri_rpc::SahyadriConsensusData {
     fn from(item: &ExternalSahyadriConsensusData) -> Self {
         Self {
             blue_score: item.blue_score,
@@ -23,26 +23,26 @@ impl From<&ExternalSahyadriConsensusData> for sahyadri_wire::SahyadriConsensusDa
             blues_anticone_sizes: item
                 .blues_anticone_sizes
                 .iter()
-                .map(|(h, &s)| sahyadri_wire::BluesAnticoneSizes { blue_hash: Some(h.into()), anticone_size: s.into() })
+                .map(|(h, &s)| sahyadri_rpc::BluesAnticoneSizes { blue_hash: Some(h.into()), anticone_size: s.into() })
                 .collect(),
         }
     }
 }
 
 // ----------------------------------------------------------------------------
-// sahyadri_wire to consensus_core
+// sahyadri_rpc to consensus_core
 // ----------------------------------------------------------------------------
 
-impl TryFrom<sahyadri_wire::BluesAnticoneSizes> for (Hash, KType) {
+impl TryFrom<sahyadri_rpc::BluesAnticoneSizes> for (Hash, KType) {
     type Error = ConversionError;
-    fn try_from(item: sahyadri_wire::BluesAnticoneSizes) -> Result<Self, Self::Error> {
+    fn try_from(item: sahyadri_rpc::BluesAnticoneSizes) -> Result<Self, Self::Error> {
         Ok((item.blue_hash.try_into_ex()?, item.anticone_size.try_into()?))
     }
 }
 
-impl TryFrom<sahyadri_wire::SahyadriConsensusData> for ExternalSahyadriConsensusData {
+impl TryFrom<sahyadri_rpc::SahyadriConsensusData> for ExternalSahyadriConsensusData {
     type Error = ConversionError;
-    fn try_from(item: sahyadri_wire::SahyadriConsensusData) -> Result<Self, Self::Error> {
+    fn try_from(item: sahyadri_rpc::SahyadriConsensusData) -> Result<Self, Self::Error> {
         let mut blues_anticone_sizes = BlockHashMap::<KType>::with_capacity(item.blues_anticone_sizes.len());
         for res in item.blues_anticone_sizes.into_iter().map(<(Hash, KType)>::try_from) {
             let (k, v) = res?;
@@ -59,17 +59,17 @@ impl TryFrom<sahyadri_wire::SahyadriConsensusData> for ExternalSahyadriConsensus
     }
 }
 
-impl TryFrom<sahyadri_wire::BlockSahyadriConsensusDataHashPair> for TrustedSahyadriConsensusData {
+impl TryFrom<sahyadri_rpc::BlockSahyadriConsensusDataHashPair> for TrustedSahyadriConsensusData {
     type Error = ConversionError;
-    fn try_from(pair: sahyadri_wire::BlockSahyadriConsensusDataHashPair) -> Result<Self, Self::Error> {
+    fn try_from(pair: sahyadri_rpc::BlockSahyadriConsensusDataHashPair) -> Result<Self, Self::Error> {
         Ok(Self::new(pair.hash.try_into_ex()?, pair.sahyadri_consensus_data.try_into_ex()?))
     }
 }
 
-impl TryFrom<Versioned<sahyadri_wire::DaaBlockV4>> for TrustedHeader {
+impl TryFrom<Versioned<sahyadri_rpc::DaaBlockV4>> for TrustedHeader {
     type Error = ConversionError;
 
-    fn try_from(value: Versioned<sahyadri_wire::DaaBlockV4>) -> Result<Self, Self::Error> {
+    fn try_from(value: Versioned<sahyadri_rpc::DaaBlockV4>) -> Result<Self, Self::Error> {
         let Versioned(header_format, b) = value;
         let header = b.header.ok_or(ConversionError::NoneValue)?;
         let header = Versioned(header_format, header).try_into().map(Arc::new)?;
@@ -122,10 +122,10 @@ mod ashwa_wire_roundtrip_tests {
         TrustedHeader::new_with_ashwa(Arc::new(header), sahyadri_consensus, ashwa_consensus)
     }
 
-    fn protobuf_round_trip(message: sahyadri_wire::DaaBlockV4) -> sahyadri_wire::DaaBlockV4 {
+    fn protobuf_round_trip(message: sahyadri_rpc::DaaBlockV4) -> sahyadri_rpc::DaaBlockV4 {
         let encoded = message.encode_to_vec();
 
-        sahyadri_wire::DaaBlockV4::decode(encoded.as_slice()).expect("DaaBlockV4 protobuf decode should succeed")
+        sahyadri_rpc::DaaBlockV4::decode(encoded.as_slice()).expect("DaaBlockV4 protobuf decode should succeed")
     }
 
     #[test]
@@ -134,7 +134,7 @@ mod ashwa_wire_roundtrip_tests {
 
         let original = sample_trusted_header(Some(ExternalAshwaConsensusData::new(Some(expected_parent))));
 
-        let wire: sahyadri_wire::DaaBlockV4 = (HeaderFormat::Compressed, &original).into();
+        let wire: sahyadri_rpc::DaaBlockV4 = (HeaderFormat::Compressed, &original).into();
 
         let decoded_wire = protobuf_round_trip(wire);
 
@@ -151,7 +151,7 @@ mod ashwa_wire_roundtrip_tests {
     fn round_trips_synthetic_origin_with_no_chain_parent() {
         let original = sample_trusted_header(Some(ExternalAshwaConsensusData::new(None)));
 
-        let wire: sahyadri_wire::DaaBlockV4 = (HeaderFormat::Compressed, &original).into();
+        let wire: sahyadri_rpc::DaaBlockV4 = (HeaderFormat::Compressed, &original).into();
 
         let decoded_wire = protobuf_round_trip(wire);
 
@@ -169,7 +169,7 @@ mod ashwa_wire_roundtrip_tests {
     fn accepts_legacy_message_without_ashwa_metadata() {
         let original = sample_trusted_header(None);
 
-        let wire: sahyadri_wire::DaaBlockV4 = (HeaderFormat::Legacy, &original).into();
+        let wire: sahyadri_rpc::DaaBlockV4 = (HeaderFormat::Legacy, &original).into();
 
         assert!(wire.ashwa_consensus_data.is_none(), "legacy message should omit the Ashwa metadata field");
 
@@ -187,10 +187,10 @@ mod ashwa_wire_roundtrip_tests {
     fn rejects_malformed_ashwa_chain_parent_hash() {
         let original = sample_trusted_header(None);
 
-        let mut wire: sahyadri_wire::DaaBlockV4 = (HeaderFormat::Compressed, &original).into();
+        let mut wire: sahyadri_rpc::DaaBlockV4 = (HeaderFormat::Compressed, &original).into();
 
         wire.ashwa_consensus_data =
-            Some(sahyadri_wire::AshwaConsensusData { chain_parent: Some(sahyadri_wire::Hash { bytes: vec![0u8; 31] }) });
+            Some(sahyadri_rpc::AshwaConsensusData { chain_parent: Some(sahyadri_rpc::Hash { bytes: vec![0u8; 31] }) });
 
         let decoded_wire = protobuf_round_trip(wire);
 

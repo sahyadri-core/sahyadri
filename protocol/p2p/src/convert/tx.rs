@@ -1,5 +1,5 @@
 use super::{error::ConversionError, option::TryIntoOptionEx};
-use crate::pb as sahyadri_wire;
+use crate::pb as sahyadri_rpc;
 use sahyadri_consensus_core::{
     subnets::SubnetworkId,
     tx::{RegistryRef, RegistryUnit, ScriptPublicKey, Transaction, TransactionId, TransactionInput, TransactionOutput},
@@ -7,40 +7,40 @@ use sahyadri_consensus_core::{
 use sahyadri_hashes::Hash;
 
 // ----------------------------------------------------------------------------
-// consensus_core to sahyadri_wire
+// consensus_core to sahyadri_rpc
 // ----------------------------------------------------------------------------
 
-impl From<Hash> for sahyadri_wire::TransactionId {
+impl From<Hash> for sahyadri_rpc::TransactionId {
     fn from(hash: Hash) -> Self {
         Self { bytes: Vec::from(hash.as_bytes()) }
     }
 }
 
-impl From<&Hash> for sahyadri_wire::TransactionId {
+impl From<&Hash> for sahyadri_rpc::TransactionId {
     fn from(hash: &Hash) -> Self {
         Self { bytes: Vec::from(hash.as_bytes()) }
     }
 }
 
-impl From<&SubnetworkId> for sahyadri_wire::SubnetworkId {
+impl From<&SubnetworkId> for sahyadri_rpc::SubnetworkId {
     fn from(id: &SubnetworkId) -> Self {
         Self { bytes: Vec::from(<SubnetworkId as AsRef<[u8]>>::as_ref(id)) }
     }
 }
 
-impl From<&RegistryRef> for sahyadri_wire::Outpoint {
+impl From<&RegistryRef> for sahyadri_rpc::Outpoint {
     fn from(outpoint: &RegistryRef) -> Self {
         Self { transaction_id: Some(outpoint.transaction_id.into()), index: outpoint.index }
     }
 }
 
-impl From<&ScriptPublicKey> for sahyadri_wire::ScriptPublicKey {
+impl From<&ScriptPublicKey> for sahyadri_rpc::ScriptPublicKey {
     fn from(script_public_key: &ScriptPublicKey) -> Self {
         Self { script: script_public_key.script().to_vec(), version: script_public_key.version() as u32 }
     }
 }
 
-impl From<&TransactionInput> for sahyadri_wire::TransactionInput {
+impl From<&TransactionInput> for sahyadri_rpc::TransactionInput {
     fn from(input: &TransactionInput) -> Self {
         Self {
             previous_outpoint: Some((&input.previous_outpoint).into()),
@@ -51,13 +51,13 @@ impl From<&TransactionInput> for sahyadri_wire::TransactionInput {
     }
 }
 
-impl From<&TransactionOutput> for sahyadri_wire::TransactionOutput {
+impl From<&TransactionOutput> for sahyadri_rpc::TransactionOutput {
     fn from(output: &TransactionOutput) -> Self {
         Self { value: output.value, script_public_key: Some((&output.script_public_key).into()) }
     }
 }
 
-impl From<&Transaction> for sahyadri_wire::TransactionMessage {
+impl From<&Transaction> for sahyadri_rpc::TransactionMessage {
     fn from(tx: &Transaction) -> Self {
         Self {
             version: tx.version as u32,
@@ -73,69 +73,69 @@ impl From<&Transaction> for sahyadri_wire::TransactionMessage {
 }
 
 // ----------------------------------------------------------------------------
-// sahyadri_wire to consensus_core
+// sahyadri_rpc to consensus_core
 // ----------------------------------------------------------------------------
 
-impl TryFrom<sahyadri_wire::TransactionId> for TransactionId {
+impl TryFrom<sahyadri_rpc::TransactionId> for TransactionId {
     type Error = ConversionError;
 
-    fn try_from(value: sahyadri_wire::TransactionId) -> Result<Self, Self::Error> {
+    fn try_from(value: sahyadri_rpc::TransactionId) -> Result<Self, Self::Error> {
         Ok(Self::from_bytes(value.bytes.as_slice().try_into()?))
     }
 }
 
-impl TryFrom<sahyadri_wire::Outpoint> for RegistryRef {
+impl TryFrom<sahyadri_rpc::Outpoint> for RegistryRef {
     type Error = ConversionError;
 
-    fn try_from(item: sahyadri_wire::Outpoint) -> Result<Self, Self::Error> {
+    fn try_from(item: sahyadri_rpc::Outpoint) -> Result<Self, Self::Error> {
         Ok(Self::new(item.transaction_id.try_into_ex()?, item.index))
     }
 }
 
-impl TryFrom<sahyadri_wire::ScriptPublicKey> for ScriptPublicKey {
+impl TryFrom<sahyadri_rpc::ScriptPublicKey> for ScriptPublicKey {
     type Error = ConversionError;
 
-    fn try_from(value: sahyadri_wire::ScriptPublicKey) -> Result<Self, Self::Error> {
+    fn try_from(value: sahyadri_rpc::ScriptPublicKey) -> Result<Self, Self::Error> {
         Ok(Self::from_vec(value.version.try_into()?, value.script))
     }
 }
 
-impl TryFrom<sahyadri_wire::RegistryUnit> for RegistryUnit {
+impl TryFrom<sahyadri_rpc::RegistryUnit> for RegistryUnit {
     type Error = ConversionError;
 
-    fn try_from(value: sahyadri_wire::RegistryUnit) -> Result<Self, Self::Error> {
+    fn try_from(value: sahyadri_rpc::RegistryUnit) -> Result<Self, Self::Error> {
         Ok(Self::new(value.amount, value.script_public_key.try_into_ex()?, value.block_daa_score, value.is_coinbase))
     }
 }
 
-impl TryFrom<sahyadri_wire::OutpointAndRegistryUnitPair> for (RegistryRef, RegistryUnit) {
+impl TryFrom<sahyadri_rpc::OutpointAndRegistryUnitPair> for (RegistryRef, RegistryUnit) {
     type Error = ConversionError;
 
-    fn try_from(value: sahyadri_wire::OutpointAndRegistryUnitPair) -> Result<Self, Self::Error> {
+    fn try_from(value: sahyadri_rpc::OutpointAndRegistryUnitPair) -> Result<Self, Self::Error> {
         Ok((value.outpoint.try_into_ex()?, value.registry_unit_entry.try_into_ex()?))
     }
 }
 
-impl TryFrom<sahyadri_wire::TransactionInput> for TransactionInput {
+impl TryFrom<sahyadri_rpc::TransactionInput> for TransactionInput {
     type Error = ConversionError;
 
-    fn try_from(value: sahyadri_wire::TransactionInput) -> Result<Self, Self::Error> {
+    fn try_from(value: sahyadri_rpc::TransactionInput) -> Result<Self, Self::Error> {
         Ok(Self::new(value.previous_outpoint.try_into_ex()?, value.signature_script, value.sequence, value.sig_op_count.try_into()?))
     }
 }
 
-impl TryFrom<sahyadri_wire::TransactionOutput> for TransactionOutput {
+impl TryFrom<sahyadri_rpc::TransactionOutput> for TransactionOutput {
     type Error = ConversionError;
 
-    fn try_from(output: sahyadri_wire::TransactionOutput) -> Result<Self, Self::Error> {
+    fn try_from(output: sahyadri_rpc::TransactionOutput) -> Result<Self, Self::Error> {
         Ok(Self::new(output.value, output.script_public_key.try_into_ex()?))
     }
 }
 
-impl TryFrom<sahyadri_wire::TransactionMessage> for Transaction {
+impl TryFrom<sahyadri_rpc::TransactionMessage> for Transaction {
     type Error = ConversionError;
 
-    fn try_from(tx: sahyadri_wire::TransactionMessage) -> Result<Self, Self::Error> {
+    fn try_from(tx: sahyadri_rpc::TransactionMessage) -> Result<Self, Self::Error> {
         let transaction = Self::new(
             tx.version.try_into()?,
             tx.inputs.into_iter().map(|i| i.try_into()).collect::<Result<Vec<TransactionInput>, Self::Error>>()?,
