@@ -35,7 +35,7 @@ if [ "$SECURE" = "1" ]; then
     echo " Password saved in: $RPC_DIR/rpc.auth (readable only by you)"
   fi
 
-  RPC_FLAGS+=(--rpccert="$RPC_DIR/rpc.cert" --rpckey="$RPC_DIR/rpc.key" --rpcauth="$(cat "$RPC_DIR/rpc.auth")")
+  RPC_FLAGS+=(--rpccert="$RPC_DIR/rpc.cert" --rpckey="$RPC_DIR/rpc.key" --rpcauth="@$RPC_DIR/rpc.auth")
   echo " RPC: TLS + password ON  (username: admin, password file: $RPC_DIR/rpc.auth)"
 else
   echo " RPC: loopback only, NO password (--no-auth). Local demos only."

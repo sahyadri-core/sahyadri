@@ -566,10 +566,31 @@ Do you confirm? (y/n)";
         _ => None,
     };
 
-    // Parse Basic-Auth credentials if provided.
+    // Parse Basic-Auth credentials if provided (`USER:PASS` or `@/path/to/authfile`).
     let rpc_auth_credentials: Option<(String, String)> = args.rpc_auth.as_ref().map(|s| {
-        let mut parts = s.splitn(2, ':');
-        (parts.next().unwrap_or("").to_string(), parts.next().unwrap_or("").to_string())
+        let raw = if let Some(path) = s.strip_prefix('@') {
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                if let Ok(meta) = std::fs::metadata(path) {
+                    if (meta.permissions().mode() & 0o077) != 0 {
+                        warn!("RPC auth file {} is accessible by group/others; run chmod 600 {}", path, path);
+                    }
+                }
+            }
+            std::fs::read_to_string(path)
+                .unwrap_or_else(|e| panic!("Failed to read --rpcauth file {}: {}", path, e))
+        } else {
+            s.clone()
+        };
+        let trimmed = raw.trim_end_matches(&['\r', '\n'][..]);
+        let (user, pass) = trimmed
+            .split_once(':')
+            .unwrap_or_else(|| panic!("Invalid --rpcauth format; expected USER:PASS or @PATH"));
+        if user.is_empty() || pass.is_empty() {
+            panic!("Invalid --rpcauth credentials; username and password must be non-empty");
+        }
+        (user.to_string(), pass.to_string())
     });
 
     // Enforce auth when exposing unsafe RPC on non-loopback interfaces; warn on plaintext/unauth safe binds.
@@ -578,7 +599,7 @@ Do you confirm? (y/n)";
         let is_loopback = addr_str.starts_with("127.") || addr_str.contains("::1") || addr_str.contains("localhost");
         if !is_loopback && args.unsafe_rpc && rpc_auth_credentials.is_none() {
             panic!(
-                "Refusing to start gRPC on non-loopback {} with --unsaferpc and no --rpcauth=user:pass.",
+                "Refusing to start gRPC on non-loopback {} with --unsaferpc and no --rpcauth=user:pass (or @path).",
                 grpc_server_addr
             );
         }

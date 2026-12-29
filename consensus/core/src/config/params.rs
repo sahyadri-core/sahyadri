@@ -583,8 +583,6 @@ pub const TESTNET_PARAMS: Params = Params {
         "seed1-testnet.sahyadri.io",
         // This DNS seeder is run by -gerri-
         "seed2-testnet.sahyadri.io",
-        // This DNS seeder is run by supertypo
-        "n-testnet-10.sahyadri.ws",
     ],
     net: NetworkId::with_suffix(NetworkType::Testnet, 10),
     genesis: TESTNET_GENESIS,

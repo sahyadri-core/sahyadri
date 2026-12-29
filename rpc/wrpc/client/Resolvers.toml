@@ -2,21 +2,22 @@
 enable = false
 address = "http://127.0.0.1:8888"
 
-[[group]]
-template = "https://*.sahyadri.stream"
-nodes = ["eric","maxim","sean","troy"]
-
-[[group]]
-template = "https://*.sahyadri.red"
-nodes = ["john", "mike", "paul", "alex"]
-
-[[group]]
-template = "https://*.sahyadri.green"
-nodes = ["jake", "mark", "adam", "liam"]
-
-[[group]]
-template = "https://*.sahyadri.blue"
-nodes = ["noah", "ryan", "jack", "luke"]
+# Disabled until operator-controlled TLS resolver endpoints are provisioned.
+# [[group]]
+# template = "https://*.sahyadri.stream"
+# nodes = ["eric","maxim","sean","troy"]
+#
+# [[group]]
+# template = "https://*.sahyadri.red"
+# nodes = ["john", "mike", "paul", "alex"]
+#
+# [[group]]
+# template = "https://*.sahyadri.green"
+# nodes = ["jake", "mark", "adam", "liam"]
+#
+# [[group]]
+# template = "https://*.sahyadri.blue"
+# nodes = ["noah", "ryan", "jack", "luke"]
 
 # [[group]]
 # enable = true

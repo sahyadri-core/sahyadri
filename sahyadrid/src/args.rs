@@ -266,7 +266,7 @@ pub fn cli() -> Command {
         .arg(arg!(--unsaferpc "Enable RPC commands which affect the state of the node").env("SAHYADRID_UNSAFERPC"))
         .arg(Arg::new("rpccert").long("rpccert").help("TLS certificate file (default: ~/.sahyadri/sahyadri-mainnet/rpc/rpc.cert)").value_name("PATH"))
         .arg(Arg::new("rpckey").long("rpckey").help("TLS key file (default: ~/.sahyadri/sahyadri-mainnet/rpc/rpc.key)").value_name("PATH"))
-        .arg(Arg::new("rpcauth").long("rpcauth").help("RPC Basic-Auth <user>:<password>. Set when binding on non-loopback.").value_name("USER:PASS"))
+        .arg(Arg::new("rpcauth").long("rpcauth").env("SAHYADRID_RPCAUTH").help("RPC Basic-Auth <user>:<password> or @<path> to a file containing user:pass. Set when binding on non-loopback.").value_name("USER:PASS|@PATH"))
         .arg(
             Arg::new("connect-peers")
                 .long("connect")

@@ -75,11 +75,22 @@ struct AuthInterceptor {
     expected: Option<String>,
 }
 
+fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
+    let mut diff: usize = a.len() ^ b.len();
+    let max_len = a.len().max(b.len());
+    for i in 0..max_len {
+        let ab = a.get(i).copied().unwrap_or(0);
+        let bb = b.get(i).copied().unwrap_or(0);
+        diff |= (ab ^ bb) as usize;
+    }
+    std::hint::black_box(diff) == 0
+}
+
 impl tonic::service::Interceptor for AuthInterceptor {
     fn call(&mut self, req: tonic::Request<()>) -> Result<tonic::Request<()>, tonic::Status> {
         if let Some(e) = &self.expected {
             let a = req.metadata().get("authorization").and_then(|v| v.to_str().ok()).unwrap_or("");
-            if a != *e {
+            if !constant_time_eq(a.as_bytes(), e.as_bytes()) {
                 return Err(tonic::Status::unauthenticated("missing or invalid Authorization header"));
             }
         }
