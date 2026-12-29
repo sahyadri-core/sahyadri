@@ -24,6 +24,7 @@ sahyadri-alloc.workspace = true # This changes the global allocator for all of t
 sahyadri-addresses.workspace = true
 sahyadri-addressmanager.workspace = true
 sahyadri-consensus-core.workspace = true
+sahyadri-pow.workspace = true
 sahyadri-consensus-notify.workspace = true
 sahyadri-consensus.workspace = true
 sahyadri-consensusmanager.workspace = true

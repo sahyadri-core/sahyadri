@@ -179,6 +179,15 @@ pub async fn bootstrap_from_peer(config: SyncWaveBootstrapConfig, consensus: &dy
             return Err(SyncWaveBootstrapError::CheckpointMismatch { expected: expected_hash, got: computed_hash });
         }
 
+        // Verify proof-of-work on the checkpoint header itself so a forged low-work header cannot anchor SyncWave.
+        let (pow_valid, _) = sahyadri_pow::State::new(&checkpoint_header).check_pow(checkpoint_header.nonce);
+        if !pow_valid {
+            return Err(SyncWaveBootstrapError::Verify(format!(
+                "checkpoint header {} failed proof-of-work verification",
+                expected_hash
+            )));
+        }
+
         if checkpoint_header.account_commitment != metadata.account_root {
             return Err(SyncWaveBootstrapError::CheckpointMismatch {
                 expected: checkpoint_header.account_commitment,

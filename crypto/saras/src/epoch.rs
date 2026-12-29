@@ -267,6 +267,27 @@ pub fn keygen_epoch<H: HashSuite>(hasher: &H, sk: &MasterSecret) -> EpochIdentit
     EpochIdentity { salt, epoch0_root, address }
 }
 
+/// Derive a network-isolated master secret from a root secret and `net_id`.
+/// Wallets should derive per-network secrets so restoring a seed across mainnet/testnet
+/// never reuses one-time hash-chain slots across networks.
+pub fn derive_network_secret<H: HashSuite>(hasher: &H, root_sk: &MasterSecret, net_id: u32) -> MasterSecret {
+    let mut out = [0u8; 32];
+    hasher.xof(b"SAHYADRI/SARAS/NET_SK_V1", &[&[PROFILE_ID], &net_id.to_le_bytes(), &root_sk.0], &mut out);
+    MasterSecret(out)
+}
+
+/// Derive a network-scoped `(MasterSecret, EpochIdentity)` pair so keys and addresses
+/// are cryptographically isolated per `net_id`.
+pub fn keygen_epoch_for_network<H: HashSuite>(
+    hasher: &H,
+    root_sk: &MasterSecret,
+    net_id: u32,
+) -> (MasterSecret, EpochIdentity) {
+    let net_sk = derive_network_secret(hasher, root_sk, net_id);
+    let id = keygen_epoch(hasher, &net_sk);
+    (net_sk, id)
+}
+
 /// Compute `epoch_root` for any epoch (used by wallets for caching and reconciliation).
 pub fn epoch_root_at<H: HashSuite>(hasher: &H, id: &EpochIdentity, sk: &MasterSecret, epoch: u64) -> Commitment {
     let tweak_ctx: &[u8] = if epoch == 0 { &id.salt } else { &id.address };
@@ -665,5 +686,24 @@ mod tests {
         let ss =
             verify_epoch(&scalar, net_id, ActionDomain::PaymentTx, &id_s.address, &AccountEpochState::genesis(), body, &ps).unwrap();
         assert_eq!(sa, ss);
+    }
+}
+
+#[cfg(test)]
+mod network_isolation_tests {
+    use super::*;
+    use crate::hash_suite::Shake256Suite;
+
+    #[test]
+    fn network_isolated_keygen_prevents_cross_network_key_reuse() {
+        let hasher = Shake256Suite;
+        let root_sk = MasterSecret([0x5Au8; 32]);
+        let (sk_main, id_main) = keygen_epoch_for_network(&hasher, &root_sk, 1);
+        let (sk_test, id_test) = keygen_epoch_for_network(&hasher, &root_sk, 2);
+
+        assert_ne!(sk_main.0, sk_test.0);
+        assert_ne!(id_main.salt, id_test.salt);
+        assert_ne!(id_main.epoch0_root, id_test.epoch0_root);
+        assert_ne!(id_main.address, id_test.address);
     }
 }

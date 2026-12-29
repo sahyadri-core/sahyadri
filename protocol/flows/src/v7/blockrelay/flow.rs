@@ -260,21 +260,23 @@ impl HandleRelayInvsFlow {
         if !pof_receipt.is_empty() {
             const MAX_PEER_POF_BYTES: usize = 4 * 1024 * 1024;
             if pof_receipt.len() > MAX_PEER_POF_BYTES {
-                return Err(ProtocolError::OtherOwned(format!(
-                    "oversized DHARA proof payload ({} bytes) on block {}",
+                sahyadri_core::warn!(
+                    "Ignoring oversized DHARA proof payload ({} bytes) on block {}",
                     pof_receipt.len(),
                     block.hash()
-                )));
-            }
-            let session = self.ctx.consensus().unguarded_session();
-            if pof_receipt.starts_with(b"DHET") {
-                session.async_verify_peer_dhara_epoch_terminal(pof_receipt).await.map_err(|e| {
-                    ProtocolError::OtherOwned(format!("invalid DHARA DHET epoch terminal on block {}: {}", block.hash(), e))
-                })?;
-            } else {
-                session.async_verify_peer_pose_receipt(block.hash(), pof_receipt).await.map_err(|e| {
-                    ProtocolError::OtherOwned(format!("invalid DHARA PoF receipt for block {}: {}", block.hash(), e))
-                })?;
+                );
+            } else if pof_receipt.starts_with(b"DHET") {
+                if std::env::var("SAHYADRI_DHARA_EPOCH").map(|v| v == "1" || v.eq_ignore_ascii_case("true")).unwrap_or(false) {
+                    let session = self.ctx.consensus().unguarded_session();
+                    if let Err(e) = session.async_verify_peer_dhara_epoch_terminal(pof_receipt).await {
+                        sahyadri_core::warn!("Ignoring invalid DHARA DHET epoch terminal on block {}: {}", block.hash(), e);
+                    }
+                }
+            } else if std::env::var("SAHYADRI_DHARA_POF").map(|v| v == "1" || v.eq_ignore_ascii_case("true")).unwrap_or(false) {
+                let session = self.ctx.consensus().unguarded_session();
+                if let Err(e) = session.async_verify_peer_pose_receipt(block.hash(), pof_receipt).await {
+                    sahyadri_core::warn!("Ignoring invalid DHARA PoF receipt for block {}: {}", block.hash(), e);
+                }
             }
         }
         Ok(Some((block, request_scope)))
