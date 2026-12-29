@@ -12,7 +12,7 @@ This repository contains the full-node software, designed for maximum throughput
 
 ## Key Features
 
-- **High Throughput** — Engineered for 10,000+ TPS on consumer hardware
+- **High Throughput** — Engineered for High TPS on consumer hardware
 - **Deterministic Finality** — 1-second block time via Ashwa Consensus
 - **Web5 Native** — Built-in support for W3C Decentralized Identifiers (DIDs) and DWN synchronization
 - **Account + Crest Model** — Balance-based state with a Sparse Merkle Tree commitment in every block header
