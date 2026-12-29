@@ -187,7 +187,7 @@ impl ConsensusStorage {
             Arc::new(DbAshwaMetricsStore::new(db.clone(), CachePolicy::Count(perf_params.header_data_cache_size)));
 
         // Canonical ORDER-DAG mergesets are stored independently from
-        // the legacy GHOSTDAG mergeset representation.
+        // the legacy ordering mergeset representation.
         let ashwa_ordered_mergeset_store =
             Arc::new(DbAshwaOrderedMergesetStore::new(db.clone(), CachePolicy::Count(perf_params.header_data_cache_size)));
 

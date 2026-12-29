@@ -549,7 +549,7 @@ pub fn dhara_pose_last_receipt(
     /// Recompute the old serialized VirtualState consensus slot from its
     /// persisted Ashwa parent set before any runtime consumer reads it. The
     /// six-field bincode envelope is layout-compatible, but old stored values
-    /// can still contain GHOSTDAG semantics, so a semantic rewrite is required.
+    /// can still contain legacy ordering semantics, so a semantic rewrite is required.
     pub(crate) fn migrate_persisted_virtual_state_metadata(&self) {
         let persisted = self.virtual_stores.read().state.get().optional().unwrap();
         let Some(state) = persisted else {
@@ -1777,7 +1777,7 @@ pub fn dhara_pose_last_receipt(
         // The virtual candidate has no coinbase of its own.
         // Each persisted block's validated coinbase is applied through
         // extract_block_effects() during canonical state-projection replay.
-        // Never synthesize legacy GHOSTDAG blue/red virtual rewards here.
+        // Never synthesize legacy ordering blue/red virtual rewards here.
         let account_diff: std::collections::HashMap<String, i64> = std::collections::HashMap::new();
 
         // Compatibility metadata retained by VirtualState.
@@ -2663,7 +2663,7 @@ pub fn dhara_pose_last_receipt(
     /// Selects virtual parents using Ashwa's canonical ORDER-DAG.
     ///
     /// Candidate acceptance is based on the Ashwa chain parent and
-    /// canonical ordered mergeset, not GHOSTDAG blue/red classification.
+    /// canonical ordered mergeset, not legacy ordering blue/red classification.
     ///
     /// The returned virtual metadata is derived only from Ashwa metrics.
     pub(super) fn pick_virtual_parents(

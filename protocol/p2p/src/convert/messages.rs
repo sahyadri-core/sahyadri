@@ -8,7 +8,7 @@ use super::{
     option::TryIntoOptionEx,
 };
 use crate::core::payload::BlockRootProof;
-use crate::pb as protowire;
+use crate::pb as sahyadri_wire;
 use sahyadri_consensus_core::{
     block::Block,
     header::Header,
@@ -21,10 +21,10 @@ use sahyadri_utils::networking::{IpAddress, PeerId};
 use std::{collections::HashMap, sync::Arc};
 
 // ----------------------------------------------------------------------------
-// consensus_core to protowire
+// consensus_core to sahyadri_wire
 // ----------------------------------------------------------------------------
 
-impl From<Version> for protowire::VersionMessage {
+impl From<Version> for sahyadri_wire::VersionMessage {
     fn from(item: Version) -> Self {
         Self {
             protocol_version: item.protocol_version,
@@ -41,12 +41,12 @@ impl From<Version> for protowire::VersionMessage {
 }
 
 // ----------------------------------------------------------------------------
-// protowire to consensus_core
+// sahyadri_wire to consensus_core
 // ----------------------------------------------------------------------------
 
-impl TryFrom<protowire::VersionMessage> for Version {
+impl TryFrom<sahyadri_wire::VersionMessage> for Version {
     type Error = ConversionError;
-    fn try_from(msg: protowire::VersionMessage) -> Result<Self, Self::Error> {
+    fn try_from(msg: sahyadri_wire::VersionMessage) -> Result<Self, Self::Error> {
         Ok(Self {
             protocol_version: msg.protocol_version,
             services: msg.services,
@@ -61,16 +61,16 @@ impl TryFrom<protowire::VersionMessage> for Version {
     }
 }
 
-impl TryFrom<protowire::RequestHeadersMessage> for (Hash, Hash) {
+impl TryFrom<sahyadri_wire::RequestHeadersMessage> for (Hash, Hash) {
     type Error = ConversionError;
-    fn try_from(msg: protowire::RequestHeadersMessage) -> Result<Self, Self::Error> {
+    fn try_from(msg: sahyadri_wire::RequestHeadersMessage) -> Result<Self, Self::Error> {
         Ok((msg.high_hash.try_into_ex()?, msg.low_hash.try_into_ex()?))
     }
 }
 
-impl TryFrom<protowire::RequestIbdChainBlockLocatorMessage> for (Option<Hash>, Option<Hash>) {
+impl TryFrom<sahyadri_wire::RequestIbdChainBlockLocatorMessage> for (Option<Hash>, Option<Hash>) {
     type Error = ConversionError;
-    fn try_from(msg: protowire::RequestIbdChainBlockLocatorMessage) -> Result<Self, Self::Error> {
+    fn try_from(msg: sahyadri_wire::RequestIbdChainBlockLocatorMessage) -> Result<Self, Self::Error> {
         let low = match msg.low_hash {
             Some(low) => Some(low.try_into()?),
             None => None,
@@ -85,9 +85,9 @@ impl TryFrom<protowire::RequestIbdChainBlockLocatorMessage> for (Option<Hash>, O
     }
 }
 
-impl TryFrom<Versioned<protowire::PruningPointProofMessage>> for PruningPointProof {
+impl TryFrom<Versioned<sahyadri_wire::PruningPointProofMessage>> for PruningPointProof {
     type Error = ConversionError;
-    fn try_from(value: Versioned<protowire::PruningPointProofMessage>) -> Result<Self, Self::Error> {
+    fn try_from(value: Versioned<sahyadri_wire::PruningPointProofMessage>) -> Result<Self, Self::Error> {
         let Versioned(header_format, msg) = value;
         // The pruning proof can contain many duplicate headers (across levels), so we use a local cache in order
         // to make sure we hold a single Arc per header
@@ -109,17 +109,17 @@ impl TryFrom<Versioned<protowire::PruningPointProofMessage>> for PruningPointPro
     }
 }
 
-impl TryFrom<Versioned<protowire::PruningPointsMessage>> for PruningPointsList {
+impl TryFrom<Versioned<sahyadri_wire::PruningPointsMessage>> for PruningPointsList {
     type Error = ConversionError;
-    fn try_from(value: Versioned<protowire::PruningPointsMessage>) -> Result<Self, Self::Error> {
+    fn try_from(value: Versioned<sahyadri_wire::PruningPointsMessage>) -> Result<Self, Self::Error> {
         let Versioned(header_format, msg) = value;
         msg.headers.into_iter().map(|x| Versioned(header_format, x).try_into().map(Arc::new)).collect()
     }
 }
 
-impl TryFrom<Versioned<protowire::TrustedDataMessage>> for TrustedDataPackage {
+impl TryFrom<Versioned<sahyadri_wire::TrustedDataMessage>> for TrustedDataPackage {
     type Error = ConversionError;
-    fn try_from(value: Versioned<protowire::TrustedDataMessage>) -> Result<Self, Self::Error> {
+    fn try_from(value: Versioned<sahyadri_wire::TrustedDataMessage>) -> Result<Self, Self::Error> {
         let Versioned(header_format, msg) = value;
         Ok(TrustedDataPackage::new(
             msg.daa_window.into_iter().map(|x| Versioned(header_format, x).try_into()).collect::<Result<Vec<_>, ConversionError>>()?,
@@ -128,134 +128,134 @@ impl TryFrom<Versioned<protowire::TrustedDataMessage>> for TrustedDataPackage {
     }
 }
 
-impl TryFrom<Versioned<protowire::BlockWithTrustedDataV4Message>> for TrustedDataEntry {
+impl TryFrom<Versioned<sahyadri_wire::BlockWithTrustedDataV4Message>> for TrustedDataEntry {
     type Error = ConversionError;
-    fn try_from(value: Versioned<protowire::BlockWithTrustedDataV4Message>) -> Result<Self, Self::Error> {
+    fn try_from(value: Versioned<sahyadri_wire::BlockWithTrustedDataV4Message>) -> Result<Self, Self::Error> {
         let Versioned(header_format, msg) = value;
         let block: Block = Versioned(header_format, msg.block.ok_or(ConversionError::NoneValue)?).try_into()?;
         Ok(TrustedDataEntry::new(block, msg.daa_window_indices, msg.sahyadri_consensus_data_indices))
     }
 }
 
-impl TryFrom<protowire::IbdChainBlockLocatorMessage> for Vec<Hash> {
+impl TryFrom<sahyadri_wire::IbdChainBlockLocatorMessage> for Vec<Hash> {
     type Error = ConversionError;
-    fn try_from(msg: protowire::IbdChainBlockLocatorMessage) -> Result<Self, Self::Error> {
+    fn try_from(msg: sahyadri_wire::IbdChainBlockLocatorMessage) -> Result<Self, Self::Error> {
         msg.block_locator_hashes.into_iter().map(|v| v.try_into()).collect()
     }
 }
 
-impl TryFrom<Versioned<protowire::BlockHeadersMessage>> for Vec<Arc<Header>> {
+impl TryFrom<Versioned<sahyadri_wire::BlockHeadersMessage>> for Vec<Arc<Header>> {
     type Error = ConversionError;
-    fn try_from(value: Versioned<protowire::BlockHeadersMessage>) -> Result<Self, Self::Error> {
+    fn try_from(value: Versioned<sahyadri_wire::BlockHeadersMessage>) -> Result<Self, Self::Error> {
         let Versioned(header_format, msg) = value;
         msg.block_headers.into_iter().map(|v| Versioned(header_format, v).try_into().map(Arc::new)).collect()
     }
 }
 
-impl TryFrom<protowire::PruningPointRegistryUnitSetChunkMessage> for Vec<(RegistryRef, RegistryUnit)> {
+impl TryFrom<sahyadri_wire::PruningPointRegistryUnitSetChunkMessage> for Vec<(RegistryRef, RegistryUnit)> {
     type Error = ConversionError;
 
-    fn try_from(msg: protowire::PruningPointRegistryUnitSetChunkMessage) -> Result<Self, Self::Error> {
+    fn try_from(msg: sahyadri_wire::PruningPointRegistryUnitSetChunkMessage) -> Result<Self, Self::Error> {
         msg.outpoint_and_registry_unit_pairs.into_iter().map(|p| p.try_into()).collect()
     }
 }
 
-impl TryFrom<protowire::RequestPruningPointRegistryUnitSetMessage> for Hash {
+impl TryFrom<sahyadri_wire::RequestPruningPointRegistryUnitSetMessage> for Hash {
     type Error = ConversionError;
 
-    fn try_from(msg: protowire::RequestPruningPointRegistryUnitSetMessage) -> Result<Self, Self::Error> {
+    fn try_from(msg: sahyadri_wire::RequestPruningPointRegistryUnitSetMessage) -> Result<Self, Self::Error> {
         msg.pruning_point_hash.try_into_ex()
     }
 }
 
-impl TryFrom<protowire::InvRelayBlockMessage> for Hash {
+impl TryFrom<sahyadri_wire::InvRelayBlockMessage> for Hash {
     type Error = ConversionError;
 
-    fn try_from(msg: protowire::InvRelayBlockMessage) -> Result<Self, Self::Error> {
+    fn try_from(msg: sahyadri_wire::InvRelayBlockMessage) -> Result<Self, Self::Error> {
         msg.hash.try_into_ex()
     }
 }
 
-impl TryFrom<protowire::RequestRelayBlocksMessage> for Vec<Hash> {
+impl TryFrom<sahyadri_wire::RequestRelayBlocksMessage> for Vec<Hash> {
     type Error = ConversionError;
 
-    fn try_from(msg: protowire::RequestRelayBlocksMessage) -> Result<Self, Self::Error> {
+    fn try_from(msg: sahyadri_wire::RequestRelayBlocksMessage) -> Result<Self, Self::Error> {
         msg.hashes.into_iter().map(|v| v.try_into()).collect()
     }
 }
 
-impl TryFrom<protowire::RequestIbdBlocksMessage> for Vec<Hash> {
+impl TryFrom<sahyadri_wire::RequestIbdBlocksMessage> for Vec<Hash> {
     type Error = ConversionError;
 
-    fn try_from(msg: protowire::RequestIbdBlocksMessage) -> Result<Self, Self::Error> {
+    fn try_from(msg: sahyadri_wire::RequestIbdBlocksMessage) -> Result<Self, Self::Error> {
         msg.hashes.into_iter().map(|v| v.try_into()).collect()
     }
 }
-impl TryFrom<protowire::RequestBlockBodiesMessage> for Vec<Hash> {
+impl TryFrom<sahyadri_wire::RequestBlockBodiesMessage> for Vec<Hash> {
     type Error = ConversionError;
 
-    fn try_from(msg: protowire::RequestBlockBodiesMessage) -> Result<Self, Self::Error> {
-        msg.hashes.into_iter().map(|v| v.try_into()).collect()
-    }
-}
-
-impl TryFrom<protowire::BlockLocatorMessage> for Vec<Hash> {
-    type Error = ConversionError;
-
-    fn try_from(msg: protowire::BlockLocatorMessage) -> Result<Self, Self::Error> {
+    fn try_from(msg: sahyadri_wire::RequestBlockBodiesMessage) -> Result<Self, Self::Error> {
         msg.hashes.into_iter().map(|v| v.try_into()).collect()
     }
 }
 
-impl TryFrom<protowire::AddressesMessage> for Vec<(IpAddress, u16)> {
+impl TryFrom<sahyadri_wire::BlockLocatorMessage> for Vec<Hash> {
     type Error = ConversionError;
 
-    fn try_from(msg: protowire::AddressesMessage) -> Result<Self, Self::Error> {
+    fn try_from(msg: sahyadri_wire::BlockLocatorMessage) -> Result<Self, Self::Error> {
+        msg.hashes.into_iter().map(|v| v.try_into()).collect()
+    }
+}
+
+impl TryFrom<sahyadri_wire::AddressesMessage> for Vec<(IpAddress, u16)> {
+    type Error = ConversionError;
+
+    fn try_from(msg: sahyadri_wire::AddressesMessage) -> Result<Self, Self::Error> {
         msg.address_list.into_iter().map(|addr| addr.try_into()).collect::<Result<_, _>>()
     }
 }
 
-impl TryFrom<protowire::RequestTransactionsMessage> for Vec<TransactionId> {
+impl TryFrom<sahyadri_wire::RequestTransactionsMessage> for Vec<TransactionId> {
     type Error = ConversionError;
 
-    fn try_from(msg: protowire::RequestTransactionsMessage) -> Result<Self, Self::Error> {
+    fn try_from(msg: sahyadri_wire::RequestTransactionsMessage) -> Result<Self, Self::Error> {
         msg.ids.into_iter().map(|v| v.try_into()).collect()
     }
 }
 
-impl TryFrom<protowire::InvTransactionsMessage> for Vec<TransactionId> {
+impl TryFrom<sahyadri_wire::InvTransactionsMessage> for Vec<TransactionId> {
     type Error = ConversionError;
 
-    fn try_from(msg: protowire::InvTransactionsMessage) -> Result<Self, Self::Error> {
+    fn try_from(msg: sahyadri_wire::InvTransactionsMessage) -> Result<Self, Self::Error> {
         msg.ids.into_iter().map(|v| v.try_into()).collect()
     }
 }
 
-impl TryFrom<protowire::TransactionNotFoundMessage> for TransactionId {
+impl TryFrom<sahyadri_wire::TransactionNotFoundMessage> for TransactionId {
     type Error = ConversionError;
 
-    fn try_from(msg: protowire::TransactionNotFoundMessage) -> Result<Self, Self::Error> {
+    fn try_from(msg: sahyadri_wire::TransactionNotFoundMessage) -> Result<Self, Self::Error> {
         msg.id.try_into_ex()
     }
 }
 
-impl TryFrom<protowire::RequestBlockLocatorMessage> for (Hash, u32) {
+impl TryFrom<sahyadri_wire::RequestBlockLocatorMessage> for (Hash, u32) {
     type Error = ConversionError;
-    fn try_from(msg: protowire::RequestBlockLocatorMessage) -> Result<Self, Self::Error> {
+    fn try_from(msg: sahyadri_wire::RequestBlockLocatorMessage) -> Result<Self, Self::Error> {
         Ok((msg.high_hash.try_into_ex()?, msg.limit))
     }
 }
 
-impl TryFrom<protowire::RequestAntipastMessage> for (Hash, Hash) {
+impl TryFrom<sahyadri_wire::RequestAntipastMessage> for (Hash, Hash) {
     type Error = ConversionError;
-    fn try_from(msg: protowire::RequestAntipastMessage) -> Result<Self, Self::Error> {
+    fn try_from(msg: sahyadri_wire::RequestAntipastMessage) -> Result<Self, Self::Error> {
         Ok((msg.block_hash.try_into_ex()?, msg.context_hash.try_into_ex()?))
     }
 }
 
 // ─── BlockRootProof conversions ───
 
-impl From<BlockRootProof> for protowire::BlockRootProofMessage {
+impl From<BlockRootProof> for sahyadri_wire::BlockRootProofMessage {
     fn from(item: BlockRootProof) -> Self {
         Self {
             block_hash: Some(item.block_hash.into()),
@@ -266,9 +266,9 @@ impl From<BlockRootProof> for protowire::BlockRootProofMessage {
     }
 }
 
-impl TryFrom<protowire::BlockRootProofMessage> for BlockRootProof {
+impl TryFrom<sahyadri_wire::BlockRootProofMessage> for BlockRootProof {
     type Error = ConversionError;
-    fn try_from(msg: protowire::BlockRootProofMessage) -> Result<Self, Self::Error> {
+    fn try_from(msg: sahyadri_wire::BlockRootProofMessage) -> Result<Self, Self::Error> {
         Ok(Self {
             block_hash: msg.block_hash.try_into_ex()?,
             blue_score: msg.blue_score,

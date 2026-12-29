@@ -3,7 +3,7 @@ use sahyadri_hashes::Hash;
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 
-/// Deprecated GHOSTDAG compatibility payload retained temporarily for wire
+/// Deprecated legacy ordering compatibility payload retained temporarily for wire
 /// compatibility. Ashwa metadata is authoritative; trusted proof construction
 /// now emits this structure empty and proof import ignores peer-supplied values.
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
@@ -20,7 +20,7 @@ pub struct ExternalSahyadriConsensusData {
 /// Ashwa consensus metadata supplied for a trusted header during synchronization.
 ///
 /// This metadata is independently validated against the original DAG topology.
-/// It must never be inferred from legacy GHOSTDAG metadata.
+/// It must never be inferred from legacy ordering metadata.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ExternalAshwaConsensusData {
     pub chain_parent: Option<Hash>,

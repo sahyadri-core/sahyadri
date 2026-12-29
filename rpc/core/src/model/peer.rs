@@ -11,13 +11,13 @@ pub type RpcContextualPeerAddress = ContextualNetAddress;
 pub struct RpcPeerInfo {
     pub id: RpcNodeId,
     pub address: RpcPeerAddress,
-    pub last_ping_duration: u64, // NOTE: i64 in gRPC protowire
+    pub last_ping_duration: u64, // NOTE: i64 in gRPC sahyadri_wire
 
     pub is_outbound: bool,
     pub time_offset: i64,
     pub user_agent: String,
 
     pub advertised_protocol_version: u32,
-    pub time_connected: u64, // NOTE: i64 in gRPC protowire
+    pub time_connected: u64, // NOTE: i64 in gRPC sahyadri_wire
     pub is_ibd_peer: bool,
 }

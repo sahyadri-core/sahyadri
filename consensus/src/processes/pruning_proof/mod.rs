@@ -351,7 +351,7 @@ impl PruningProofManager {
     fn make_trusted_header(&self, header: Arc<Header>) -> TrustedHeader {
         let hash = header.hash;
 
-        // Deprecated trusted GHOSTDAG payload: keep the wire slot empty.
+        // Deprecated trusted legacy ordering payload: keep the wire slot empty.
         // Ashwa chain-parent metadata below is the authoritative claim.
         let sahyadri_consensus = ExternalSahyadriConsensusData::default();
 
@@ -392,7 +392,7 @@ impl PruningProofManager {
 
         for anticone_block in anticone.iter().copied() {
             // Generate the trusted DAA cover from Ashwa, not the legacy
-            // GHOSTDAG difficulty window.
+            // legacy ordering difficulty window.
             let ashwa_window = self
                 .ashwa_daa_engine
                 .build_window(anticone_block, self.ashwa_daa_params)
@@ -412,7 +412,7 @@ impl PruningProofManager {
             }
 
             // Preserve the bounded Ashwa chain-parent header context needed by
-            // trusted-proof verification, but do not attach legacy GHOSTDAG data.
+            // trusted-proof verification, but do not attach legacy ordering data.
             let chain = self.get_ashwa_chain_parent_context(anticone_block, ashwa_chain_context_depth);
 
             for hash in chain {

@@ -10,7 +10,7 @@ use crate::{
 use sahyadri_core::debug;
 use sahyadri_grpc_core::{
     ops::SahyadridPayloadOps,
-    protowire::{SahyadridRequest, SahyadridResponse},
+    sahyadri_wire::{SahyadridRequest, SahyadridResponse},
 };
 
 pub struct RequestHandler {

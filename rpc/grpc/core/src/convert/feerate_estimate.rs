@@ -1,19 +1,19 @@
-use crate::protowire;
+use crate::sahyadri_wire;
 use crate::{from, try_from};
 use sahyadri_rpc_core::RpcError;
 
 // ----------------------------------------------------------------------------
-// rpc_core to protowire
+// rpc_core to sahyadri_wire
 // ----------------------------------------------------------------------------
 
-from!(item: &sahyadri_rpc_core::RpcFeerateBucket, protowire::RpcFeerateBucket, {
+from!(item: &sahyadri_rpc_core::RpcFeerateBucket, sahyadri_wire::RpcFeerateBucket, {
     Self {
         feerate: item.feerate,
         estimated_seconds: item.estimated_seconds,
     }
 });
 
-from!(item: &sahyadri_rpc_core::RpcFeeEstimate, protowire::RpcFeeEstimate, {
+from!(item: &sahyadri_rpc_core::RpcFeeEstimate, sahyadri_wire::RpcFeeEstimate, {
     Self {
         priority_bucket: Some((&item.priority_bucket).into()),
         normal_buckets: item.normal_buckets.iter().map(|b| b.into()).collect(),
@@ -21,7 +21,7 @@ from!(item: &sahyadri_rpc_core::RpcFeeEstimate, protowire::RpcFeeEstimate, {
     }
 });
 
-from!(item: &sahyadri_rpc_core::RpcFeeEstimateVerboseExperimentalData, protowire::RpcFeeEstimateVerboseExperimentalData, {
+from!(item: &sahyadri_rpc_core::RpcFeeEstimateVerboseExperimentalData, sahyadri_wire::RpcFeeEstimateVerboseExperimentalData, {
     Self {
         network_mass_per_second: item.network_mass_per_second,
         mempool_ready_transactions_count: item.mempool_ready_transactions_count,
@@ -33,17 +33,17 @@ from!(item: &sahyadri_rpc_core::RpcFeeEstimateVerboseExperimentalData, protowire
 });
 
 // ----------------------------------------------------------------------------
-// protowire to rpc_core
+// sahyadri_wire to rpc_core
 // ----------------------------------------------------------------------------
 
-try_from!(item: &protowire::RpcFeerateBucket, sahyadri_rpc_core::RpcFeerateBucket, {
+try_from!(item: &sahyadri_wire::RpcFeerateBucket, sahyadri_rpc_core::RpcFeerateBucket, {
     Self {
         feerate: item.feerate,
         estimated_seconds: item.estimated_seconds,
     }
 });
 
-try_from!(item: &protowire::RpcFeeEstimate, sahyadri_rpc_core::RpcFeeEstimate, {
+try_from!(item: &sahyadri_wire::RpcFeeEstimate, sahyadri_rpc_core::RpcFeeEstimate, {
     Self {
         priority_bucket: item.priority_bucket
             .as_ref()
@@ -54,7 +54,7 @@ try_from!(item: &protowire::RpcFeeEstimate, sahyadri_rpc_core::RpcFeeEstimate, {
     }
 });
 
-try_from!(item: &protowire::RpcFeeEstimateVerboseExperimentalData, sahyadri_rpc_core::RpcFeeEstimateVerboseExperimentalData, {
+try_from!(item: &sahyadri_wire::RpcFeeEstimateVerboseExperimentalData, sahyadri_rpc_core::RpcFeeEstimateVerboseExperimentalData, {
     Self {
         network_mass_per_second: item.network_mass_per_second,
         mempool_ready_transactions_count: item.mempool_ready_transactions_count,

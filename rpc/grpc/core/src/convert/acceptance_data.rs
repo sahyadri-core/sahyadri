@@ -1,29 +1,29 @@
-use crate::protowire::{self};
+use crate::sahyadri_wire::{self};
 use crate::{from, try_from};
 use sahyadri_rpc_core::RpcError;
 
 // ----------------------------------------------------------------------------
-// rpc_core to protowire
+// rpc_core to sahyadri_wire
 // ----------------------------------------------------------------------------
 
-from!(item: &sahyadri_rpc_core::RpcDataVerbosityLevel, protowire::RpcDataVerbosityLevel, {
+from!(item: &sahyadri_rpc_core::RpcDataVerbosityLevel, sahyadri_wire::RpcDataVerbosityLevel, {
     match item {
-        sahyadri_rpc_core::RpcDataVerbosityLevel::None => protowire::RpcDataVerbosityLevel::None,
-        sahyadri_rpc_core::RpcDataVerbosityLevel::Low => protowire::RpcDataVerbosityLevel::Low,
-        sahyadri_rpc_core::RpcDataVerbosityLevel::High => protowire::RpcDataVerbosityLevel::High,
-        sahyadri_rpc_core::RpcDataVerbosityLevel::Full => protowire::RpcDataVerbosityLevel::Full,
+        sahyadri_rpc_core::RpcDataVerbosityLevel::None => sahyadri_wire::RpcDataVerbosityLevel::None,
+        sahyadri_rpc_core::RpcDataVerbosityLevel::Low => sahyadri_wire::RpcDataVerbosityLevel::Low,
+        sahyadri_rpc_core::RpcDataVerbosityLevel::High => sahyadri_wire::RpcDataVerbosityLevel::High,
+        sahyadri_rpc_core::RpcDataVerbosityLevel::Full => sahyadri_wire::RpcDataVerbosityLevel::Full,
     }
 });
 
 // ----------------------------------------------------------------------------
-// protowire to rpc_core
+// sahyadri_wire to rpc_core
 // ----------------------------------------------------------------------------
 
-try_from!(item: &protowire::RpcDataVerbosityLevel, sahyadri_rpc_core::RpcDataVerbosityLevel,  {
+try_from!(item: &sahyadri_wire::RpcDataVerbosityLevel, sahyadri_rpc_core::RpcDataVerbosityLevel,  {
     match item {
-        protowire::RpcDataVerbosityLevel::None => sahyadri_rpc_core::RpcDataVerbosityLevel::None,
-        protowire::RpcDataVerbosityLevel::Low => sahyadri_rpc_core::RpcDataVerbosityLevel::Low,
-        protowire::RpcDataVerbosityLevel::High => sahyadri_rpc_core::RpcDataVerbosityLevel::High,
-        protowire::RpcDataVerbosityLevel::Full => sahyadri_rpc_core::RpcDataVerbosityLevel::Full
+        sahyadri_wire::RpcDataVerbosityLevel::None => sahyadri_rpc_core::RpcDataVerbosityLevel::None,
+        sahyadri_wire::RpcDataVerbosityLevel::Low => sahyadri_rpc_core::RpcDataVerbosityLevel::Low,
+        sahyadri_wire::RpcDataVerbosityLevel::High => sahyadri_rpc_core::RpcDataVerbosityLevel::High,
+        sahyadri_wire::RpcDataVerbosityLevel::Full => sahyadri_rpc_core::RpcDataVerbosityLevel::Full
     }
 });

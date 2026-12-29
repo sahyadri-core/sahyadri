@@ -1,4 +1,4 @@
-use crate::protowire::{SahyadridRequest, SahyadridResponse, sahyadrid_request};
+use crate::sahyadri_wire::{SahyadridRequest, SahyadridResponse, sahyadrid_request};
 
 impl From<sahyadrid_request::Payload> for SahyadridRequest {
     fn from(item: sahyadrid_request::Payload) -> Self {
@@ -19,7 +19,7 @@ impl AsRef<SahyadridResponse> for SahyadridResponse {
 }
 
 pub mod sahyadrid_request_convert {
-    use crate::protowire::*;
+    use crate::sahyadri_wire::*;
     use sahyadri_rpc_core::{RpcError, RpcResult};
 
     impl_into_sahyadrid_request!(Shutdown);
@@ -98,7 +98,7 @@ pub mod sahyadrid_request_convert {
         // ($($core_struct:ident)::+, $($protowire_struct:ident)::+, $($variant:ident)::+) => {
         ($core_struct:path, $protowire_struct:ident, $variant:ident) => {
             // ----------------------------------------------------------------------------
-            // rpc_core to protowire
+            // rpc_core to sahyadri_wire
             // ----------------------------------------------------------------------------
 
             impl From<&$core_struct> for sahyadrid_request::Payload {
@@ -126,7 +126,7 @@ pub mod sahyadrid_request_convert {
             }
 
             // ----------------------------------------------------------------------------
-            // protowire to rpc_core
+            // sahyadri_wire to rpc_core
             // ----------------------------------------------------------------------------
 
             impl TryFrom<&sahyadrid_request::Payload> for $core_struct {
@@ -167,7 +167,7 @@ pub mod sahyadrid_request_convert {
 }
 
 pub mod sahyadrid_response_convert {
-    use crate::protowire::*;
+    use crate::sahyadri_wire::*;
     use sahyadri_rpc_core::{RpcError, RpcResult};
 
     impl_into_sahyadrid_response!(Shutdown);
@@ -252,7 +252,7 @@ pub mod sahyadrid_response_convert {
     macro_rules! impl_into_sahyadrid_response_base {
         ($core_struct:path, $protowire_struct:ident, $variant:ident) => {
             // ----------------------------------------------------------------------------
-            // rpc_core to protowire
+            // rpc_core to sahyadri_wire
             // ----------------------------------------------------------------------------
 
             impl From<RpcResult<$core_struct>> for $protowire_struct {
@@ -286,7 +286,7 @@ pub mod sahyadrid_response_convert {
     macro_rules! impl_into_sahyadrid_response_ex {
         ($core_struct:path, $protowire_struct:ident, $variant:ident) => {
             // ----------------------------------------------------------------------------
-            // rpc_core to protowire
+            // rpc_core to sahyadri_wire
             // ----------------------------------------------------------------------------
 
             impl From<RpcResult<&$core_struct>> for sahyadrid_response::Payload {
@@ -316,7 +316,7 @@ pub mod sahyadrid_response_convert {
             impl_into_sahyadrid_response_base!($core_struct, $protowire_struct, $variant);
 
             // ----------------------------------------------------------------------------
-            // protowire to rpc_core
+            // sahyadri_wire to rpc_core
             // ----------------------------------------------------------------------------
 
             impl TryFrom<&sahyadrid_response::Payload> for $core_struct {
@@ -364,7 +364,7 @@ pub mod sahyadrid_response_convert {
     macro_rules! impl_into_sahyadrid_notify_response_ex {
         ($($core_struct:ident)::+, $protowire_struct:ident) => {
             // ----------------------------------------------------------------------------
-            // rpc_core to protowire
+            // rpc_core to sahyadri_wire
             // ----------------------------------------------------------------------------
 
             impl<T> From<Result<(), T>> for $protowire_struct

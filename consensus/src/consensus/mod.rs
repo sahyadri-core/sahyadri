@@ -1075,7 +1075,7 @@ impl ConsensusApi for Consensus {
         }
 
         // Compatibility mapping only: true means the block is an Ashwa chain-parent;
-        // false means it appears in an ORDER-DAG mergeset. These are not GHOSTDAG colors.
+        // false means it appears in an ORDER-DAG mergeset. These are not legacy ordering colors.
         let mut current = sink;
         let mut visited = std::collections::HashSet::new();
 

@@ -1,31 +1,31 @@
 use super::error::ConversionError;
-use crate::pb as protowire;
+use crate::pb as sahyadri_wire;
 use sahyadri_hashes::Hash;
 
 // ----------------------------------------------------------------------------
-// consensus_core to protowire
+// consensus_core to sahyadri_wire
 // ----------------------------------------------------------------------------
 
-impl From<Hash> for protowire::Hash {
+impl From<Hash> for sahyadri_wire::Hash {
     fn from(hash: Hash) -> Self {
         Self { bytes: Vec::from(hash.as_bytes()) }
     }
 }
 
-impl From<&Hash> for protowire::Hash {
+impl From<&Hash> for sahyadri_wire::Hash {
     fn from(hash: &Hash) -> Self {
         Self { bytes: Vec::from(hash.as_bytes()) }
     }
 }
 
 // ----------------------------------------------------------------------------
-// protowire to consensus_core
+// sahyadri_wire to consensus_core
 // ----------------------------------------------------------------------------
 
-impl TryFrom<protowire::Hash> for Hash {
+impl TryFrom<sahyadri_wire::Hash> for Hash {
     type Error = ConversionError;
 
-    fn try_from(hash: protowire::Hash) -> Result<Self, Self::Error> {
+    fn try_from(hash: sahyadri_wire::Hash) -> Result<Self, Self::Error> {
         Ok(Self::from_bytes(hash.bytes.as_slice().try_into()?))
     }
 }

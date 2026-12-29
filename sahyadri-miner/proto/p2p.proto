@@ -1,7 +1,7 @@
 syntax = "proto3";
-package protowire;
+package sahyadri_wire;
 
-option go_package = "github.com/sahyadrinet/sahyadrid/protowire";
+option go_package = "github.com/sahyadrinet/sahyadrid/sahyadri_wire";
 
 message RequestAddressesMessage{
   bool includeAllSubnetworks = 1;
@@ -209,17 +209,17 @@ message BlockWithTrustedDataMessage {
   BlockMessage block = 1;
   uint64 daaScore = 2;
   repeated DaaBlock daaWindow = 3;
-  repeated BlockAshwaDataHashPair ghostdagData = 4;
+  repeated BlockAshwaDataHashPair ashwaData = 4;
 }
 
 message DaaBlock {
   BlockMessage block = 3;
-  AshwaData ghostdagData = 2;
+  AshwaData ashwaData = 2;
 }
 
 message BlockAshwaDataHashPair {
   Hash hash = 1;
-  AshwaData ghostdagData = 2;
+  AshwaData ashwaData = 2;
 }
 
 message AshwaData {

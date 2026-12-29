@@ -1,6 +1,6 @@
 pub mod pb {
     // this one includes messages.proto + p2p.proto + rcp.proto
-    tonic::include_proto!("protowire");
+    tonic::include_proto!("sahyadri_wire");
 }
 
 pub mod common;

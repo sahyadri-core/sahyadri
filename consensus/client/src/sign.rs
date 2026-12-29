@@ -1,5 +1,5 @@
 //!
-//! Legacy UTXO transaction signing stubs (removed in favor of SARAS-256-W16 Flash Transactions).
+//! Legacy transaction signing stubs (removed in favor of SARAS-256-W16 Flash Transactions).
 //!
 
 use crate::transaction::Transaction;

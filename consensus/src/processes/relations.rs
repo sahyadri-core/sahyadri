@@ -217,7 +217,7 @@ mod tests {
     }
 }
 
-// Generic DAG reachability helper; independent of GHOSTDAG ordering.
+// Generic DAG reachability helper; independent of legacy ordering ordering.
 pub(crate) fn unordered_mergeset_without_selected_parent<
     S: crate::model::stores::relations::RelationsStoreReader + ?Sized,
     U: crate::model::services::reachability::ReachabilityService + ?Sized,

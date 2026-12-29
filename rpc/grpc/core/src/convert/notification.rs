@@ -1,8 +1,8 @@
-use crate::protowire::{
+use crate::sahyadri_wire::{
     BlockAddedNotificationMessage, NewBlockTemplateNotificationMessage, RpcNotifyCommand, SahyadridResponse,
     sahyadrid_response::Payload,
 };
-use crate::protowire::{
+use crate::sahyadri_wire::{
     FinalityConflictNotificationMessage, FinalityConflictResolvedNotificationMessage,
     NotifyPruningPointRegistryUnitSetOverrideRequestMessage, NotifyPruningPointRegistryUnitSetOverrideResponseMessage,
     NotifyRegistryChangedRequestMessage, NotifyRegistryChangedResponseMessage, PruningPointRegistryUnitSetOverrideNotificationMessage,
@@ -18,7 +18,7 @@ use std::str::FromStr;
 use std::sync::Arc;
 
 // ----------------------------------------------------------------------------
-// rpc_core to protowire
+// rpc_core to sahyadri_wire
 // ----------------------------------------------------------------------------
 
 from!(item: &sahyadri_rpc_core::Notification, SahyadridResponse, { Self { id: 0, payload: Some(item.into()) } });
@@ -92,7 +92,7 @@ from!(_item: &StopNotifyingPruningPointRegistryUnitSetOverrideRequestMessage, No
 });
 
 // ----------------------------------------------------------------------------
-// protowire to rpc_core
+// sahyadri_wire to rpc_core
 // ----------------------------------------------------------------------------
 
 try_from!(item: &SahyadridResponse, sahyadri_rpc_core::Notification, {

@@ -1,26 +1,26 @@
-use crate::pb as protowire;
+use crate::pb as sahyadri_wire;
 use sahyadri_consensus_core::subnets::SubnetworkId;
 
 use super::error::ConversionError;
 
 // ----------------------------------------------------------------------------
-// consensus_core to protowire
+// consensus_core to sahyadri_wire
 // ----------------------------------------------------------------------------
 
-impl From<SubnetworkId> for protowire::SubnetworkId {
+impl From<SubnetworkId> for sahyadri_wire::SubnetworkId {
     fn from(item: SubnetworkId) -> Self {
         Self { bytes: <SubnetworkId as AsRef<[u8]>>::as_ref(&item).to_vec() }
     }
 }
 
 // ----------------------------------------------------------------------------
-// protowire to consensus_core
+// sahyadri_wire to consensus_core
 // ----------------------------------------------------------------------------
 
-impl TryFrom<protowire::SubnetworkId> for SubnetworkId {
+impl TryFrom<sahyadri_wire::SubnetworkId> for SubnetworkId {
     type Error = ConversionError;
 
-    fn try_from(value: protowire::SubnetworkId) -> Result<Self, Self::Error> {
+    fn try_from(value: sahyadri_wire::SubnetworkId) -> Result<Self, Self::Error> {
         Ok(value.bytes.as_slice().try_into()?)
     }
 }

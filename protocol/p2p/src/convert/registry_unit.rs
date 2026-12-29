@@ -1,11 +1,11 @@
-use crate::pb as protowire;
+use crate::pb as sahyadri_wire;
 use sahyadri_consensus_core::tx::{RegistryRef, RegistryUnit};
 
 // ----------------------------------------------------------------------------
-// consensus_core to protowire
+// consensus_core to sahyadri_wire
 // ----------------------------------------------------------------------------
 
-impl From<&RegistryUnit> for protowire::RegistryUnit {
+impl From<&RegistryUnit> for sahyadri_wire::RegistryUnit {
     fn from(entry: &RegistryUnit) -> Self {
         Self {
             amount: entry.amount,
@@ -16,7 +16,7 @@ impl From<&RegistryUnit> for protowire::RegistryUnit {
     }
 }
 
-impl From<(&RegistryRef, &RegistryUnit)> for protowire::OutpointAndRegistryUnitPair {
+impl From<(&RegistryRef, &RegistryUnit)> for sahyadri_wire::OutpointAndRegistryUnitPair {
     fn from((outpoint, entry): (&RegistryRef, &RegistryUnit)) -> Self {
         Self { outpoint: Some(outpoint.into()), registry_unit_entry: Some(entry.into()) }
     }

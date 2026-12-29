@@ -45,7 +45,7 @@ impl HeaderProcessor {
     pub fn check_mergeset_size_limit(&self, ctx: &mut HeaderProcessingContext) -> BlockProcessResult<()> {
         // ASHWA_MERGESET_SIZE_AUTHORITY_V1
         // Enforce the merge-set bound against the canonical Ashwa ORDER-DAG.
-        // Do not use legacy GHOSTDAG blue/red mergeset classification.
+        // Do not use legacy ordering blue/red mergeset classification.
         let mergeset_size = ctx
             .ashwa_ordered_mergeset
             .as_ref()
@@ -113,7 +113,7 @@ impl HeaderProcessor {
 
     pub fn check_bounded_merge_depth(&self, ctx: &mut HeaderProcessingContext) -> BlockProcessResult<()> {
         // Ashwa ORDER-DAG bounded-merge validation is authoritative.
-        // Legacy GHOSTDAG red/blue classification no longer decides
+        // Legacy legacy ordering red/blue classification no longer decides
         // bounded-merge acceptance for this header.
 
         // ASHWA_BOUNDED_MERGE_AUTHORITY_V1
@@ -190,7 +190,7 @@ impl HeaderProcessor {
         // 3. An ancestor of a kosherizing block.
         //
         // This is the Ashwa ORDER-DAG analogue of the old bounded-merge
-        // safety fence. It does not use GHOSTDAG blue/red classification.
+        // safety fence. It does not use legacy ordering blue/red classification.
         for block in ordered_mergeset.iter().copied() {
             let before_or_at_root = self.is_ashwa_chain_ancestor(block, ashwa_merge_depth_root)?;
 

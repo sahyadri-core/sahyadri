@@ -1,7 +1,7 @@
 //! Persistent storage for Ashwa per-block consensus metadata.
 //!
 //! This store is deliberately independent of the legacy
-//! GHOSTDAG-based `SahyadriConsensusStore`.
+//! legacy-ordering `SahyadriConsensusStore`.
 //!
 //! Ashwa currently persists only the chain parent selected by its
 //! validated ordering result. Additional consensus metadata must be

@@ -1,5 +1,5 @@
 syntax = "proto3";
-package protowire;
+package sahyadri_wire;
 
 import "rpc.proto";
 

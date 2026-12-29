@@ -459,7 +459,7 @@ where
 /// Deterministic Kahn ordering of the inclusive past of `candidate`.
 ///
 /// Ready blocks are selected by their ordered hash value. Every parent is
-/// emitted before its child. This function does not use GHOSTDAG ordering.
+/// emitted before its child. This function does not use legacy ordering ordering.
 fn state_projection_topological_past<H: Copy + Ord>(dag: &DagSnapshot<H>, candidate: H) -> Result<Vec<H>, StateProjectionError> {
     use std::collections::{BTreeMap, BTreeSet};
 

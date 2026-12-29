@@ -1,4 +1,4 @@
-use crate::pb as protowire;
+use crate::pb as sahyadri_wire;
 use sahyadri_consensus_core::{BlueWorkType, header::Header};
 use sahyadri_hashes::Hash;
 
@@ -19,22 +19,22 @@ impl From<u32> for HeaderFormat {
 }
 
 // ----------------------------------------------------------------------------
-// consensus_core to protowire
+// consensus_core to sahyadri_wire
 // ----------------------------------------------------------------------------
 
-impl From<(HeaderFormat, &Header)> for protowire::BlockHeader {
+impl From<(HeaderFormat, &Header)> for sahyadri_wire::BlockHeader {
     fn from(value: (HeaderFormat, &Header)) -> Self {
         let (header_type, item) = value;
 
         Self {
             version: item.version.into(),
             parents: match header_type {
-                HeaderFormat::Legacy => item.parents_by_level.expanded_iter().map(protowire::BlockLevelParents::from).collect(),
+                HeaderFormat::Legacy => item.parents_by_level.expanded_iter().map(sahyadri_wire::BlockLevelParents::from).collect(),
                 HeaderFormat::Compressed => item
                     .parents_by_level
                     .raw()
                     .iter()
-                    .map(|(cum, hashes)| protowire::BlockLevelParents {
+                    .map(|(cum, hashes)| sahyadri_wire::BlockLevelParents {
                         cumulative_level: (*cum).into(),
                         parent_hashes: hashes.iter().map(|h| h.into()).collect(),
                     })
@@ -55,7 +55,7 @@ impl From<(HeaderFormat, &Header)> for protowire::BlockHeader {
     }
 }
 
-impl From<&[Hash]> for protowire::BlockLevelParents {
+impl From<&[Hash]> for sahyadri_wire::BlockLevelParents {
     fn from(item: &[Hash]) -> Self {
         // When converting to legacy p2p header, cumulative_level is set to 0
         Self { parent_hashes: item.iter().map(|h| h.into()).collect(), cumulative_level: 0 }
@@ -63,15 +63,15 @@ impl From<&[Hash]> for protowire::BlockLevelParents {
 }
 
 // ----------------------------------------------------------------------------
-// protowire to consensus_core
+// sahyadri_wire to consensus_core
 // ----------------------------------------------------------------------------
 
 /// A wrapper for P2P header messages indicating the expected header format during conversion.
 pub struct Versioned<T>(pub HeaderFormat, pub T);
 
-impl TryFrom<Versioned<protowire::BlockHeader>> for Header {
+impl TryFrom<Versioned<sahyadri_wire::BlockHeader>> for Header {
     type Error = ConversionError;
-    fn try_from(value: Versioned<protowire::BlockHeader>) -> Result<Self, Self::Error> {
+    fn try_from(value: Versioned<sahyadri_wire::BlockHeader>) -> Result<Self, Self::Error> {
         let Versioned(header_format, item) = value;
 
         let parents_by_level = match header_format {
@@ -111,9 +111,9 @@ impl TryFrom<Versioned<protowire::BlockHeader>> for Header {
     }
 }
 
-impl TryFrom<protowire::BlockLevelParents> for Vec<Hash> {
+impl TryFrom<sahyadri_wire::BlockLevelParents> for Vec<Hash> {
     type Error = ConversionError;
-    fn try_from(item: protowire::BlockLevelParents) -> Result<Self, Self::Error> {
+    fn try_from(item: sahyadri_wire::BlockLevelParents) -> Result<Self, Self::Error> {
         item.parent_hashes.into_iter().map(|x| x.try_into()).collect()
     }
 }

@@ -1,6 +1,6 @@
 //! Effective proof-of-work and block-level work primitives.
 //!
-//! These helpers are independent of the retired sampled GHOSTDAG
+//! These helpers are independent of the retired sampled legacy ordering
 //! difficulty-window implementation.
 
 use sahyadri_consensus_core::{BlueWorkType, MAX_WORK_LEVEL};

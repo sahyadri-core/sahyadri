@@ -4,7 +4,7 @@ use sahyadri_hashes::Hash;
 ///
 /// Depth points are calculated through the Ashwa chain-parent DAG.
 /// This manager stores only protocol parameters; it does not retain
-/// legacy GHOSTDAG stores, selected-parent traversal or blue/red helpers.
+/// legacy ordering stores, selected-parent traversal or blue/red helpers.
 #[derive(Clone)]
 pub struct BlockDepthManager {
     merge_depth: u64,

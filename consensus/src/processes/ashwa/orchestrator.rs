@@ -11,7 +11,7 @@ use super::{AshwaError, AshwaOrderingResult, DagContext, validate_order_result};
 /// and exposes one validated canonical-ordering entry point.
 ///
 /// It deliberately does not mutate consensus storage or invoke the
-/// live GHOSTDAG pipeline.
+/// live legacy ordering pipeline.
 pub struct AshwaOrchestrator<D> {
     decisions: D,
 }

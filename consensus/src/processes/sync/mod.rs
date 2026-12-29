@@ -135,7 +135,7 @@ impl<
 
     /// Returns the hashes between low's antipast and high's antipast, or up to `max_blocks`.
     /// The result excludes low and includes high. Ashwa chain-parent and ORDER-DAG order
-    /// define the canonical sequence; no GHOSTDAG blue-work ordering is consulted.
+    /// define the canonical sequence; no legacy ordering blue-work ordering is consulted.
     pub fn antipast_hashes_between(&self, low: Hash, high: Hash, max_blocks: Option<usize>) -> (Vec<Hash>, Hash) {
         let max_blocks = max_blocks.unwrap_or(usize::MAX);
         assert!(max_blocks >= self.mergeset_size_limit as usize);

@@ -8,7 +8,7 @@ use futures::{FutureExt, Stream};
 use sahyadri_core::{debug, info, warn};
 use sahyadri_grpc_core::{
     RPC_MAX_MESSAGE_SIZE,
-    protowire::{
+    sahyadri_wire::{
         SahyadridRequest, SahyadridResponse,
         rpc_server::{Rpc, RpcServer},
     },
@@ -68,7 +68,7 @@ impl Debug for ServerContext {
     }
 }
 
-/// A protowire gRPC connections handler.
+/// A sahyadri_wire gRPC connections handler.
 /// Enforces Basic-Auth on every gRPC request when configured.
 #[derive(Clone)]
 struct AuthInterceptor {

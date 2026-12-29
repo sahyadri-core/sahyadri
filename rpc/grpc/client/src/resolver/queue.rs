@@ -5,7 +5,7 @@ use crate::{
 use sahyadri_core::trace;
 use sahyadri_grpc_core::{
     ops::SahyadridPayloadOps,
-    protowire::{SahyadridRequest, SahyadridResponse},
+    sahyadri_wire::{SahyadridRequest, SahyadridResponse},
 };
 use std::{
     collections::VecDeque,

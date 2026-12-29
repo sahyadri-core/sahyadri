@@ -446,10 +446,10 @@ impl HeaderProcessor {
     /// Derives mandatory Ashwa consensus metadata for every accepted header.
     ///
     /// Ashwa/DAGKnight is authoritative for chain-parent selection and the
-    /// canonical ordered mergeset. GHOSTDAG data is still computed below only
+    /// canonical ordered mergeset. legacy ordering data is still computed below only
     /// for legacy consumers that have not yet been migrated in this cutover.
     /// Any Ashwa ordering/metrics error rejects the header; there is no shadow
-    /// sampling and no fallback to legacy GHOSTDAG consensus.
+    /// sampling and no fallback to legacy ordering consensus.
     fn ashwa_consensus(&self, ctx: &mut HeaderProcessingContext, trusted: bool) -> BlockProcessResult<()> {
         let started = std::time::Instant::now();
         let runner = &self.ashwa_shadow_runner;
@@ -617,7 +617,7 @@ impl HeaderProcessor {
 
         // Parent and canonical mergeset metrics must already exist. A missing
         // record is treated as a bootstrap/import error, never approximated from
-        // GHOSTDAG blue score/work.
+        // legacy ordering blue score/work.
         let chain_parent_metrics = self
             .ashwa_metrics_store
             .get_metrics(chain_parent)
@@ -732,7 +732,7 @@ impl HeaderProcessor {
         };
 
         // Reachability consumes the canonical Ashwa ORDER-DAG mergeset,
-        // not legacy GHOSTDAG blue/red mergeset data.
+        // not legacy ordering blue/red mergeset data.
         let ashwa_reachability_mergeset = ashwa_ordered_mergeset.clone();
 
         // Ashwa cumulative work includes this block's own work.

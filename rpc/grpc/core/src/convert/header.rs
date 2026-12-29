@@ -1,14 +1,14 @@
-use crate::protowire;
+use crate::sahyadri_wire;
 use crate::{from, try_from};
 use sahyadri_consensus_core::header::Header;
 use sahyadri_rpc_core::{FromRpcHex, RpcError, RpcHash, RpcResult, ToRpcHex};
 use std::str::FromStr;
 
 // ----------------------------------------------------------------------------
-// rpc_core to protowire
+// rpc_core to sahyadri_wire
 // ----------------------------------------------------------------------------
 
-from!(item: &sahyadri_rpc_core::RpcHeader, protowire::RpcBlockHeader, {
+from!(item: &sahyadri_rpc_core::RpcHeader, sahyadri_wire::RpcBlockHeader, {
     Self {
         version: item.version.into(),
         parents: item.parents_by_level.iter().map(|x| x.as_slice().into()).collect(),
@@ -26,7 +26,7 @@ from!(item: &sahyadri_rpc_core::RpcHeader, protowire::RpcBlockHeader, {
     }
 });
 
-from!(item: &sahyadri_rpc_core::RpcRawHeader, protowire::RpcBlockHeader, {
+from!(item: &sahyadri_rpc_core::RpcRawHeader, sahyadri_wire::RpcBlockHeader, {
     Self {
         hash: Default::default(), // We don't include the hash for the raw header
         version: item.version.into(),
@@ -44,13 +44,13 @@ from!(item: &sahyadri_rpc_core::RpcRawHeader, protowire::RpcBlockHeader, {
     }
 });
 
-from!(item: &[RpcHash], protowire::RpcBlockLevelParents, { Self { parent_hashes: item.iter().map(|x| x.to_string()).collect() } });
+from!(item: &[RpcHash], sahyadri_wire::RpcBlockLevelParents, { Self { parent_hashes: item.iter().map(|x| x.to_string()).collect() } });
 
 // ----------------------------------------------------------------------------
-// protowire to rpc_core
+// sahyadri_wire to rpc_core
 // ----------------------------------------------------------------------------
 
-try_from!(item: &protowire::RpcBlockHeader, sahyadri_rpc_core::RpcHeader, {
+try_from!(item: &sahyadri_wire::RpcBlockHeader, sahyadri_rpc_core::RpcHeader, {
     // We re-hash the block to remain as most trustless as possible
     let header = Header::new_finalized(
         item.version.try_into()?,
@@ -70,7 +70,7 @@ try_from!(item: &protowire::RpcBlockHeader, sahyadri_rpc_core::RpcHeader, {
     header.into()
 });
 
-try_from!(item: &protowire::RpcBlockHeader, sahyadri_rpc_core::RpcRawHeader, {
+try_from!(item: &sahyadri_wire::RpcBlockHeader, sahyadri_rpc_core::RpcRawHeader, {
     Self {
         version: item.version.try_into()?,
         parents_by_level: item.parents.iter().map(Vec::<RpcHash>::try_from).collect::<RpcResult<Vec<Vec<RpcHash>>>>()?,
@@ -87,7 +87,7 @@ try_from!(item: &protowire::RpcBlockHeader, sahyadri_rpc_core::RpcRawHeader, {
     }
 });
 
-try_from!(item: &protowire::RpcBlockHeader, sahyadri_rpc_core::RpcOptionalHeader, {
+try_from!(item: &sahyadri_wire::RpcBlockHeader, sahyadri_rpc_core::RpcOptionalHeader, {
     // We re-hash the block to remain as most trustless as possible
     let header = Header::new_finalized(
         item.version.try_into()?,
@@ -107,13 +107,13 @@ try_from!(item: &protowire::RpcBlockHeader, sahyadri_rpc_core::RpcOptionalHeader
     sahyadri_rpc_core::RpcOptionalHeader::from(header)
 });
 
-try_from!(item: &protowire::RpcBlockLevelParents, Vec<RpcHash>, {
+try_from!(item: &sahyadri_wire::RpcBlockLevelParents, Vec<RpcHash>, {
     item.parent_hashes.iter().map(|x| RpcHash::from_str(x)).collect::<Result<Vec<_>, _>>()?
 });
 
 #[cfg(test)]
 mod tests {
-    use crate::protowire;
+    use crate::sahyadri_wire;
     use itertools::Itertools;
     use sahyadri_consensus_core::{block::Block, header::Header};
     use sahyadri_rpc_core::{RpcBlock, RpcHash, RpcHeader};
@@ -128,7 +128,7 @@ mod tests {
     fn test_parents_by_level_rxr(rpc_parents_1: &[Vec<RpcHash>], rpc_parents_2: &[Vec<RpcHash>]) {
         assert_eq!(rpc_parents_1, rpc_parents_2);
     }
-    fn test_parents_by_level_rxp(rpc_parents: &[Vec<RpcHash>], proto_parents: &[protowire::RpcBlockLevelParents]) {
+    fn test_parents_by_level_rxp(rpc_parents: &[Vec<RpcHash>], proto_parents: &[sahyadri_wire::RpcBlockLevelParents]) {
         for (r_level_parents, proto_level_parents) in rpc_parents.iter().zip_eq(proto_parents.iter()) {
             for (r_parent, proto_parent) in r_level_parents.iter().zip_eq(proto_level_parents.parent_hashes.iter()) {
                 assert_eq!(r_parent.to_string(), *proto_parent);
@@ -138,11 +138,11 @@ mod tests {
 
     #[test]
     fn test_rpc_block_level_parents() {
-        let proto_block_level_parents = protowire::RpcBlockLevelParents {
+        let proto_block_level_parents = sahyadri_wire::RpcBlockLevelParents {
             parent_hashes: vec![new_unique().to_string(), new_unique().to_string(), new_unique().to_string()],
         };
         let rpc_block_level_parents: Vec<RpcHash> = (&proto_block_level_parents).try_into().unwrap();
-        let proto_block_level_parents_reconverted: protowire::RpcBlockLevelParents = rpc_block_level_parents.as_slice().into();
+        let proto_block_level_parents_reconverted: sahyadri_wire::RpcBlockLevelParents = rpc_block_level_parents.as_slice().into();
         for (i, _) in rpc_block_level_parents.iter().enumerate() {
             assert_eq!(proto_block_level_parents.parent_hashes[i], rpc_block_level_parents[i].to_string());
             assert_eq!(proto_block_level_parents_reconverted.parent_hashes[i], rpc_block_level_parents[i].to_string());
@@ -151,7 +151,7 @@ mod tests {
         assert_eq!(proto_block_level_parents, proto_block_level_parents_reconverted);
 
         let rpc_block_level_parents: Vec<RpcHash> = vec![new_unique(), new_unique()];
-        let proto_block_level_parents: protowire::RpcBlockLevelParents = rpc_block_level_parents.as_slice().into();
+        let proto_block_level_parents: sahyadri_wire::RpcBlockLevelParents = rpc_block_level_parents.as_slice().into();
         let rpc_block_level_parents_reconverted: Vec<RpcHash> = (&proto_block_level_parents).try_into().unwrap();
 
         assert_eq!(rpc_block_level_parents, rpc_block_level_parents_reconverted);
@@ -183,9 +183,9 @@ mod tests {
             new_unique(),
         );
         let rpc_header = RpcHeader::from(header);
-        let proto_header: protowire::RpcBlockHeader = (&rpc_header).into();
+        let proto_header: sahyadri_wire::RpcBlockHeader = (&rpc_header).into();
         let reconverted_rpc_header: RpcHeader = (&proto_header).try_into().unwrap();
-        let reconverted_proto_header: protowire::RpcBlockHeader = (&reconverted_rpc_header).into();
+        let reconverted_proto_header: sahyadri_wire::RpcBlockHeader = (&reconverted_rpc_header).into();
 
         assert_eq!(rpc_header.parents_by_level, reconverted_rpc_header.parents_by_level);
         assert_eq!(proto_header.parents, reconverted_proto_header.parents.to_vec());
@@ -218,11 +218,11 @@ mod tests {
         );
         let consensus_block = Block::from_header(header);
         let rpc_block: RpcBlock = (&consensus_block).into();
-        let proto_block: protowire::RpcBlock = (&rpc_block).into();
+        let proto_block: sahyadri_wire::RpcBlock = (&rpc_block).into();
         let rpc_block_converted_from_proto: RpcBlock = (&proto_block).try_into().unwrap();
         let consensus_block_reconverted: Block = rpc_block_converted_from_proto.clone().try_into().unwrap();
         let rpc_block_reconverted_from_consensus: RpcBlock = (&consensus_block_reconverted).into();
-        let proto_block_reconverted: protowire::RpcBlock = (&rpc_block_reconverted_from_consensus).into();
+        let proto_block_reconverted: sahyadri_wire::RpcBlock = (&rpc_block_reconverted_from_consensus).into();
         let consensus_parents = Vec::from(&consensus_block.header.parents_by_level);
         let consensus_reconverted_parents = Vec::from(&consensus_block_reconverted.header.parents_by_level);
 

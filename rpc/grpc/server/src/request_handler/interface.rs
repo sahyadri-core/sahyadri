@@ -6,7 +6,7 @@ use crate::{
 };
 use sahyadri_grpc_core::{
     ops::SahyadridPayloadOps,
-    protowire::{SahyadridRequest, SahyadridResponse},
+    sahyadri_wire::{SahyadridRequest, SahyadridResponse},
 };
 use std::fmt::Debug;
 use std::{collections::HashMap, sync::Arc};

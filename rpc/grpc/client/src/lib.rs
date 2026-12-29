@@ -13,7 +13,7 @@ use sahyadri_grpc_core::{
     RPC_MAX_MESSAGE_SIZE,
     channel::NotificationChannel,
     ops::SahyadridPayloadOps,
-    protowire::{GetInfoRequestMessage, SahyadridRequest, SahyadridResponse, rpc_client::RpcClient, sahyadrid_request},
+    sahyadri_wire::{GetInfoRequestMessage, SahyadridRequest, SahyadridResponse, rpc_client::RpcClient, sahyadrid_request},
 };
 use sahyadri_notify::{
     collector::{Collector, CollectorFrom},
@@ -452,7 +452,7 @@ struct ServerFeatures {
     pub handle_message_id: bool,
 }
 
-/// A struct to handle messages flowing to (requests) and from (responses) a protowire server.
+/// A struct to handle messages flowing to (requests) and from (responses) a sahyadri_wire server.
 /// Incoming responses are associated to pending requests based on their matching operation
 /// type and, for some operations like [`ClientApiOps::GetBlock`], on their properties.
 ///

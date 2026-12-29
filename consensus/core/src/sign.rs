@@ -54,28 +54,28 @@ impl Signed {
     }
 }
 
-/// Legacy UTXO signing has been removed; Sahyadri uses SARAS-256-W16 Flash Transactions.
+/// Legacy signing has been removed; Sahyadri uses SARAS-256-W16 Flash Transactions.
 pub fn sign(signable_tx: SignableTransaction, _seed: &[u8; 32]) -> SignableTransaction {
     signable_tx
 }
 
-/// Legacy UTXO signing has been removed; Sahyadri uses SARAS-256-W16 Flash Transactions.
+/// Legacy signing has been removed; Sahyadri uses SARAS-256-W16 Flash Transactions.
 pub fn sign_with_multiple(mutable_tx: SignableTransaction, _seeds: Vec<&[u8; 32]>) -> SignableTransaction {
     mutable_tx
 }
 
-/// Legacy UTXO signing has been removed; Sahyadri uses SARAS-256-W16 Flash Transactions.
+/// Legacy signing has been removed; Sahyadri uses SARAS-256-W16 Flash Transactions.
 #[allow(clippy::result_large_err)]
 pub fn sign_with_multiple_v2(mutable_tx: SignableTransaction, _seeds: &[&[u8; 32]]) -> Signed {
     Signed::Partially(mutable_tx)
 }
 
-/// Legacy UTXO signing has been removed; Sahyadri uses SARAS-256-W16 Flash Transactions.
+/// Legacy signing has been removed; Sahyadri uses SARAS-256-W16 Flash Transactions.
 pub fn sign_input(_tx: &impl VerifiableTransaction, _input_index: usize, _seed: &[u8; 32], _hash_type: SigHashType) -> Vec<u8> {
     Vec::new()
 }
 
-/// Legacy UTXO signature verification is disabled; Sahyadri uses SARAS-256-W16 Flash Transactions.
+/// Legacy signature verification is disabled; Sahyadri uses SARAS-256-W16 Flash Transactions.
 pub fn verify(_tx: &impl VerifiableTransaction) -> Result<(), Error> {
-    Err(Error::Message("Legacy UTXO signature verification is removed; use SARAS-256-W16 Flash Transactions".into()))
+    Err(Error::Message("Legacy signature verification is removed; use SARAS-256-W16 Flash Transactions".into()))
 }

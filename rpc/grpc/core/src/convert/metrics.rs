@@ -1,12 +1,12 @@
-use crate::protowire;
+use crate::sahyadri_wire;
 use crate::{from, try_from};
 use sahyadri_rpc_core::RpcError;
 
 // ----------------------------------------------------------------------------
-// rpc_core to protowire
+// rpc_core to sahyadri_wire
 // ----------------------------------------------------------------------------
 
-from!(item: &sahyadri_rpc_core::ConnectionsProfileData, protowire::ConnectionsProfileData, {
+from!(item: &sahyadri_rpc_core::ConnectionsProfileData, sahyadri_wire::ConnectionsProfileData, {
     Self {
         cpu_usage: item.cpu_usage as f64,
         memory_usage: item.memory_usage,
@@ -14,7 +14,7 @@ from!(item: &sahyadri_rpc_core::ConnectionsProfileData, protowire::ConnectionsPr
     }
 });
 
-from!(item: &sahyadri_rpc_core::ProcessMetrics, protowire::ProcessMetrics, {
+from!(item: &sahyadri_rpc_core::ProcessMetrics, sahyadri_wire::ProcessMetrics, {
     Self {
         resident_set_size: item.resident_set_size,
         virtual_memory_size: item.virtual_memory_size,
@@ -28,7 +28,7 @@ from!(item: &sahyadri_rpc_core::ProcessMetrics, protowire::ProcessMetrics, {
     }
 });
 
-from!(item: &sahyadri_rpc_core::ConnectionMetrics, protowire::ConnectionMetrics, {
+from!(item: &sahyadri_rpc_core::ConnectionMetrics, sahyadri_wire::ConnectionMetrics, {
     Self {
         borsh_live_connections: item.borsh_live_connections,
         borsh_connection_attempts: item.borsh_connection_attempts,
@@ -40,7 +40,7 @@ from!(item: &sahyadri_rpc_core::ConnectionMetrics, protowire::ConnectionMetrics,
     }
 });
 
-from!(item: &sahyadri_rpc_core::BandwidthMetrics, protowire::BandwidthMetrics, {
+from!(item: &sahyadri_rpc_core::BandwidthMetrics, sahyadri_wire::BandwidthMetrics, {
     Self {
         borsh_bytes_tx: item.borsh_bytes_tx,
         borsh_bytes_rx: item.borsh_bytes_rx,
@@ -53,7 +53,7 @@ from!(item: &sahyadri_rpc_core::BandwidthMetrics, protowire::BandwidthMetrics, {
     }
 });
 
-from!(item: &sahyadri_rpc_core::ConsensusMetrics, protowire::ConsensusMetrics, {
+from!(item: &sahyadri_rpc_core::ConsensusMetrics, sahyadri_wire::ConsensusMetrics, {
     Self {
         blocks_submitted: item.node_blocks_submitted_count,
         header_counts: item.node_headers_processed_count,
@@ -74,21 +74,21 @@ from!(item: &sahyadri_rpc_core::ConsensusMetrics, protowire::ConsensusMetrics, {
     }
 });
 
-from!(item: &sahyadri_rpc_core::StorageMetrics, protowire::StorageMetrics, {
+from!(item: &sahyadri_rpc_core::StorageMetrics, sahyadri_wire::StorageMetrics, {
     Self {
         storage_size_bytes: item.storage_size_bytes,
     }
 });
 
 // ----------------------------------------------------------------------------
-// protowire to rpc_core
+// sahyadri_wire to rpc_core
 // ----------------------------------------------------------------------------
 
-try_from!(item: &protowire::ConnectionsProfileData, sahyadri_rpc_core::ConnectionsProfileData, {
+try_from!(item: &sahyadri_wire::ConnectionsProfileData, sahyadri_rpc_core::ConnectionsProfileData, {
     Self { cpu_usage : item.cpu_usage as f32, memory_usage : item.memory_usage }
 });
 
-try_from!(item: &protowire::ProcessMetrics, sahyadri_rpc_core::ProcessMetrics, {
+try_from!(item: &sahyadri_wire::ProcessMetrics, sahyadri_rpc_core::ProcessMetrics, {
     Self {
         resident_set_size: item.resident_set_size,
         virtual_memory_size: item.virtual_memory_size,
@@ -102,7 +102,7 @@ try_from!(item: &protowire::ProcessMetrics, sahyadri_rpc_core::ProcessMetrics, {
     }
 });
 
-try_from!(item: &protowire::ConnectionMetrics, sahyadri_rpc_core::ConnectionMetrics, {
+try_from!(item: &sahyadri_wire::ConnectionMetrics, sahyadri_rpc_core::ConnectionMetrics, {
     Self {
         borsh_live_connections: item.borsh_live_connections,
         borsh_connection_attempts: item.borsh_connection_attempts,
@@ -114,7 +114,7 @@ try_from!(item: &protowire::ConnectionMetrics, sahyadri_rpc_core::ConnectionMetr
     }
 });
 
-try_from!(item: &protowire::BandwidthMetrics, sahyadri_rpc_core::BandwidthMetrics, {
+try_from!(item: &sahyadri_wire::BandwidthMetrics, sahyadri_rpc_core::BandwidthMetrics, {
     Self {
         borsh_bytes_tx: item.borsh_bytes_tx,
         borsh_bytes_rx: item.borsh_bytes_rx,
@@ -127,7 +127,7 @@ try_from!(item: &protowire::BandwidthMetrics, sahyadri_rpc_core::BandwidthMetric
     }
 });
 
-try_from!(item: &protowire::ConsensusMetrics, sahyadri_rpc_core::ConsensusMetrics, {
+try_from!(item: &sahyadri_wire::ConsensusMetrics, sahyadri_rpc_core::ConsensusMetrics, {
     Self {
         node_blocks_submitted_count: item.blocks_submitted,
         node_headers_processed_count: item.header_counts,
@@ -148,7 +148,7 @@ try_from!(item: &protowire::ConsensusMetrics, sahyadri_rpc_core::ConsensusMetric
     }
 });
 
-try_from!(item: &protowire::StorageMetrics, sahyadri_rpc_core::StorageMetrics, {
+try_from!(item: &sahyadri_wire::StorageMetrics, sahyadri_rpc_core::StorageMetrics, {
     Self {
         storage_size_bytes: item.storage_size_bytes,
     }

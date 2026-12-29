@@ -224,7 +224,7 @@ impl RebalancingWeightedTransactionSelector {
         let is_did = transaction.tx.payload.len() >= 4
             && matches!(&transaction.tx.payload[..4], b"DCRT" | b"DUPD" | b"DDEC");
         if is_did {
-            // Free DID ops get a finite positive weight equivalent to 1 sompi/gram.
+            // Free DID ops get a finite positive weight equivalent to 1 kana/gram.
             return 1.0 / mass_limit;
         }
         let mass = transaction.calculated_mass.max(1) as f64;

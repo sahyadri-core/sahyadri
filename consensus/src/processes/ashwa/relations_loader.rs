@@ -4,7 +4,7 @@
 //! an explicit anchor. Resource limits are enforced before constructing
 //! the immutable DagSnapshot.
 //!
-//! This module does not modify GHOSTDAG state or consensus storage.
+//! This module does not modify legacy ordering state or consensus storage.
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 

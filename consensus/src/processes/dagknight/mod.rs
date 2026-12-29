@@ -1,6 +1,6 @@
 //! DAGKnight consensus primitives.
 //!
-//! This module is intentionally independent of GHOSTDAG.
+//! This module is intentionally independent of legacy ordering.
 //! It provides a deterministic DAG snapshot used by the
 //! subsequent DAGKnight ordering, rank and UMC algorithms.
 

@@ -1,6 +1,6 @@
 use sahyadri_notify::{scope::Scope, subscription::Command};
 
-use crate::protowire::{
+use crate::sahyadri_wire::{
     NotifyBlockAddedRequestMessage, NotifyFinalityConflictRequestMessage, NotifyNewBlockTemplateRequestMessage,
     NotifyPruningPointRegistryUnitSetOverrideRequestMessage, NotifyRegistryChangedRequestMessage,
     NotifySinkBlueScoreChangedRequestMessage, NotifyVirtualChainChangedRequestMessage, NotifyVirtualDaaScoreChangedRequestMessage,
@@ -70,7 +70,7 @@ impl sahyadrid_request::Payload {
     }
 
     pub fn is_subscription(&self) -> bool {
-        use crate::protowire::sahyadrid_request::Payload;
+        use crate::sahyadri_wire::sahyadrid_request::Payload;
         matches!(
             self,
             Payload::NotifyBlockAddedRequest(_)
@@ -99,7 +99,7 @@ impl SahyadridResponse {
 #[allow(clippy::match_like_matches_macro)]
 impl sahyadrid_response::Payload {
     pub fn is_notification(&self) -> bool {
-        use crate::protowire::sahyadrid_response::Payload;
+        use crate::sahyadri_wire::sahyadrid_response::Payload;
         match self {
             Payload::BlockAddedNotification(_) => true,
             Payload::VirtualChainChangedNotification(_) => true,

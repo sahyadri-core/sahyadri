@@ -1,24 +1,24 @@
-//! Conversions of protowire messages from and to rpc core counterparts.
+//! Conversions of sahyadri_wire messages from and to rpc core counterparts.
 //!
-//! Response payloads in protowire do always contain an error field and generally a set of
+//! Response payloads in sahyadri_wire do always contain an error field and generally a set of
 //! fields providing the requested data.
 //!
 //! Responses in rpc core are expressed as `RpcResult<XxxResponse>`, where `Xxx` is the called
 //! RPC method.
 //!
-//! The general conversion convention from protowire to rpc core is to consider the error
+//! The general conversion convention from sahyadri_wire to rpc core is to consider the error
 //! field first and, if present, to return a matching Err(RpcError). If absent, try to
 //! convert the set of data fields into a matching XxxResponse rpc core response and, on
 //! success, return Ok(XxxResponse), otherwise return a conversion error.
 //!
-//! Conversely, the general conversion convention from rpc core to protowire, depending on
+//! Conversely, the general conversion convention from rpc core to sahyadri_wire, depending on
 //! a provided RpcResult is to either convert the Ok(XxxResponse) into the matching set
 //! of data fields and provide no error or provide no data fields but an error field in case
 //! of Err(RpcError).
 //!
 //! The SubmitBlockResponse is a notable exception to this general rule.
 
-use crate::protowire::{self, submit_block_response_message::RejectReason};
+use crate::sahyadri_wire::{self, submit_block_response_message::RejectReason};
 use sahyadri_addresses::Address;
 use sahyadri_consensus_core::{Hash, network::NetworkId};
 use sahyadri_core::debug;
@@ -52,7 +52,7 @@ macro_rules! from {
     (RpcResult<&$from_type:ty>, $to_type:ty) => {
         impl From<RpcResult<&$from_type>> for $to_type {
             fn from(item: RpcResult<&$from_type>) -> Self {
-                Self { error: item.map_err(protowire::RpcError::from).err() }
+                Self { error: item.map_err(sahyadri_wire::RpcError::from).err() }
             }
         }
     };
@@ -129,7 +129,7 @@ macro_rules! try_from {
 }
 
 // ----------------------------------------------------------------------------
-// rpc_core to protowire
+// rpc_core to sahyadri_wire
 // ----------------------------------------------------------------------------
 
 from!(item: &sahyadri_rpc_core::SubmitBlockReport, RejectReason, {
@@ -137,53 +137,53 @@ from!(item: &sahyadri_rpc_core::SubmitBlockReport, RejectReason, {
         sahyadri_rpc_core::SubmitBlockReport::Success => RejectReason::None,
         sahyadri_rpc_core::SubmitBlockReport::Reject(sahyadri_rpc_core::SubmitBlockRejectReason::BlockInvalid) => RejectReason::BlockInvalid,
         sahyadri_rpc_core::SubmitBlockReport::Reject(sahyadri_rpc_core::SubmitBlockRejectReason::IsInIBD) => RejectReason::IsInIbd,
-        // The conversion of RouteIsFull falls back to None since there exist no such variant in the original protowire version
+        // The conversion of RouteIsFull falls back to None since there exist no such variant in the original sahyadri_wire version
         // and we do not want to break backwards compatibility
         sahyadri_rpc_core::SubmitBlockReport::Reject(sahyadri_rpc_core::SubmitBlockRejectReason::RouteIsFull) => RejectReason::None,
     }
 });
 
-from!(item: &sahyadri_rpc_core::SubmitBlockRequest, protowire::SubmitBlockRequestMessage, {
+from!(item: &sahyadri_rpc_core::SubmitBlockRequest, sahyadri_wire::SubmitBlockRequestMessage, {
     Self { block: Some((&item.block).into()), allow_non_daa_blocks: item.allow_non_daa_blocks }
 });
 // This conversion breaks the general conversion convention (see file header) since the message may
 // contain both a non default reject_reason and a matching error message. In the RouteIsFull case
-// reject_reason is None (because this reason has no variant in protowire) but a specific error
+// reject_reason is None (because this reason has no variant in sahyadri_wire) but a specific error
 // message is provided.
-from!(item: RpcResult<&sahyadri_rpc_core::SubmitBlockResponse>, protowire::SubmitBlockResponseMessage, {
-    let error: Option<protowire::RpcError> = match item.report {
+from!(item: RpcResult<&sahyadri_rpc_core::SubmitBlockResponse>, sahyadri_wire::SubmitBlockResponseMessage, {
+    let error: Option<sahyadri_wire::RpcError> = match item.report {
         sahyadri_rpc_core::SubmitBlockReport::Success => None,
         sahyadri_rpc_core::SubmitBlockReport::Reject(reason) => Some(RpcError::SubmitBlockError(reason).into())
     };
     Self { reject_reason: RejectReason::from(&item.report) as i32, error }
 });
 
-from!(item: &sahyadri_rpc_core::GetBlockTemplateRequest, protowire::GetBlockTemplateRequestMessage, {
+from!(item: &sahyadri_rpc_core::GetBlockTemplateRequest, sahyadri_wire::GetBlockTemplateRequestMessage, {
     Self {
         pay_address: (&item.pay_address).into(),
         extra_data: String::from_utf8(item.extra_data.clone()).expect("extra data has to be valid UTF-8"),
     }
 });
-from!(item: RpcResult<&sahyadri_rpc_core::GetBlockTemplateResponse>, protowire::GetBlockTemplateResponseMessage, {
+from!(item: RpcResult<&sahyadri_rpc_core::GetBlockTemplateResponse>, sahyadri_wire::GetBlockTemplateResponseMessage, {
     Self { block: Some((&item.block).into()), is_synced: item.is_synced, error: None }
 });
 
-from!(item: &sahyadri_rpc_core::GetBlockRequest, protowire::GetBlockRequestMessage, {
+from!(item: &sahyadri_rpc_core::GetBlockRequest, sahyadri_wire::GetBlockRequestMessage, {
     Self { hash: item.hash.to_string(), include_transactions: item.include_transactions }
 });
-from!(item: &sahyadri_rpc_core::GetBlockProofRequest, protowire::GetBlockProofRequestMessage, {
+from!(item: &sahyadri_rpc_core::GetBlockProofRequest, sahyadri_wire::GetBlockProofRequestMessage, {
     Self {
         block_hash: item.block_hash.to_string(),
     }
 });
 
-try_from!(item: &protowire::GetBlockProofRequestMessage, sahyadri_rpc_core::GetBlockProofRequest, {
+try_from!(item: &sahyadri_wire::GetBlockProofRequestMessage, sahyadri_rpc_core::GetBlockProofRequest, {
     Self {
         block_hash: item.block_hash.parse()?,
     }
 });
 
-from!(item: RpcResult<&sahyadri_rpc_core::GetBlockProofResponse>, protowire::GetBlockProofResponseMessage, {
+from!(item: RpcResult<&sahyadri_rpc_core::GetBlockProofResponse>, sahyadri_wire::GetBlockProofResponseMessage, {
     Self {
         block_hash: item.block_hash.to_string(),
         blue_score: item.blue_score.unwrap_or(0),
@@ -194,7 +194,7 @@ from!(item: RpcResult<&sahyadri_rpc_core::GetBlockProofResponse>, protowire::Get
     }
 });
 
-try_from!(item: &protowire::GetBlockProofResponseMessage, sahyadri_rpc_core::GetBlockProofResponse, {
+try_from!(item: &sahyadri_wire::GetBlockProofResponseMessage, sahyadri_rpc_core::GetBlockProofResponse, {
     Self {
         block_hash: item.block_hash.parse()?,
         blue_score: if item.has_proof { Some(item.blue_score) } else { None },
@@ -202,17 +202,17 @@ try_from!(item: &protowire::GetBlockProofResponseMessage, sahyadri_rpc_core::Get
         proof_bytes: if item.has_proof { Some(item.proof_bytes.clone()) } else { None },
     }
 });
-from!(item: RpcResult<&sahyadri_rpc_core::GetBlockResponse>, protowire::GetBlockResponseMessage, {
+from!(item: RpcResult<&sahyadri_rpc_core::GetBlockResponse>, sahyadri_wire::GetBlockResponseMessage, {
     Self { block: Some((&item.block).into()), error: None }
 });
 
-from!(item: &sahyadri_rpc_core::NotifyBlockAddedRequest, protowire::NotifyBlockAddedRequestMessage, {
+from!(item: &sahyadri_rpc_core::NotifyBlockAddedRequest, sahyadri_wire::NotifyBlockAddedRequestMessage, {
     Self { command: item.command.into() }
 });
-from!(RpcResult<&sahyadri_rpc_core::NotifyBlockAddedResponse>, protowire::NotifyBlockAddedResponseMessage);
+from!(RpcResult<&sahyadri_rpc_core::NotifyBlockAddedResponse>, sahyadri_wire::NotifyBlockAddedResponseMessage);
 
-from!(&sahyadri_rpc_core::GetInfoRequest, protowire::GetInfoRequestMessage);
-from!(item: RpcResult<&sahyadri_rpc_core::GetInfoResponse>, protowire::GetInfoResponseMessage, {
+from!(&sahyadri_rpc_core::GetInfoRequest, sahyadri_wire::GetInfoRequestMessage);
+from!(item: RpcResult<&sahyadri_rpc_core::GetInfoResponse>, sahyadri_wire::GetInfoResponseMessage, {
     Self {
         p2p_id: item.p2p_id.clone(),
         mempool_size: item.mempool_size,
@@ -225,20 +225,20 @@ from!(item: RpcResult<&sahyadri_rpc_core::GetInfoResponse>, protowire::GetInfoRe
     }
 });
 
-from!(item: &sahyadri_rpc_core::NotifyNewBlockTemplateRequest, protowire::NotifyNewBlockTemplateRequestMessage, {
+from!(item: &sahyadri_rpc_core::NotifyNewBlockTemplateRequest, sahyadri_wire::NotifyNewBlockTemplateRequestMessage, {
     Self { command: item.command.into() }
 });
-from!(RpcResult<&sahyadri_rpc_core::NotifyNewBlockTemplateResponse>, protowire::NotifyNewBlockTemplateResponseMessage);
+from!(RpcResult<&sahyadri_rpc_core::NotifyNewBlockTemplateResponse>, sahyadri_wire::NotifyNewBlockTemplateResponseMessage);
 
 // ~~~
 
-from!(&sahyadri_rpc_core::GetCurrentNetworkRequest, protowire::GetCurrentNetworkRequestMessage);
-from!(item: RpcResult<&sahyadri_rpc_core::GetCurrentNetworkResponse>, protowire::GetCurrentNetworkResponseMessage, {
+from!(&sahyadri_rpc_core::GetCurrentNetworkRequest, sahyadri_wire::GetCurrentNetworkRequestMessage);
+from!(item: RpcResult<&sahyadri_rpc_core::GetCurrentNetworkResponse>, sahyadri_wire::GetCurrentNetworkResponseMessage, {
     Self { current_network: item.network.to_string(), error: None }
 });
 
-from!(&sahyadri_rpc_core::GetPeerAddressesRequest, protowire::GetPeerAddressesRequestMessage);
-from!(item: RpcResult<&sahyadri_rpc_core::GetPeerAddressesResponse>, protowire::GetPeerAddressesResponseMessage, {
+from!(&sahyadri_rpc_core::GetPeerAddressesRequest, sahyadri_wire::GetPeerAddressesRequestMessage);
+from!(item: RpcResult<&sahyadri_rpc_core::GetPeerAddressesResponse>, sahyadri_wire::GetPeerAddressesResponseMessage, {
     Self {
         addresses: item.known_addresses.iter().map(|x| x.into()).collect(),
         banned_addresses: item.banned_addresses.iter().map(|x| x.into()).collect(),
@@ -246,63 +246,63 @@ from!(item: RpcResult<&sahyadri_rpc_core::GetPeerAddressesResponse>, protowire::
     }
 });
 
-from!(&sahyadri_rpc_core::GetSinkRequest, protowire::GetSinkRequestMessage);
-from!(item: RpcResult<&sahyadri_rpc_core::GetSinkResponse>, protowire::GetSinkResponseMessage, {
+from!(&sahyadri_rpc_core::GetSinkRequest, sahyadri_wire::GetSinkRequestMessage);
+from!(item: RpcResult<&sahyadri_rpc_core::GetSinkResponse>, sahyadri_wire::GetSinkResponseMessage, {
     Self { sink: item.sink.to_string(), error: None }
 });
 
-from!(item: &sahyadri_rpc_core::GetMempoolEntryRequest, protowire::GetMempoolEntryRequestMessage, {
+from!(item: &sahyadri_rpc_core::GetMempoolEntryRequest, sahyadri_wire::GetMempoolEntryRequestMessage, {
     Self {
         tx_id: item.transaction_id.to_string(),
         include_orphan_pool: item.include_orphan_pool,
         filter_transaction_pool: item.filter_transaction_pool,
     }
 });
-from!(item: RpcResult<&sahyadri_rpc_core::GetMempoolEntryResponse>, protowire::GetMempoolEntryResponseMessage, {
+from!(item: RpcResult<&sahyadri_rpc_core::GetMempoolEntryResponse>, sahyadri_wire::GetMempoolEntryResponseMessage, {
     Self { entry: Some((&item.mempool_entry).into()), error: None }
 });
 
-from!(item: &sahyadri_rpc_core::GetMempoolEntriesRequest, protowire::GetMempoolEntriesRequestMessage, {
+from!(item: &sahyadri_rpc_core::GetMempoolEntriesRequest, sahyadri_wire::GetMempoolEntriesRequestMessage, {
     Self { include_orphan_pool: item.include_orphan_pool, filter_transaction_pool: item.filter_transaction_pool }
 });
-from!(item: RpcResult<&sahyadri_rpc_core::GetMempoolEntriesResponse>, protowire::GetMempoolEntriesResponseMessage, {
+from!(item: RpcResult<&sahyadri_rpc_core::GetMempoolEntriesResponse>, sahyadri_wire::GetMempoolEntriesResponseMessage, {
     Self { entries: item.mempool_entries.iter().map(|x| x.into()).collect(), error: None }
 });
 
-from!(&sahyadri_rpc_core::GetConnectedPeerInfoRequest, protowire::GetConnectedPeerInfoRequestMessage);
-from!(item: RpcResult<&sahyadri_rpc_core::GetConnectedPeerInfoResponse>, protowire::GetConnectedPeerInfoResponseMessage, {
+from!(&sahyadri_rpc_core::GetConnectedPeerInfoRequest, sahyadri_wire::GetConnectedPeerInfoRequestMessage);
+from!(item: RpcResult<&sahyadri_rpc_core::GetConnectedPeerInfoResponse>, sahyadri_wire::GetConnectedPeerInfoResponseMessage, {
     Self { infos: item.peer_info.iter().map(|x| x.into()).collect(), error: None }
 });
 
-from!(item: &sahyadri_rpc_core::AddPeerRequest, protowire::AddPeerRequestMessage, {
+from!(item: &sahyadri_rpc_core::AddPeerRequest, sahyadri_wire::AddPeerRequestMessage, {
     Self { address: item.peer_address.to_string(), is_permanent: item.is_permanent }
 });
-from!(RpcResult<&sahyadri_rpc_core::AddPeerResponse>, protowire::AddPeerResponseMessage);
+from!(RpcResult<&sahyadri_rpc_core::AddPeerResponse>, sahyadri_wire::AddPeerResponseMessage);
 
-from!(item: &sahyadri_rpc_core::SubmitTransactionRequest, protowire::SubmitTransactionRequestMessage, {
+from!(item: &sahyadri_rpc_core::SubmitTransactionRequest, sahyadri_wire::SubmitTransactionRequestMessage, {
     Self { transaction: Some((&item.transaction).into()), allow_orphan: item.allow_orphan }
 });
-from!(item: RpcResult<&sahyadri_rpc_core::SubmitTransactionResponse>, protowire::SubmitTransactionResponseMessage, {
+from!(item: RpcResult<&sahyadri_rpc_core::SubmitTransactionResponse>, sahyadri_wire::SubmitTransactionResponseMessage, {
     Self { transaction_id: item.transaction_id.to_string(), error: None }
 });
 
-from!(item: &sahyadri_rpc_core::SubmitTransactionReplacementRequest, protowire::SubmitTransactionReplacementRequestMessage, {
+from!(item: &sahyadri_rpc_core::SubmitTransactionReplacementRequest, sahyadri_wire::SubmitTransactionReplacementRequestMessage, {
     Self { transaction: Some((&item.transaction).into()) }
 });
 
-from!(item: RpcResult<&sahyadri_rpc_core::SubmitTransactionReplacementResponse>, protowire::SubmitTransactionReplacementResponseMessage, {
+from!(item: RpcResult<&sahyadri_rpc_core::SubmitTransactionReplacementResponse>, sahyadri_wire::SubmitTransactionReplacementResponseMessage, {
     Self { transaction_id: item.transaction_id.to_string(), replaced_transaction: Some((&item.replaced_transaction).into()), error: None }
 });
-from!(item: &sahyadri_rpc_core::SubmitFlashTransactionRequest, protowire::SubmitFlashTransactionRequestMessage, {
+from!(item: &sahyadri_rpc_core::SubmitFlashTransactionRequest, sahyadri_wire::SubmitFlashTransactionRequestMessage, {
     Self { flash_hex: item.flash_hex.clone() }
 });
 
 
-from!(item: RpcResult<&sahyadri_rpc_core::SubmitFlashTransactionResponse>, protowire::SubmitFlashTransactionResponseMessage, {
+from!(item: RpcResult<&sahyadri_rpc_core::SubmitFlashTransactionResponse>, sahyadri_wire::SubmitFlashTransactionResponseMessage, {
     Self { transaction_id: item.transaction_id.clone(), error: None }
 });
 
-from!(item: &sahyadri_rpc_core::SubmitDidCreateRequest, protowire::SubmitDidCreateRequestMessage, {
+from!(item: &sahyadri_rpc_core::SubmitDidCreateRequest, sahyadri_wire::SubmitDidCreateRequestMessage, {
     Self {
         sender: item.sender.clone(),
         did: item.did.clone(),
@@ -316,11 +316,11 @@ from!(item: &sahyadri_rpc_core::SubmitDidCreateRequest, protowire::SubmitDidCrea
     }
 });
 
-from!(item: RpcResult<&sahyadri_rpc_core::SubmitDidCreateResponse>, protowire::SubmitDidCreateResponseMessage, {
+from!(item: RpcResult<&sahyadri_rpc_core::SubmitDidCreateResponse>, sahyadri_wire::SubmitDidCreateResponseMessage, {
     Self { transaction_id: item.transaction_id.clone(), error: None }
 });
 
-from!(item: &sahyadri_rpc_core::SubmitDidUpdateRequest, protowire::SubmitDidUpdateRequestMessage, {
+from!(item: &sahyadri_rpc_core::SubmitDidUpdateRequest, sahyadri_wire::SubmitDidUpdateRequestMessage, {
     Self {
         sender: item.sender.clone(),
         did: item.did.clone(),
@@ -335,11 +335,11 @@ from!(item: &sahyadri_rpc_core::SubmitDidUpdateRequest, protowire::SubmitDidUpda
     }
 });
 
-from!(item: RpcResult<&sahyadri_rpc_core::SubmitDidUpdateResponse>, protowire::SubmitDidUpdateResponseMessage, {
+from!(item: RpcResult<&sahyadri_rpc_core::SubmitDidUpdateResponse>, sahyadri_wire::SubmitDidUpdateResponseMessage, {
     Self { transaction_id: item.transaction_id.clone(), error: None }
 });
 
-from!(item: &sahyadri_rpc_core::SubmitDidDeactivateRequest, protowire::SubmitDidDeactivateRequestMessage, {
+from!(item: &sahyadri_rpc_core::SubmitDidDeactivateRequest, sahyadri_wire::SubmitDidDeactivateRequestMessage, {
     Self {
         sender: item.sender.clone(),
         did: item.did.clone(),
@@ -351,20 +351,20 @@ from!(item: &sahyadri_rpc_core::SubmitDidDeactivateRequest, protowire::SubmitDid
     }
 });
 
-from!(item: RpcResult<&sahyadri_rpc_core::SubmitDidDeactivateResponse>, protowire::SubmitDidDeactivateResponseMessage, {
+from!(item: RpcResult<&sahyadri_rpc_core::SubmitDidDeactivateResponse>, sahyadri_wire::SubmitDidDeactivateResponseMessage, {
     Self { transaction_id: item.transaction_id.clone(), error: None }
 });
-from!(item: &sahyadri_rpc_core::GetSubnetworkRequest, protowire::GetSubnetworkRequestMessage, {
+from!(item: &sahyadri_rpc_core::GetSubnetworkRequest, sahyadri_wire::GetSubnetworkRequestMessage, {
     Self { subnetwork_id: item.subnetwork_id.to_string() }
 });
-from!(item: RpcResult<&sahyadri_rpc_core::GetSubnetworkResponse>, protowire::GetSubnetworkResponseMessage, {
+from!(item: RpcResult<&sahyadri_rpc_core::GetSubnetworkResponse>, sahyadri_wire::GetSubnetworkResponseMessage, {
     Self { gas_limit: item.gas_limit, error: None }
 });
 
-from!(item: &sahyadri_rpc_core::GetVirtualChainFromBlockRequest, protowire::GetVirtualChainFromBlockRequestMessage, {
+from!(item: &sahyadri_rpc_core::GetVirtualChainFromBlockRequest, sahyadri_wire::GetVirtualChainFromBlockRequestMessage, {
     Self { start_hash: item.start_hash.to_string(), include_accepted_transaction_ids: item.include_accepted_transaction_ids, min_confirmation_count: item.min_confirmation_count }
 });
-from!(item: RpcResult<&sahyadri_rpc_core::GetVirtualChainFromBlockResponse>, protowire::GetVirtualChainFromBlockResponseMessage, {
+from!(item: RpcResult<&sahyadri_rpc_core::GetVirtualChainFromBlockResponse>, sahyadri_wire::GetVirtualChainFromBlockResponseMessage, {
     Self {
         removed_chain_block_hashes: item.removed_chain_block_hashes.iter().map(|x| x.to_string()).collect(),
         added_chain_block_hashes: item.added_chain_block_hashes.iter().map(|x| x.to_string()).collect(),
@@ -373,14 +373,14 @@ from!(item: RpcResult<&sahyadri_rpc_core::GetVirtualChainFromBlockResponse>, pro
     }
 });
 
-from!(item: &sahyadri_rpc_core::GetBlocksRequest, protowire::GetBlocksRequestMessage, {
+from!(item: &sahyadri_rpc_core::GetBlocksRequest, sahyadri_wire::GetBlocksRequestMessage, {
     Self {
         low_hash: item.low_hash.map_or(Default::default(), |x| x.to_string()),
         include_blocks: item.include_blocks,
         include_transactions: item.include_transactions,
     }
 });
-from!(item: RpcResult<&sahyadri_rpc_core::GetBlocksResponse>, protowire::GetBlocksResponseMessage, {
+from!(item: RpcResult<&sahyadri_rpc_core::GetBlocksResponse>, sahyadri_wire::GetBlocksResponseMessage, {
     Self {
         block_hashes: item.block_hashes.iter().map(|x| x.to_string()).collect::<Vec<_>>(),
         blocks: item.blocks.iter().map(|x| x.into()).collect::<Vec<_>>(),
@@ -388,13 +388,13 @@ from!(item: RpcResult<&sahyadri_rpc_core::GetBlocksResponse>, protowire::GetBloc
     }
 });
 
-from!(&sahyadri_rpc_core::GetBlockCountRequest, protowire::GetBlockCountRequestMessage);
-from!(item: RpcResult<&sahyadri_rpc_core::GetBlockCountResponse>, protowire::GetBlockCountResponseMessage, {
+from!(&sahyadri_rpc_core::GetBlockCountRequest, sahyadri_wire::GetBlockCountRequestMessage);
+from!(item: RpcResult<&sahyadri_rpc_core::GetBlockCountResponse>, sahyadri_wire::GetBlockCountResponseMessage, {
     Self { block_count: item.block_count, header_count: item.header_count, error: None }
 });
 
-from!(&sahyadri_rpc_core::GetSahyadriDagInfoRequest, protowire::GetSahyadriDagInfoRequestMessage);
-from!(item: RpcResult<&sahyadri_rpc_core::GetSahyadriDagInfoResponse>, protowire::GetSahyadriDagInfoResponseMessage, {
+from!(&sahyadri_rpc_core::GetSahyadriDagInfoRequest, sahyadri_wire::GetSahyadriDagInfoRequestMessage);
+from!(item: RpcResult<&sahyadri_rpc_core::GetSahyadriDagInfoResponse>, sahyadri_wire::GetSahyadriDagInfoResponseMessage, {
     Self {
         network_name: item.network.to_prefixed(),
         block_count: item.block_count,
@@ -410,40 +410,40 @@ from!(item: RpcResult<&sahyadri_rpc_core::GetSahyadriDagInfoResponse>, protowire
     }
 });
 
-from!(item: &sahyadri_rpc_core::ResolveFinalityConflictRequest, protowire::ResolveFinalityConflictRequestMessage, {
+from!(item: &sahyadri_rpc_core::ResolveFinalityConflictRequest, sahyadri_wire::ResolveFinalityConflictRequestMessage, {
     Self { finality_block_hash: item.finality_block_hash.to_string() }
 });
-from!(_item: RpcResult<&sahyadri_rpc_core::ResolveFinalityConflictResponse>, protowire::ResolveFinalityConflictResponseMessage, {
+from!(_item: RpcResult<&sahyadri_rpc_core::ResolveFinalityConflictResponse>, sahyadri_wire::ResolveFinalityConflictResponseMessage, {
     Self { error: None }
 });
 
-from!(&sahyadri_rpc_core::ShutdownRequest, protowire::ShutdownRequestMessage);
-from!(RpcResult<&sahyadri_rpc_core::ShutdownResponse>, protowire::ShutdownResponseMessage);
+from!(&sahyadri_rpc_core::ShutdownRequest, sahyadri_wire::ShutdownRequestMessage);
+from!(RpcResult<&sahyadri_rpc_core::ShutdownResponse>, sahyadri_wire::ShutdownResponseMessage);
 
-from!(item: &sahyadri_rpc_core::GetHeadersRequest, protowire::GetHeadersRequestMessage, {
+from!(item: &sahyadri_rpc_core::GetHeadersRequest, sahyadri_wire::GetHeadersRequestMessage, {
     Self { start_hash: item.start_hash.to_string(), limit: item.limit, is_ascending: item.is_ascending }
 });
-from!(item: RpcResult<&sahyadri_rpc_core::GetHeadersResponse>, protowire::GetHeadersResponseMessage, {
+from!(item: RpcResult<&sahyadri_rpc_core::GetHeadersResponse>, sahyadri_wire::GetHeadersResponseMessage, {
     Self { headers: item.headers.iter().map(|x| x.hash.to_string()).collect(), error: None }
 });
 
-from!(item: &sahyadri_rpc_core::GetRegistryByAddressesRequest, protowire::GetRegistryByAddressesRequestMessage, {
+from!(item: &sahyadri_rpc_core::GetRegistryByAddressesRequest, sahyadri_wire::GetRegistryByAddressesRequestMessage, {
     Self { addresses: item.addresses.iter().map(|x| x.into()).collect() }
 });
 
-from!(item: &sahyadri_rpc_core::GetAccountProofRequest, protowire::GetAccountProofRequestMessage, {
+from!(item: &sahyadri_rpc_core::GetAccountProofRequest, sahyadri_wire::GetAccountProofRequestMessage, {
     Self {
         address: item.address.to_string(),
         block_hash: item.block_hash.map(|h| h.to_string()),
     }
 });
-from!(item: RpcResult<&sahyadri_rpc_core::GetAccountProofResponse>, protowire::GetAccountProofResponseMessage, {
+from!(item: RpcResult<&sahyadri_rpc_core::GetAccountProofResponse>, sahyadri_wire::GetAccountProofResponseMessage, {
     Self {
         proof: Some((&item.proof).into()),
         error: None,
     }
 });
-from!(item: &sahyadri_rpc_core::RpcAccountProof, protowire::RpcAccountProof, {
+from!(item: &sahyadri_rpc_core::RpcAccountProof, sahyadri_wire::RpcAccountProof, {
     Self {
         block_hash: item.block_hash.clone(),
         account_root: item.account_root.clone(),
@@ -453,13 +453,13 @@ from!(item: &sahyadri_rpc_core::RpcAccountProof, protowire::RpcAccountProof, {
         state_hash: item.state_hash.clone(),
     }
 });
-from!(item: &sahyadri_rpc_core::RpcAccountProofPayload, protowire::RpcAccountProofPayload, {
+from!(item: &sahyadri_rpc_core::RpcAccountProofPayload, sahyadri_wire::RpcAccountProofPayload, {
     Self {
         siblings: item.siblings.clone(),
         terminal: Some((&item.terminal).into()),
     }
 });
-from!(item: &sahyadri_rpc_core::RpcAccountProofTerminal, protowire::RpcAccountProofTerminal, {
+from!(item: &sahyadri_rpc_core::RpcAccountProofTerminal, sahyadri_wire::RpcAccountProofTerminal, {
     match item {
         sahyadri_rpc_core::RpcAccountProofTerminal::Empty => Self {
             kind: "Empty".to_string(), key: None, value: None,
@@ -469,7 +469,7 @@ from!(item: &sahyadri_rpc_core::RpcAccountProofTerminal, protowire::RpcAccountPr
         },
     }
 });
-from!(item: &sahyadri_rpc_core::RpcAccountProofState, protowire::RpcAccountProofState, {
+from!(item: &sahyadri_rpc_core::RpcAccountProofState, sahyadri_wire::RpcAccountProofState, {
     Self {
         balance: item.balance,
         recent_flashes: item.recent_flashes.iter().map(|f| f.into()).collect(),
@@ -478,61 +478,61 @@ from!(item: &sahyadri_rpc_core::RpcAccountProofState, protowire::RpcAccountProof
         saras_used_bitmap: item.saras_used_bitmap,
     }
 });
-from!(item: &sahyadri_rpc_core::RpcAccountProofFlashEntry, protowire::RpcAccountProofFlashEntry, {
+from!(item: &sahyadri_rpc_core::RpcAccountProofFlashEntry, sahyadri_wire::RpcAccountProofFlashEntry, {
     Self {
         flash_id: item.flash_id.clone(),
         expiry_daa_score: item.expiry_daa_score,
     }
 });
-from!(item: RpcResult<&sahyadri_rpc_core::GetRegistryByAddressesResponse>, protowire::GetRegistryByAddressesResponseMessage, {
+from!(item: RpcResult<&sahyadri_rpc_core::GetRegistryByAddressesResponse>, sahyadri_wire::GetRegistryByAddressesResponseMessage, {
     debug!("GRPC, Creating GetRegistryByAddresses message with {} entries", item.entries.len());
     Self { entries: item.entries.iter().map(|x| x.into()).collect(), error: None }
 });
 
-from!(item: &sahyadri_rpc_core::GetBalanceByAddressRequest, protowire::GetBalanceByAddressRequestMessage, {
+from!(item: &sahyadri_rpc_core::GetBalanceByAddressRequest, sahyadri_wire::GetBalanceByAddressRequestMessage, {
     Self { address: (&item.address).into() }
 });
-from!(item: RpcResult<&sahyadri_rpc_core::GetBalanceByAddressResponse>, protowire::GetBalanceByAddressResponseMessage, {
+from!(item: RpcResult<&sahyadri_rpc_core::GetBalanceByAddressResponse>, sahyadri_wire::GetBalanceByAddressResponseMessage, {
     debug!("GRPC, Creating GetBalanceByAddress messages");
     Self { balance: item.balance, error: None }
 });
-from!(_item: &sahyadri_rpc_core::GetDaaScoreRequest, protowire::GetDaaScoreRequestMessage, {
+from!(_item: &sahyadri_rpc_core::GetDaaScoreRequest, sahyadri_wire::GetDaaScoreRequestMessage, {
     Self {}
 });
-from!(item: RpcResult<&sahyadri_rpc_core::GetDaaScoreResponse>, protowire::GetDaaScoreResponseMessage, {
+from!(item: RpcResult<&sahyadri_rpc_core::GetDaaScoreResponse>, sahyadri_wire::GetDaaScoreResponseMessage, {
     debug!("GRPC, Creating GetDaaScore messages");
     Self { daa_score: item.daa_score, error: None }
 });
 
-from!(item: &sahyadri_rpc_core::GetBalancesByAddressesRequest, protowire::GetBalancesByAddressesRequestMessage, {
+from!(item: &sahyadri_rpc_core::GetBalancesByAddressesRequest, sahyadri_wire::GetBalancesByAddressesRequestMessage, {
     Self { addresses: item.addresses.iter().map(|x| x.into()).collect() }
 });
-from!(item: RpcResult<&sahyadri_rpc_core::GetBalancesByAddressesResponse>, protowire::GetBalancesByAddressesResponseMessage, {
+from!(item: RpcResult<&sahyadri_rpc_core::GetBalancesByAddressesResponse>, sahyadri_wire::GetBalancesByAddressesResponseMessage, {
     debug!("GRPC, Creating GetRegistryByAddresses message with {} entries", item.entries.len());
     Self { entries: item.entries.iter().map(|x| x.into()).collect(), error: None }
 });
 
-from!(&sahyadri_rpc_core::GetSinkBlueScoreRequest, protowire::GetSinkBlueScoreRequestMessage);
-from!(item: RpcResult<&sahyadri_rpc_core::GetSinkBlueScoreResponse>, protowire::GetSinkBlueScoreResponseMessage, {
+from!(&sahyadri_rpc_core::GetSinkBlueScoreRequest, sahyadri_wire::GetSinkBlueScoreRequestMessage);
+from!(item: RpcResult<&sahyadri_rpc_core::GetSinkBlueScoreResponse>, sahyadri_wire::GetSinkBlueScoreResponseMessage, {
     Self { blue_score: item.blue_score, error: None }
 });
 
-from!(item: &sahyadri_rpc_core::BanRequest, protowire::BanRequestMessage, { Self { ip: item.ip.to_string() } });
-from!(_item: RpcResult<&sahyadri_rpc_core::BanResponse>, protowire::BanResponseMessage, { Self { error: None } });
+from!(item: &sahyadri_rpc_core::BanRequest, sahyadri_wire::BanRequestMessage, { Self { ip: item.ip.to_string() } });
+from!(_item: RpcResult<&sahyadri_rpc_core::BanResponse>, sahyadri_wire::BanResponseMessage, { Self { error: None } });
 
-from!(item: &sahyadri_rpc_core::UnbanRequest, protowire::UnbanRequestMessage, { Self { ip: item.ip.to_string() } });
-from!(_item: RpcResult<&sahyadri_rpc_core::UnbanResponse>, protowire::UnbanResponseMessage, { Self { error: None } });
+from!(item: &sahyadri_rpc_core::UnbanRequest, sahyadri_wire::UnbanRequestMessage, { Self { ip: item.ip.to_string() } });
+from!(_item: RpcResult<&sahyadri_rpc_core::UnbanResponse>, sahyadri_wire::UnbanResponseMessage, { Self { error: None } });
 
-from!(item: &sahyadri_rpc_core::EstimateNetworkHashesPerSecondRequest, protowire::EstimateNetworkHashesPerSecondRequestMessage, {
+from!(item: &sahyadri_rpc_core::EstimateNetworkHashesPerSecondRequest, sahyadri_wire::EstimateNetworkHashesPerSecondRequestMessage, {
     Self { window_size: item.window_size, start_hash: item.start_hash.map_or(Default::default(), |x| x.to_string()) }
 });
 from!(
     item: RpcResult<&sahyadri_rpc_core::EstimateNetworkHashesPerSecondResponse>,
-    protowire::EstimateNetworkHashesPerSecondResponseMessage,
+    sahyadri_wire::EstimateNetworkHashesPerSecondResponseMessage,
     { Self { network_hashes_per_second: item.network_hashes_per_second, error: None } }
 );
 
-from!(item: &sahyadri_rpc_core::GetMempoolEntriesByAddressesRequest, protowire::GetMempoolEntriesByAddressesRequestMessage, {
+from!(item: &sahyadri_rpc_core::GetMempoolEntriesByAddressesRequest, sahyadri_wire::GetMempoolEntriesByAddressesRequestMessage, {
     Self {
         addresses: item.addresses.iter().map(|x| x.into()).collect(),
         include_orphan_pool: item.include_orphan_pool,
@@ -541,36 +541,36 @@ from!(item: &sahyadri_rpc_core::GetMempoolEntriesByAddressesRequest, protowire::
 });
 from!(
     item: RpcResult<&sahyadri_rpc_core::GetMempoolEntriesByAddressesResponse>,
-    protowire::GetMempoolEntriesByAddressesResponseMessage,
+    sahyadri_wire::GetMempoolEntriesByAddressesResponseMessage,
     { Self { entries: item.entries.iter().map(|x| x.into()).collect(), error: None } }
 );
 
-from!(&sahyadri_rpc_core::GetCoinSupplyRequest, protowire::GetCoinSupplyRequestMessage);
-from!(item: RpcResult<&sahyadri_rpc_core::GetCoinSupplyResponse>, protowire::GetCoinSupplyResponseMessage, {
+from!(&sahyadri_rpc_core::GetCoinSupplyRequest, sahyadri_wire::GetCoinSupplyRequestMessage);
+from!(item: RpcResult<&sahyadri_rpc_core::GetCoinSupplyResponse>, sahyadri_wire::GetCoinSupplyResponseMessage, {
     Self { max_kana: item.max_kana, circulating_kana: item.circulating_kana, error: None }
 });
 
-from!(item: &sahyadri_rpc_core::GetDaaScoreTimestampEstimateRequest, protowire::GetDaaScoreTimestampEstimateRequestMessage, {
+from!(item: &sahyadri_rpc_core::GetDaaScoreTimestampEstimateRequest, sahyadri_wire::GetDaaScoreTimestampEstimateRequestMessage, {
     Self {
         daa_scores: item.daa_scores.clone()
     }
 });
-from!(item: RpcResult<&sahyadri_rpc_core::GetDaaScoreTimestampEstimateResponse>, protowire::GetDaaScoreTimestampEstimateResponseMessage, {
+from!(item: RpcResult<&sahyadri_rpc_core::GetDaaScoreTimestampEstimateResponse>, sahyadri_wire::GetDaaScoreTimestampEstimateResponseMessage, {
     Self { timestamps: item.timestamps.clone(), error: None }
 });
 
 // Fee estimate API
 
-from!(&sahyadri_rpc_core::GetFeeEstimateRequest, protowire::GetFeeEstimateRequestMessage);
-from!(item: RpcResult<&sahyadri_rpc_core::GetFeeEstimateResponse>, protowire::GetFeeEstimateResponseMessage, {
+from!(&sahyadri_rpc_core::GetFeeEstimateRequest, sahyadri_wire::GetFeeEstimateRequestMessage);
+from!(item: RpcResult<&sahyadri_rpc_core::GetFeeEstimateResponse>, sahyadri_wire::GetFeeEstimateResponseMessage, {
     Self { estimate: Some((&item.estimate).into()), error: None }
 });
-from!(item: &sahyadri_rpc_core::GetFeeEstimateExperimentalRequest, protowire::GetFeeEstimateExperimentalRequestMessage, {
+from!(item: &sahyadri_rpc_core::GetFeeEstimateExperimentalRequest, sahyadri_wire::GetFeeEstimateExperimentalRequestMessage, {
     Self {
         verbose: item.verbose
     }
 });
-from!(item: RpcResult<&sahyadri_rpc_core::GetFeeEstimateExperimentalResponse>, protowire::GetFeeEstimateExperimentalResponseMessage, {
+from!(item: RpcResult<&sahyadri_rpc_core::GetFeeEstimateExperimentalResponse>, sahyadri_wire::GetFeeEstimateExperimentalResponseMessage, {
     Self {
         estimate: Some((&item.estimate).into()),
         verbose: item.verbose.as_ref().map(|x| x.into()),
@@ -578,29 +578,29 @@ from!(item: RpcResult<&sahyadri_rpc_core::GetFeeEstimateExperimentalResponse>, p
     }
 });
 
-from!(item: &sahyadri_rpc_core::GetCurrentBlockColorRequest, protowire::GetCurrentBlockColorRequestMessage, {
+from!(item: &sahyadri_rpc_core::GetCurrentBlockColorRequest, sahyadri_wire::GetCurrentBlockColorRequestMessage, {
     Self {
         hash: item.hash.to_string()
     }
 });
-from!(item: RpcResult<&sahyadri_rpc_core::GetCurrentBlockColorResponse>, protowire::GetCurrentBlockColorResponseMessage, {
+from!(item: RpcResult<&sahyadri_rpc_core::GetCurrentBlockColorResponse>, sahyadri_wire::GetCurrentBlockColorResponseMessage, {
     Self { blue: item.blue, error: None }
 });
 
-from!(item: &sahyadri_rpc_core::GetRegistryUnitReturnAddressRequest, protowire::GetRegistryUnitReturnAddressRequestMessage, {
+from!(item: &sahyadri_rpc_core::GetRegistryUnitReturnAddressRequest, sahyadri_wire::GetRegistryUnitReturnAddressRequestMessage, {
     Self {
         txid: item.txid.to_string(),
         accepting_block_daa_score: item.accepting_block_daa_score
     }
 });
-from!(item: RpcResult<&sahyadri_rpc_core::GetRegistryUnitReturnAddressResponse>, protowire::GetRegistryUnitReturnAddressResponseMessage, {
+from!(item: RpcResult<&sahyadri_rpc_core::GetRegistryUnitReturnAddressResponse>, sahyadri_wire::GetRegistryUnitReturnAddressResponseMessage, {
     Self { return_address: item.return_address.address_to_string(), error: None }
 });
 
-from!(&sahyadri_rpc_core::PingRequest, protowire::PingRequestMessage);
-from!(RpcResult<&sahyadri_rpc_core::PingResponse>, protowire::PingResponseMessage);
+from!(&sahyadri_rpc_core::PingRequest, sahyadri_wire::PingRequestMessage);
+from!(RpcResult<&sahyadri_rpc_core::PingResponse>, sahyadri_wire::PingResponseMessage);
 
-from!(item: &sahyadri_rpc_core::GetMetricsRequest, protowire::GetMetricsRequestMessage, {
+from!(item: &sahyadri_rpc_core::GetMetricsRequest, sahyadri_wire::GetMetricsRequestMessage, {
     Self {
         process_metrics: item.process_metrics,
         connection_metrics: item.connection_metrics,
@@ -610,7 +610,7 @@ from!(item: &sahyadri_rpc_core::GetMetricsRequest, protowire::GetMetricsRequestM
         custom_metrics: item.custom_metrics,
     }
 });
-from!(item: RpcResult<&sahyadri_rpc_core::GetMetricsResponse>, protowire::GetMetricsResponseMessage, {
+from!(item: RpcResult<&sahyadri_rpc_core::GetMetricsResponse>, sahyadri_wire::GetMetricsResponseMessage, {
     Self {
         server_time: item.server_time,
         process_metrics: item.process_metrics.as_ref().map(|x| x.into()),
@@ -624,12 +624,12 @@ from!(item: RpcResult<&sahyadri_rpc_core::GetMetricsResponse>, protowire::GetMet
     }
 });
 
-from!(item: &sahyadri_rpc_core::GetConnectionsRequest, protowire::GetConnectionsRequestMessage, {
+from!(item: &sahyadri_rpc_core::GetConnectionsRequest, sahyadri_wire::GetConnectionsRequestMessage, {
     Self {
         include_profile_data : item.include_profile_data,
     }
 });
-from!(item: RpcResult<&sahyadri_rpc_core::GetConnectionsResponse>, protowire::GetConnectionsResponseMessage, {
+from!(item: RpcResult<&sahyadri_rpc_core::GetConnectionsResponse>, sahyadri_wire::GetConnectionsResponseMessage, {
     Self {
         clients: item.clients,
         peers: item.peers as u32,
@@ -638,8 +638,8 @@ from!(item: RpcResult<&sahyadri_rpc_core::GetConnectionsResponse>, protowire::Ge
     }
 });
 
-from!(&sahyadri_rpc_core::GetSystemInfoRequest, protowire::GetSystemInfoRequestMessage);
-from!(item: RpcResult<&sahyadri_rpc_core::GetSystemInfoResponse>, protowire::GetSystemInfoResponseMessage, {
+from!(&sahyadri_rpc_core::GetSystemInfoRequest, sahyadri_wire::GetSystemInfoRequestMessage);
+from!(item: RpcResult<&sahyadri_rpc_core::GetSystemInfoResponse>, sahyadri_wire::GetSystemInfoResponseMessage, {
     Self {
         version : item.version.clone(),
         system_id : item.system_id.as_ref().map(|system_id|system_id.to_hex()).unwrap_or_default(),
@@ -652,8 +652,8 @@ from!(item: RpcResult<&sahyadri_rpc_core::GetSystemInfoResponse>, protowire::Get
     }
 });
 
-from!(&sahyadri_rpc_core::GetServerInfoRequest, protowire::GetServerInfoRequestMessage);
-from!(item: RpcResult<&sahyadri_rpc_core::GetServerInfoResponse>, protowire::GetServerInfoResponseMessage, {
+from!(&sahyadri_rpc_core::GetServerInfoRequest, sahyadri_wire::GetServerInfoRequestMessage);
+from!(item: RpcResult<&sahyadri_rpc_core::GetServerInfoResponse>, sahyadri_wire::GetServerInfoResponseMessage, {
     Self {
         rpc_api_version: item.rpc_api_version as u32,
         rpc_api_revision: item.rpc_api_revision as u32,
@@ -666,15 +666,15 @@ from!(item: RpcResult<&sahyadri_rpc_core::GetServerInfoResponse>, protowire::Get
     }
 });
 
-from!(&sahyadri_rpc_core::GetSyncStatusRequest, protowire::GetSyncStatusRequestMessage);
-from!(item: RpcResult<&sahyadri_rpc_core::GetSyncStatusResponse>, protowire::GetSyncStatusResponseMessage, {
+from!(&sahyadri_rpc_core::GetSyncStatusRequest, sahyadri_wire::GetSyncStatusRequestMessage);
+from!(item: RpcResult<&sahyadri_rpc_core::GetSyncStatusResponse>, sahyadri_wire::GetSyncStatusResponseMessage, {
     Self {
         is_synced: item.is_synced,
         error: None,
     }
 });
 
-from!(item: &sahyadri_rpc_core::GetVirtualChainFromBlockV2Request, protowire::GetVirtualChainFromBlockV2RequestMessage, {
+from!(item: &sahyadri_rpc_core::GetVirtualChainFromBlockV2Request, sahyadri_wire::GetVirtualChainFromBlockV2RequestMessage, {
     Self {
         start_hash: item.start_hash.to_string(),
         data_verbosity_level: item.data_verbosity_level.map(|v| v as i32),
@@ -682,7 +682,7 @@ from!(item: &sahyadri_rpc_core::GetVirtualChainFromBlockV2Request, protowire::Ge
     }
 });
 
-from!(item: RpcResult<&sahyadri_rpc_core::GetVirtualChainFromBlockV2Response>, protowire::GetVirtualChainFromBlockV2ResponseMessage, {
+from!(item: RpcResult<&sahyadri_rpc_core::GetVirtualChainFromBlockV2Response>, sahyadri_wire::GetVirtualChainFromBlockV2ResponseMessage, {
     Self {
         removed_chain_block_hashes: item.removed_chain_block_hashes.iter().map(|x| x.to_string()).collect(),
         added_chain_block_hashes: item.added_chain_block_hashes.iter().map(|x| x.to_string()).collect(),
@@ -691,53 +691,53 @@ from!(item: RpcResult<&sahyadri_rpc_core::GetVirtualChainFromBlockV2Response>, p
     }
 });
 
-from!(item: &sahyadri_rpc_core::NotifyRegistryChangedRequest, protowire::NotifyRegistryChangedRequestMessage, {
+from!(item: &sahyadri_rpc_core::NotifyRegistryChangedRequest, sahyadri_wire::NotifyRegistryChangedRequestMessage, {
     Self { addresses: item.addresses.iter().map(|x| x.into()).collect(), command: item.command.into() }
 });
-from!(item: &sahyadri_rpc_core::NotifyRegistryChangedRequest, protowire::StopNotifyingRegistryChangedRequestMessage, {
+from!(item: &sahyadri_rpc_core::NotifyRegistryChangedRequest, sahyadri_wire::StopNotifyingRegistryChangedRequestMessage, {
     Self { addresses: item.addresses.iter().map(|x| x.into()).collect() }
 });
-from!(RpcResult<&sahyadri_rpc_core::NotifyRegistryChangedResponse>, protowire::NotifyRegistryChangedResponseMessage);
-from!(RpcResult<&sahyadri_rpc_core::NotifyRegistryChangedResponse>, protowire::StopNotifyingRegistryChangedResponseMessage);
+from!(RpcResult<&sahyadri_rpc_core::NotifyRegistryChangedResponse>, sahyadri_wire::NotifyRegistryChangedResponseMessage);
+from!(RpcResult<&sahyadri_rpc_core::NotifyRegistryChangedResponse>, sahyadri_wire::StopNotifyingRegistryChangedResponseMessage);
 
-from!(item: &sahyadri_rpc_core::NotifyPruningPointRegistryUnitSetOverrideRequest, protowire::NotifyPruningPointRegistryUnitSetOverrideRequestMessage, {
+from!(item: &sahyadri_rpc_core::NotifyPruningPointRegistryUnitSetOverrideRequest, sahyadri_wire::NotifyPruningPointRegistryUnitSetOverrideRequestMessage, {
     Self { command: item.command.into() }
 });
 from!(
     &sahyadri_rpc_core::NotifyPruningPointRegistryUnitSetOverrideRequest,
-    protowire::StopNotifyingPruningPointRegistryUnitSetOverrideRequestMessage
+    sahyadri_wire::StopNotifyingPruningPointRegistryUnitSetOverrideRequestMessage
 );
 from!(
     RpcResult<&sahyadri_rpc_core::NotifyPruningPointRegistryUnitSetOverrideResponse>,
-    protowire::NotifyPruningPointRegistryUnitSetOverrideResponseMessage
+    sahyadri_wire::NotifyPruningPointRegistryUnitSetOverrideResponseMessage
 );
 from!(
     RpcResult<&sahyadri_rpc_core::NotifyPruningPointRegistryUnitSetOverrideResponse>,
-    protowire::StopNotifyingPruningPointRegistryUnitSetOverrideResponseMessage
+    sahyadri_wire::StopNotifyingPruningPointRegistryUnitSetOverrideResponseMessage
 );
 
-from!(item: &sahyadri_rpc_core::NotifyFinalityConflictRequest, protowire::NotifyFinalityConflictRequestMessage, {
+from!(item: &sahyadri_rpc_core::NotifyFinalityConflictRequest, sahyadri_wire::NotifyFinalityConflictRequestMessage, {
     Self { command: item.command.into() }
 });
-from!(RpcResult<&sahyadri_rpc_core::NotifyFinalityConflictResponse>, protowire::NotifyFinalityConflictResponseMessage);
+from!(RpcResult<&sahyadri_rpc_core::NotifyFinalityConflictResponse>, sahyadri_wire::NotifyFinalityConflictResponseMessage);
 
-from!(item: &sahyadri_rpc_core::NotifyVirtualDaaScoreChangedRequest, protowire::NotifyVirtualDaaScoreChangedRequestMessage, {
+from!(item: &sahyadri_rpc_core::NotifyVirtualDaaScoreChangedRequest, sahyadri_wire::NotifyVirtualDaaScoreChangedRequestMessage, {
     Self { command: item.command.into() }
 });
-from!(RpcResult<&sahyadri_rpc_core::NotifyVirtualDaaScoreChangedResponse>, protowire::NotifyVirtualDaaScoreChangedResponseMessage);
+from!(RpcResult<&sahyadri_rpc_core::NotifyVirtualDaaScoreChangedResponse>, sahyadri_wire::NotifyVirtualDaaScoreChangedResponseMessage);
 
-from!(item: &sahyadri_rpc_core::NotifyVirtualChainChangedRequest, protowire::NotifyVirtualChainChangedRequestMessage, {
+from!(item: &sahyadri_rpc_core::NotifyVirtualChainChangedRequest, sahyadri_wire::NotifyVirtualChainChangedRequestMessage, {
     Self { include_accepted_transaction_ids: item.include_accepted_transaction_ids, command: item.command.into() }
 });
-from!(RpcResult<&sahyadri_rpc_core::NotifyVirtualChainChangedResponse>, protowire::NotifyVirtualChainChangedResponseMessage);
+from!(RpcResult<&sahyadri_rpc_core::NotifyVirtualChainChangedResponse>, sahyadri_wire::NotifyVirtualChainChangedResponseMessage);
 
-from!(item: &sahyadri_rpc_core::NotifySinkBlueScoreChangedRequest, protowire::NotifySinkBlueScoreChangedRequestMessage, {
+from!(item: &sahyadri_rpc_core::NotifySinkBlueScoreChangedRequest, sahyadri_wire::NotifySinkBlueScoreChangedRequestMessage, {
     Self { command: item.command.into() }
 });
-from!(RpcResult<&sahyadri_rpc_core::NotifySinkBlueScoreChangedResponse>, protowire::NotifySinkBlueScoreChangedResponseMessage);
+from!(RpcResult<&sahyadri_rpc_core::NotifySinkBlueScoreChangedResponse>, sahyadri_wire::NotifySinkBlueScoreChangedResponseMessage);
 
 // ----------------------------------------------------------------------------
-// protowire to rpc_core
+// sahyadri_wire to rpc_core
 // ----------------------------------------------------------------------------
 
 from!(item: RejectReason, sahyadri_rpc_core::SubmitBlockReport, {
@@ -748,7 +748,7 @@ from!(item: RejectReason, sahyadri_rpc_core::SubmitBlockReport, {
     }
 });
 
-try_from!(item: &protowire::SubmitBlockRequestMessage, sahyadri_rpc_core::SubmitBlockRequest, {
+try_from!(item: &sahyadri_wire::SubmitBlockRequestMessage, sahyadri_rpc_core::SubmitBlockRequest, {
     Self {
         block: item
             .block
@@ -758,13 +758,13 @@ try_from!(item: &protowire::SubmitBlockRequestMessage, sahyadri_rpc_core::Submit
         allow_non_daa_blocks: item.allow_non_daa_blocks,
     }
 });
-impl TryFrom<&protowire::SubmitBlockResponseMessage> for sahyadri_rpc_core::SubmitBlockResponse {
+impl TryFrom<&sahyadri_wire::SubmitBlockResponseMessage> for sahyadri_rpc_core::SubmitBlockResponse {
     type Error = RpcError;
     // This conversion breaks the general conversion convention (see file header) since the message may
     // contain both a non-None reject_reason and a matching error message. Things get even challenging
-    // in the RouteIsFull case where reject_reason is None (because this reason has no variant in protowire)
+    // in the RouteIsFull case where reject_reason is None (because this reason has no variant in sahyadri_wire)
     // but a specific error message is provided.
-    fn try_from(item: &protowire::SubmitBlockResponseMessage) -> RpcResult<Self> {
+    fn try_from(item: &sahyadri_wire::SubmitBlockResponseMessage) -> RpcResult<Self> {
         let report: SubmitBlockReport =
             RejectReason::try_from(item.reject_reason).map_err(|_| RpcError::PrimitiveToEnumConversionError)?.into();
         if let Some(ref err) = item.error {
@@ -784,10 +784,10 @@ impl TryFrom<&protowire::SubmitBlockResponseMessage> for sahyadri_rpc_core::Subm
     }
 }
 
-try_from!(item: &protowire::GetBlockTemplateRequestMessage, sahyadri_rpc_core::GetBlockTemplateRequest, {
+try_from!(item: &sahyadri_wire::GetBlockTemplateRequestMessage, sahyadri_rpc_core::GetBlockTemplateRequest, {
     Self { pay_address: item.pay_address.clone().try_into()?, extra_data: RpcExtraData::from_iter(item.extra_data.bytes()) }
 });
-try_from!(item: &protowire::GetBlockTemplateResponseMessage, RpcResult<sahyadri_rpc_core::GetBlockTemplateResponse>, {
+try_from!(item: &sahyadri_wire::GetBlockTemplateResponseMessage, RpcResult<sahyadri_rpc_core::GetBlockTemplateResponse>, {
     Self {
         block: item
             .block
@@ -798,10 +798,10 @@ try_from!(item: &protowire::GetBlockTemplateResponseMessage, RpcResult<sahyadri_
     }
 });
 
-try_from!(item: &protowire::GetBlockRequestMessage, sahyadri_rpc_core::GetBlockRequest, {
+try_from!(item: &sahyadri_wire::GetBlockRequestMessage, sahyadri_rpc_core::GetBlockRequest, {
     Self { hash: RpcHash::from_str(&item.hash)?, include_transactions: item.include_transactions }
 });
-try_from!(item: &protowire::GetBlockResponseMessage, RpcResult<sahyadri_rpc_core::GetBlockResponse>, {
+try_from!(item: &sahyadri_wire::GetBlockResponseMessage, RpcResult<sahyadri_rpc_core::GetBlockResponse>, {
     Self {
         block: item
             .block
@@ -811,13 +811,13 @@ try_from!(item: &protowire::GetBlockResponseMessage, RpcResult<sahyadri_rpc_core
     }
 });
 
-try_from!(item: &protowire::NotifyBlockAddedRequestMessage, sahyadri_rpc_core::NotifyBlockAddedRequest, {
+try_from!(item: &sahyadri_wire::NotifyBlockAddedRequestMessage, sahyadri_rpc_core::NotifyBlockAddedRequest, {
     Self { command: item.command.into() }
 });
-try_from!(&protowire::NotifyBlockAddedResponseMessage, RpcResult<sahyadri_rpc_core::NotifyBlockAddedResponse>);
+try_from!(&sahyadri_wire::NotifyBlockAddedResponseMessage, RpcResult<sahyadri_rpc_core::NotifyBlockAddedResponse>);
 
-try_from!(&protowire::GetInfoRequestMessage, sahyadri_rpc_core::GetInfoRequest);
-try_from!(item: &protowire::GetInfoResponseMessage, RpcResult<sahyadri_rpc_core::GetInfoResponse>, {
+try_from!(&sahyadri_wire::GetInfoRequestMessage, sahyadri_rpc_core::GetInfoRequest);
+try_from!(item: &sahyadri_wire::GetInfoResponseMessage, RpcResult<sahyadri_rpc_core::GetInfoResponse>, {
     Self {
         p2p_id: item.p2p_id.clone(),
         mempool_size: item.mempool_size,
@@ -829,42 +829,42 @@ try_from!(item: &protowire::GetInfoResponseMessage, RpcResult<sahyadri_rpc_core:
     }
 });
 
-try_from!(item: &protowire::NotifyNewBlockTemplateRequestMessage, sahyadri_rpc_core::NotifyNewBlockTemplateRequest, {
+try_from!(item: &sahyadri_wire::NotifyNewBlockTemplateRequestMessage, sahyadri_rpc_core::NotifyNewBlockTemplateRequest, {
     Self { command: item.command.into() }
 });
-try_from!(&protowire::NotifyNewBlockTemplateResponseMessage, RpcResult<sahyadri_rpc_core::NotifyNewBlockTemplateResponse>);
+try_from!(&sahyadri_wire::NotifyNewBlockTemplateResponseMessage, RpcResult<sahyadri_rpc_core::NotifyNewBlockTemplateResponse>);
 
 // ~~~
 
-try_from!(&protowire::GetCurrentNetworkRequestMessage, sahyadri_rpc_core::GetCurrentNetworkRequest);
-try_from!(item: &protowire::GetCurrentNetworkResponseMessage, RpcResult<sahyadri_rpc_core::GetCurrentNetworkResponse>, {
+try_from!(&sahyadri_wire::GetCurrentNetworkRequestMessage, sahyadri_rpc_core::GetCurrentNetworkRequest);
+try_from!(item: &sahyadri_wire::GetCurrentNetworkResponseMessage, RpcResult<sahyadri_rpc_core::GetCurrentNetworkResponse>, {
     // Note that current_network is first converted to lowercase because the golang implementation
     // returns a "human readable" version with a capital first letter while the rusty version
     // is fully lowercase.
     Self { network: RpcNetworkType::from_str(&item.current_network.to_lowercase())? }
 });
 
-try_from!(&protowire::GetPeerAddressesRequestMessage, sahyadri_rpc_core::GetPeerAddressesRequest);
-try_from!(item: &protowire::GetPeerAddressesResponseMessage, RpcResult<sahyadri_rpc_core::GetPeerAddressesResponse>, {
+try_from!(&sahyadri_wire::GetPeerAddressesRequestMessage, sahyadri_rpc_core::GetPeerAddressesRequest);
+try_from!(item: &sahyadri_wire::GetPeerAddressesResponseMessage, RpcResult<sahyadri_rpc_core::GetPeerAddressesResponse>, {
     Self {
         known_addresses: item.addresses.iter().map(RpcPeerAddress::try_from).collect::<Result<Vec<_>, _>>()?,
         banned_addresses: item.banned_addresses.iter().map(RpcIpAddress::try_from).collect::<Result<Vec<_>, _>>()?,
     }
 });
 
-try_from!(&protowire::GetSinkRequestMessage, sahyadri_rpc_core::GetSinkRequest);
-try_from!(item: &protowire::GetSinkResponseMessage, RpcResult<sahyadri_rpc_core::GetSinkResponse>, {
+try_from!(&sahyadri_wire::GetSinkRequestMessage, sahyadri_rpc_core::GetSinkRequest);
+try_from!(item: &sahyadri_wire::GetSinkResponseMessage, RpcResult<sahyadri_rpc_core::GetSinkResponse>, {
     Self { sink: RpcHash::from_str(&item.sink)? }
 });
 
-try_from!(item: &protowire::GetMempoolEntryRequestMessage, sahyadri_rpc_core::GetMempoolEntryRequest, {
+try_from!(item: &sahyadri_wire::GetMempoolEntryRequestMessage, sahyadri_rpc_core::GetMempoolEntryRequest, {
     Self {
         transaction_id: sahyadri_rpc_core::RpcTransactionId::from_str(&item.tx_id)?,
         include_orphan_pool: item.include_orphan_pool,
         filter_transaction_pool: item.filter_transaction_pool,
     }
 });
-try_from!(item: &protowire::GetMempoolEntryResponseMessage, RpcResult<sahyadri_rpc_core::GetMempoolEntryResponse>, {
+try_from!(item: &sahyadri_wire::GetMempoolEntryResponseMessage, RpcResult<sahyadri_rpc_core::GetMempoolEntryResponse>, {
     Self {
         mempool_entry: item
             .entry
@@ -874,24 +874,24 @@ try_from!(item: &protowire::GetMempoolEntryResponseMessage, RpcResult<sahyadri_r
     }
 });
 
-try_from!(item: &protowire::GetMempoolEntriesRequestMessage, sahyadri_rpc_core::GetMempoolEntriesRequest, {
+try_from!(item: &sahyadri_wire::GetMempoolEntriesRequestMessage, sahyadri_rpc_core::GetMempoolEntriesRequest, {
     Self { include_orphan_pool: item.include_orphan_pool, filter_transaction_pool: item.filter_transaction_pool }
 });
-try_from!(item: &protowire::GetMempoolEntriesResponseMessage, RpcResult<sahyadri_rpc_core::GetMempoolEntriesResponse>, {
+try_from!(item: &sahyadri_wire::GetMempoolEntriesResponseMessage, RpcResult<sahyadri_rpc_core::GetMempoolEntriesResponse>, {
     Self { mempool_entries: item.entries.iter().map(sahyadri_rpc_core::RpcMempoolEntry::try_from).collect::<Result<Vec<_>, _>>()? }
 });
 
-try_from!(&protowire::GetConnectedPeerInfoRequestMessage, sahyadri_rpc_core::GetConnectedPeerInfoRequest);
-try_from!(item: &protowire::GetConnectedPeerInfoResponseMessage, RpcResult<sahyadri_rpc_core::GetConnectedPeerInfoResponse>, {
+try_from!(&sahyadri_wire::GetConnectedPeerInfoRequestMessage, sahyadri_rpc_core::GetConnectedPeerInfoRequest);
+try_from!(item: &sahyadri_wire::GetConnectedPeerInfoResponseMessage, RpcResult<sahyadri_rpc_core::GetConnectedPeerInfoResponse>, {
     Self { peer_info: item.infos.iter().map(sahyadri_rpc_core::RpcPeerInfo::try_from).collect::<Result<Vec<_>, _>>()? }
 });
 
-try_from!(item: &protowire::AddPeerRequestMessage, sahyadri_rpc_core::AddPeerRequest, {
+try_from!(item: &sahyadri_wire::AddPeerRequestMessage, sahyadri_rpc_core::AddPeerRequest, {
     Self { peer_address: RpcContextualPeerAddress::from_str(&item.address)?, is_permanent: item.is_permanent }
 });
-try_from!(&protowire::AddPeerResponseMessage, RpcResult<sahyadri_rpc_core::AddPeerResponse>);
+try_from!(&sahyadri_wire::AddPeerResponseMessage, RpcResult<sahyadri_rpc_core::AddPeerResponse>);
 
-try_from!(item: &protowire::SubmitTransactionRequestMessage, sahyadri_rpc_core::SubmitTransactionRequest, {
+try_from!(item: &sahyadri_wire::SubmitTransactionRequestMessage, sahyadri_rpc_core::SubmitTransactionRequest, {
     Self {
         transaction: item
             .transaction
@@ -901,11 +901,11 @@ try_from!(item: &protowire::SubmitTransactionRequestMessage, sahyadri_rpc_core::
         allow_orphan: item.allow_orphan,
     }
 });
-try_from!(item: &protowire::SubmitTransactionResponseMessage, RpcResult<sahyadri_rpc_core::SubmitTransactionResponse>, {
+try_from!(item: &sahyadri_wire::SubmitTransactionResponseMessage, RpcResult<sahyadri_rpc_core::SubmitTransactionResponse>, {
     Self { transaction_id: RpcHash::from_str(&item.transaction_id)? }
 });
 
-try_from!(item: &protowire::SubmitTransactionReplacementRequestMessage, sahyadri_rpc_core::SubmitTransactionReplacementRequest, {
+try_from!(item: &sahyadri_wire::SubmitTransactionReplacementRequestMessage, sahyadri_rpc_core::SubmitTransactionReplacementRequest, {
     Self {
         transaction: item
             .transaction
@@ -914,7 +914,7 @@ try_from!(item: &protowire::SubmitTransactionReplacementRequestMessage, sahyadri
             .try_into()?,
     }
 });
-try_from!(item: &protowire::SubmitTransactionReplacementResponseMessage, RpcResult<sahyadri_rpc_core::SubmitTransactionReplacementResponse>, {
+try_from!(item: &sahyadri_wire::SubmitTransactionReplacementResponseMessage, RpcResult<sahyadri_rpc_core::SubmitTransactionReplacementResponse>, {
     Self {
         transaction_id: RpcHash::from_str(&item.transaction_id)?,
         replaced_transaction: item
@@ -924,16 +924,16 @@ try_from!(item: &protowire::SubmitTransactionReplacementResponseMessage, RpcResu
             .try_into()?,
     }
 });
-try_from!(item: &protowire::SubmitFlashTransactionRequestMessage, sahyadri_rpc_core::SubmitFlashTransactionRequest, {
+try_from!(item: &sahyadri_wire::SubmitFlashTransactionRequestMessage, sahyadri_rpc_core::SubmitFlashTransactionRequest, {
     Self { flash_hex: item.flash_hex.clone() }
 });
 
 
-try_from!(item: &protowire::SubmitFlashTransactionResponseMessage, RpcResult<sahyadri_rpc_core::SubmitFlashTransactionResponse>, {
+try_from!(item: &sahyadri_wire::SubmitFlashTransactionResponseMessage, RpcResult<sahyadri_rpc_core::SubmitFlashTransactionResponse>, {
     Self { transaction_id: item.transaction_id.clone(), error: None }
 });
 
-try_from!(item: &protowire::SubmitDidCreateRequestMessage, sahyadri_rpc_core::SubmitDidCreateRequest, {
+try_from!(item: &sahyadri_wire::SubmitDidCreateRequestMessage, sahyadri_rpc_core::SubmitDidCreateRequest, {
     Self {
         sender: item.sender.clone(),
         did: item.did.clone(),
@@ -947,11 +947,11 @@ try_from!(item: &protowire::SubmitDidCreateRequestMessage, sahyadri_rpc_core::Su
     }
 });
 
-try_from!(item: &protowire::SubmitDidCreateResponseMessage, RpcResult<sahyadri_rpc_core::SubmitDidCreateResponse>, {
+try_from!(item: &sahyadri_wire::SubmitDidCreateResponseMessage, RpcResult<sahyadri_rpc_core::SubmitDidCreateResponse>, {
     Self { transaction_id: item.transaction_id.clone(), error: None }
 });
 
-try_from!(item: &protowire::SubmitDidUpdateRequestMessage, sahyadri_rpc_core::SubmitDidUpdateRequest, {
+try_from!(item: &sahyadri_wire::SubmitDidUpdateRequestMessage, sahyadri_rpc_core::SubmitDidUpdateRequest, {
     Self {
         sender: item.sender.clone(),
         did: item.did.clone(),
@@ -966,11 +966,11 @@ try_from!(item: &protowire::SubmitDidUpdateRequestMessage, sahyadri_rpc_core::Su
     }
 });
 
-try_from!(item: &protowire::SubmitDidUpdateResponseMessage, RpcResult<sahyadri_rpc_core::SubmitDidUpdateResponse>, {
+try_from!(item: &sahyadri_wire::SubmitDidUpdateResponseMessage, RpcResult<sahyadri_rpc_core::SubmitDidUpdateResponse>, {
     Self { transaction_id: item.transaction_id.clone(), error: None }
 });
 
-try_from!(item: &protowire::SubmitDidDeactivateRequestMessage, sahyadri_rpc_core::SubmitDidDeactivateRequest, {
+try_from!(item: &sahyadri_wire::SubmitDidDeactivateRequestMessage, sahyadri_rpc_core::SubmitDidDeactivateRequest, {
     Self {
         sender: item.sender.clone(),
         did: item.did.clone(),
@@ -982,21 +982,21 @@ try_from!(item: &protowire::SubmitDidDeactivateRequestMessage, sahyadri_rpc_core
     }
 });
 
-try_from!(item: &protowire::SubmitDidDeactivateResponseMessage, RpcResult<sahyadri_rpc_core::SubmitDidDeactivateResponse>, {
+try_from!(item: &sahyadri_wire::SubmitDidDeactivateResponseMessage, RpcResult<sahyadri_rpc_core::SubmitDidDeactivateResponse>, {
     Self { transaction_id: item.transaction_id.clone(), error: None }
 });
 
-try_from!(item: &protowire::GetSubnetworkRequestMessage, sahyadri_rpc_core::GetSubnetworkRequest, {
+try_from!(item: &sahyadri_wire::GetSubnetworkRequestMessage, sahyadri_rpc_core::GetSubnetworkRequest, {
     Self { subnetwork_id: sahyadri_rpc_core::RpcSubnetworkId::from_str(&item.subnetwork_id)? }
 });
-try_from!(item: &protowire::GetSubnetworkResponseMessage, RpcResult<sahyadri_rpc_core::GetSubnetworkResponse>, {
+try_from!(item: &sahyadri_wire::GetSubnetworkResponseMessage, RpcResult<sahyadri_rpc_core::GetSubnetworkResponse>, {
     Self { gas_limit: item.gas_limit }
 });
 
-try_from!(item: &protowire::GetVirtualChainFromBlockRequestMessage, sahyadri_rpc_core::GetVirtualChainFromBlockRequest, {
+try_from!(item: &sahyadri_wire::GetVirtualChainFromBlockRequestMessage, sahyadri_rpc_core::GetVirtualChainFromBlockRequest, {
     Self { start_hash: RpcHash::from_str(&item.start_hash)?, include_accepted_transaction_ids: item.include_accepted_transaction_ids, min_confirmation_count: item.min_confirmation_count }
 });
-try_from!(item: &protowire::GetVirtualChainFromBlockResponseMessage, RpcResult<sahyadri_rpc_core::GetVirtualChainFromBlockResponse>, {
+try_from!(item: &sahyadri_wire::GetVirtualChainFromBlockResponseMessage, RpcResult<sahyadri_rpc_core::GetVirtualChainFromBlockResponse>, {
     Self {
         removed_chain_block_hashes: item
             .removed_chain_block_hashes
@@ -1008,14 +1008,14 @@ try_from!(item: &protowire::GetVirtualChainFromBlockResponseMessage, RpcResult<s
     }
 });
 
-try_from!(item: &protowire::GetVirtualChainFromBlockV2RequestMessage, sahyadri_rpc_core::GetVirtualChainFromBlockV2Request, {
+try_from!(item: &sahyadri_wire::GetVirtualChainFromBlockV2RequestMessage, sahyadri_rpc_core::GetVirtualChainFromBlockV2Request, {
     Self {
         start_hash: RpcHash::from_str(&item.start_hash)?,
         data_verbosity_level: item.data_verbosity_level.map(RpcDataVerbosityLevel::try_from).transpose()?,
         min_confirmation_count: item.min_confirmation_count
     }
 });
-try_from!(item: &protowire::GetVirtualChainFromBlockV2ResponseMessage, RpcResult<sahyadri_rpc_core::GetVirtualChainFromBlockV2Response>, {
+try_from!(item: &sahyadri_wire::GetVirtualChainFromBlockV2ResponseMessage, RpcResult<sahyadri_rpc_core::GetVirtualChainFromBlockV2Response>, {
     Self {
         removed_chain_block_hashes: Arc::new(item.removed_chain_block_hashes.iter().map(|x| RpcHash::from_str(x)).collect::<Result<Vec<_>, _>>()?),
         added_chain_block_hashes: Arc::new(item.added_chain_block_hashes.iter().map(|x| RpcHash::from_str(x)).collect::<Result<Vec<_>, _>>()?),
@@ -1023,27 +1023,27 @@ try_from!(item: &protowire::GetVirtualChainFromBlockV2ResponseMessage, RpcResult
     }
 });
 
-try_from!(item: &protowire::GetBlocksRequestMessage, sahyadri_rpc_core::GetBlocksRequest, {
+try_from!(item: &sahyadri_wire::GetBlocksRequestMessage, sahyadri_rpc_core::GetBlocksRequest, {
     Self {
         low_hash: if item.low_hash.is_empty() { None } else { Some(RpcHash::from_str(&item.low_hash)?) },
         include_blocks: item.include_blocks,
         include_transactions: item.include_transactions,
     }
 });
-try_from!(item: &protowire::GetBlocksResponseMessage, RpcResult<sahyadri_rpc_core::GetBlocksResponse>, {
+try_from!(item: &sahyadri_wire::GetBlocksResponseMessage, RpcResult<sahyadri_rpc_core::GetBlocksResponse>, {
     Self {
         block_hashes: item.block_hashes.iter().map(|x| RpcHash::from_str(x)).collect::<Result<Vec<_>, _>>()?,
         blocks: item.blocks.iter().map(|x| x.try_into()).collect::<Result<Vec<_>, _>>()?,
     }
 });
 
-try_from!(&protowire::GetBlockCountRequestMessage, sahyadri_rpc_core::GetBlockCountRequest);
-try_from!(item: &protowire::GetBlockCountResponseMessage, RpcResult<sahyadri_rpc_core::GetBlockCountResponse>, {
+try_from!(&sahyadri_wire::GetBlockCountRequestMessage, sahyadri_rpc_core::GetBlockCountRequest);
+try_from!(item: &sahyadri_wire::GetBlockCountResponseMessage, RpcResult<sahyadri_rpc_core::GetBlockCountResponse>, {
     Self { header_count: item.header_count, block_count: item.block_count }
 });
 
-try_from!(&protowire::GetSahyadriDagInfoRequestMessage, sahyadri_rpc_core::GetSahyadriDagInfoRequest);
-try_from!(item: &protowire::GetSahyadriDagInfoResponseMessage, RpcResult<sahyadri_rpc_core::GetSahyadriDagInfoResponse>, {
+try_from!(&sahyadri_wire::GetSahyadriDagInfoRequestMessage, sahyadri_rpc_core::GetSahyadriDagInfoRequest);
+try_from!(item: &sahyadri_wire::GetSahyadriDagInfoResponseMessage, RpcResult<sahyadri_rpc_core::GetSahyadriDagInfoResponse>, {
     Self {
         network: sahyadri_rpc_core::RpcNetworkId::from_prefixed(&item.network_name)?,
         block_count: item.block_count,
@@ -1058,37 +1058,37 @@ try_from!(item: &protowire::GetSahyadriDagInfoResponseMessage, RpcResult<sahyadr
     }
 });
 
-try_from!(item: &protowire::ResolveFinalityConflictRequestMessage, sahyadri_rpc_core::ResolveFinalityConflictRequest, {
+try_from!(item: &sahyadri_wire::ResolveFinalityConflictRequestMessage, sahyadri_rpc_core::ResolveFinalityConflictRequest, {
     Self { finality_block_hash: RpcHash::from_str(&item.finality_block_hash)? }
 });
-try_from!(&protowire::ResolveFinalityConflictResponseMessage, RpcResult<sahyadri_rpc_core::ResolveFinalityConflictResponse>);
+try_from!(&sahyadri_wire::ResolveFinalityConflictResponseMessage, RpcResult<sahyadri_rpc_core::ResolveFinalityConflictResponse>);
 
-try_from!(&protowire::ShutdownRequestMessage, sahyadri_rpc_core::ShutdownRequest);
-try_from!(&protowire::ShutdownResponseMessage, RpcResult<sahyadri_rpc_core::ShutdownResponse>);
+try_from!(&sahyadri_wire::ShutdownRequestMessage, sahyadri_rpc_core::ShutdownRequest);
+try_from!(&sahyadri_wire::ShutdownResponseMessage, RpcResult<sahyadri_rpc_core::ShutdownResponse>);
 
-try_from!(item: &protowire::GetHeadersRequestMessage, sahyadri_rpc_core::GetHeadersRequest, {
+try_from!(item: &sahyadri_wire::GetHeadersRequestMessage, sahyadri_rpc_core::GetHeadersRequest, {
     Self { start_hash: RpcHash::from_str(&item.start_hash)?, limit: item.limit, is_ascending: item.is_ascending }
 });
-try_from!(item: &protowire::GetHeadersResponseMessage, RpcResult<sahyadri_rpc_core::GetHeadersResponse>, {
+try_from!(item: &sahyadri_wire::GetHeadersResponseMessage, RpcResult<sahyadri_rpc_core::GetHeadersResponse>, {
     // TODO
     Self { headers: vec![] }
 });
 
-try_from!(item: &protowire::GetRegistryByAddressesRequestMessage, sahyadri_rpc_core::GetRegistryByAddressesRequest, {
+try_from!(item: &sahyadri_wire::GetRegistryByAddressesRequestMessage, sahyadri_rpc_core::GetRegistryByAddressesRequest, {
     Self { addresses: item.addresses.iter().map(|x| x.as_str().try_into()).collect::<Result<Vec<_>, _>>()? }
 });
-try_from!(item: &protowire::GetRegistryByAddressesResponseMessage, RpcResult<sahyadri_rpc_core::GetRegistryByAddressesResponse>, {
+try_from!(item: &sahyadri_wire::GetRegistryByAddressesResponseMessage, RpcResult<sahyadri_rpc_core::GetRegistryByAddressesResponse>, {
     Self { entries: item.entries.iter().map(|x| x.try_into()).collect::<Result<Vec<_>, _>>()? }
 });
 
-try_from!(item: &protowire::GetAccountProofRequestMessage, sahyadri_rpc_core::GetAccountProofRequest, {
+try_from!(item: &sahyadri_wire::GetAccountProofRequestMessage, sahyadri_rpc_core::GetAccountProofRequest, {
     Self {
         address: item.address.as_str().try_into()?,
         block_hash: item.block_hash.as_ref().map(|h| RpcHash::from_str(h)).transpose()?,
     }
 });
 
-try_from!(item: &protowire::GetAccountProofResponseMessage, RpcResult<sahyadri_rpc_core::GetAccountProofResponse>, {
+try_from!(item: &sahyadri_wire::GetAccountProofResponseMessage, RpcResult<sahyadri_rpc_core::GetAccountProofResponse>, {
     Self {
         proof: item.proof.as_ref()
             .ok_or(RpcError::MissingRpcFieldError("GetAccountProofResponse".to_string(), "proof".to_string()))?
@@ -1098,14 +1098,14 @@ try_from!(item: &protowire::GetAccountProofResponseMessage, RpcResult<sahyadri_r
 
 // ─── SyncWave conversions ───
 
-from!(item: &sahyadri_rpc_core::GetSyncWaveMetadataRequest, protowire::GetSyncWaveMetadataRequestMessage, {
+from!(item: &sahyadri_rpc_core::GetSyncWaveMetadataRequest, sahyadri_wire::GetSyncWaveMetadataRequestMessage, {
     Self { block_hash: item.block_hash.map(|h| h.to_string()) }
 });
-try_from!(item: &protowire::GetSyncWaveMetadataRequestMessage, sahyadri_rpc_core::GetSyncWaveMetadataRequest, {
+try_from!(item: &sahyadri_wire::GetSyncWaveMetadataRequestMessage, sahyadri_rpc_core::GetSyncWaveMetadataRequest, {
     Self { block_hash: item.block_hash.as_ref().map(|h| RpcHash::from_str(h)).transpose()? }
 });
 
-from!(item: &sahyadri_rpc_core::RpcSyncWaveMetadata, protowire::RpcSyncWaveMetadata, {
+from!(item: &sahyadri_rpc_core::RpcSyncWaveMetadata, sahyadri_wire::RpcSyncWaveMetadata, {
     Self {
         block_hash: item.block_hash.to_string(),
         block_height: item.block_height,
@@ -1118,7 +1118,7 @@ from!(item: &sahyadri_rpc_core::RpcSyncWaveMetadata, protowire::RpcSyncWaveMetad
         chain_proof_wire: item.chain_proof_wire.clone(),
     }
 });
-try_from!(item: &protowire::RpcSyncWaveMetadata, sahyadri_rpc_core::RpcSyncWaveMetadata, {
+try_from!(item: &sahyadri_wire::RpcSyncWaveMetadata, sahyadri_rpc_core::RpcSyncWaveMetadata, {
     Self {
         block_hash: RpcHash::from_str(&item.block_hash)?,
         block_height: item.block_height,
@@ -1132,13 +1132,13 @@ try_from!(item: &protowire::RpcSyncWaveMetadata, sahyadri_rpc_core::RpcSyncWaveM
     }
 });
 
-from!(item: RpcResult<&sahyadri_rpc_core::GetSyncWaveMetadataResponse>, protowire::GetSyncWaveMetadataResponseMessage, {
+from!(item: RpcResult<&sahyadri_rpc_core::GetSyncWaveMetadataResponse>, sahyadri_wire::GetSyncWaveMetadataResponseMessage, {
     Self {
         metadata: Some((&item.metadata).into()),
         error: None,
     }
 });
-try_from!(item: &protowire::GetSyncWaveMetadataResponseMessage, RpcResult<sahyadri_rpc_core::GetSyncWaveMetadataResponse>, {
+try_from!(item: &sahyadri_wire::GetSyncWaveMetadataResponseMessage, RpcResult<sahyadri_rpc_core::GetSyncWaveMetadataResponse>, {
     Self {
         metadata: item.metadata.as_ref()
             .ok_or(RpcError::MissingRpcFieldError("GetSyncWaveMetadataResponse".to_string(), "metadata".to_string()))?
@@ -1146,20 +1146,20 @@ try_from!(item: &protowire::GetSyncWaveMetadataResponseMessage, RpcResult<sahyad
     }
 });
 
-from!(item: &sahyadri_rpc_core::DownloadSyncWaveChunkRequest, protowire::DownloadSyncWaveChunkRequestMessage, {
+from!(item: &sahyadri_rpc_core::DownloadSyncWaveChunkRequest, sahyadri_wire::DownloadSyncWaveChunkRequestMessage, {
     Self {
         block_hash: item.block_hash.to_string(),
         chunk_index: item.chunk_index,
     }
 });
-try_from!(item: &protowire::DownloadSyncWaveChunkRequestMessage, sahyadri_rpc_core::DownloadSyncWaveChunkRequest, {
+try_from!(item: &sahyadri_wire::DownloadSyncWaveChunkRequestMessage, sahyadri_rpc_core::DownloadSyncWaveChunkRequest, {
     Self {
         block_hash: RpcHash::from_str(&item.block_hash)?,
         chunk_index: item.chunk_index,
     }
 });
 
-from!(item: RpcResult<&sahyadri_rpc_core::DownloadSyncWaveChunkResponse>, protowire::DownloadSyncWaveChunkResponseMessage, {
+from!(item: RpcResult<&sahyadri_rpc_core::DownloadSyncWaveChunkResponse>, sahyadri_wire::DownloadSyncWaveChunkResponseMessage, {
     Self {
         data: item.data.clone(),
         chunk_index: item.chunk_index,
@@ -1167,14 +1167,14 @@ from!(item: RpcResult<&sahyadri_rpc_core::DownloadSyncWaveChunkResponse>, protow
         error: None,
     }
 });
-try_from!(item: &protowire::DownloadSyncWaveChunkResponseMessage, RpcResult<sahyadri_rpc_core::DownloadSyncWaveChunkResponse>, {
+try_from!(item: &sahyadri_wire::DownloadSyncWaveChunkResponseMessage, RpcResult<sahyadri_rpc_core::DownloadSyncWaveChunkResponse>, {
     Self {
         data: item.data.clone(),
         chunk_index: item.chunk_index,
         total_chunks: item.total_chunks,
     }
 });
-try_from!(item: &protowire::RpcAccountProof, sahyadri_rpc_core::RpcAccountProof, {
+try_from!(item: &sahyadri_wire::RpcAccountProof, sahyadri_rpc_core::RpcAccountProof, {
     Self {
         block_hash: item.block_hash.clone(),
         account_root: item.account_root.clone(),
@@ -1186,7 +1186,7 @@ try_from!(item: &protowire::RpcAccountProof, sahyadri_rpc_core::RpcAccountProof,
         state_hash: item.state_hash.clone(),
     }
 });
-try_from!(item: &protowire::RpcAccountProofPayload, sahyadri_rpc_core::RpcAccountProofPayload, {
+try_from!(item: &sahyadri_wire::RpcAccountProofPayload, sahyadri_rpc_core::RpcAccountProofPayload, {
     Self {
         siblings: item.siblings.clone(),
         terminal: item.terminal.as_ref()
@@ -1194,7 +1194,7 @@ try_from!(item: &protowire::RpcAccountProofPayload, sahyadri_rpc_core::RpcAccoun
             .try_into()?,
     }
 });
-try_from!(item: &protowire::RpcAccountProofTerminal, sahyadri_rpc_core::RpcAccountProofTerminal, {
+try_from!(item: &sahyadri_wire::RpcAccountProofTerminal, sahyadri_rpc_core::RpcAccountProofTerminal, {
     match item.kind.as_str() {
         "Empty" => sahyadri_rpc_core::RpcAccountProofTerminal::Empty,
         "Leaf" => sahyadri_rpc_core::RpcAccountProofTerminal::Leaf {
@@ -1206,7 +1206,7 @@ try_from!(item: &protowire::RpcAccountProofTerminal, sahyadri_rpc_core::RpcAccou
         other => return Err(RpcError::General(format!("unknown terminal kind: {other}"))),
     }
 });
-try_from!(item: &protowire::RpcAccountProofState, sahyadri_rpc_core::RpcAccountProofState, {
+try_from!(item: &sahyadri_wire::RpcAccountProofState, sahyadri_rpc_core::RpcAccountProofState, {
     Self {
         balance: item.balance,
         recent_flashes: item.recent_flashes.iter().map(|f| f.try_into()).collect::<Result<Vec<_>, _>>()?,
@@ -1215,55 +1215,55 @@ try_from!(item: &protowire::RpcAccountProofState, sahyadri_rpc_core::RpcAccountP
         saras_used_bitmap: item.saras_used_bitmap,
     }
 });
-try_from!(item: &protowire::RpcAccountProofFlashEntry, sahyadri_rpc_core::RpcAccountProofFlashEntry, {
+try_from!(item: &sahyadri_wire::RpcAccountProofFlashEntry, sahyadri_rpc_core::RpcAccountProofFlashEntry, {
     Self {
         flash_id: item.flash_id.clone(),
         expiry_daa_score: item.expiry_daa_score,
     }
 });
-try_from!(item: &protowire::GetBalanceByAddressRequestMessage, sahyadri_rpc_core::GetBalanceByAddressRequest, {
+try_from!(item: &sahyadri_wire::GetBalanceByAddressRequestMessage, sahyadri_rpc_core::GetBalanceByAddressRequest, {
     Self { address: item.address.as_str().try_into()? }
 });
-try_from!(item: &protowire::GetBalanceByAddressResponseMessage, RpcResult<sahyadri_rpc_core::GetBalanceByAddressResponse>, {
+try_from!(item: &sahyadri_wire::GetBalanceByAddressResponseMessage, RpcResult<sahyadri_rpc_core::GetBalanceByAddressResponse>, {
     Self { balance: item.balance }
 });
-try_from!(_item: &protowire::GetDaaScoreRequestMessage, sahyadri_rpc_core::GetDaaScoreRequest, {
+try_from!(_item: &sahyadri_wire::GetDaaScoreRequestMessage, sahyadri_rpc_core::GetDaaScoreRequest, {
     Self {}
 });
-try_from!(item: &protowire::GetDaaScoreResponseMessage, RpcResult<sahyadri_rpc_core::GetDaaScoreResponse>, {
+try_from!(item: &sahyadri_wire::GetDaaScoreResponseMessage, RpcResult<sahyadri_rpc_core::GetDaaScoreResponse>, {
     Self { daa_score: item.daa_score }
 });
-try_from!(item: &protowire::GetBalancesByAddressesRequestMessage, sahyadri_rpc_core::GetBalancesByAddressesRequest, {
+try_from!(item: &sahyadri_wire::GetBalancesByAddressesRequestMessage, sahyadri_rpc_core::GetBalancesByAddressesRequest, {
     Self { addresses: item.addresses.iter().map(|x| x.as_str().try_into()).collect::<Result<Vec<_>, _>>()? }
 });
-try_from!(item: &protowire::GetBalancesByAddressesResponseMessage, RpcResult<sahyadri_rpc_core::GetBalancesByAddressesResponse>, {
+try_from!(item: &sahyadri_wire::GetBalancesByAddressesResponseMessage, RpcResult<sahyadri_rpc_core::GetBalancesByAddressesResponse>, {
     Self { entries: item.entries.iter().map(|x| x.try_into()).collect::<Result<Vec<_>, _>>()? }
 });
 
-try_from!(&protowire::GetSinkBlueScoreRequestMessage, sahyadri_rpc_core::GetSinkBlueScoreRequest);
-try_from!(item: &protowire::GetSinkBlueScoreResponseMessage, RpcResult<sahyadri_rpc_core::GetSinkBlueScoreResponse>, {
+try_from!(&sahyadri_wire::GetSinkBlueScoreRequestMessage, sahyadri_rpc_core::GetSinkBlueScoreRequest);
+try_from!(item: &sahyadri_wire::GetSinkBlueScoreResponseMessage, RpcResult<sahyadri_rpc_core::GetSinkBlueScoreResponse>, {
     Self { blue_score: item.blue_score }
 });
 
-try_from!(item: &protowire::BanRequestMessage, sahyadri_rpc_core::BanRequest, { Self { ip: RpcIpAddress::from_str(&item.ip)? } });
-try_from!(&protowire::BanResponseMessage, RpcResult<sahyadri_rpc_core::BanResponse>);
+try_from!(item: &sahyadri_wire::BanRequestMessage, sahyadri_rpc_core::BanRequest, { Self { ip: RpcIpAddress::from_str(&item.ip)? } });
+try_from!(&sahyadri_wire::BanResponseMessage, RpcResult<sahyadri_rpc_core::BanResponse>);
 
-try_from!(item: &protowire::UnbanRequestMessage, sahyadri_rpc_core::UnbanRequest, { Self { ip: RpcIpAddress::from_str(&item.ip)? } });
-try_from!(&protowire::UnbanResponseMessage, RpcResult<sahyadri_rpc_core::UnbanResponse>);
+try_from!(item: &sahyadri_wire::UnbanRequestMessage, sahyadri_rpc_core::UnbanRequest, { Self { ip: RpcIpAddress::from_str(&item.ip)? } });
+try_from!(&sahyadri_wire::UnbanResponseMessage, RpcResult<sahyadri_rpc_core::UnbanResponse>);
 
-try_from!(item: &protowire::EstimateNetworkHashesPerSecondRequestMessage, sahyadri_rpc_core::EstimateNetworkHashesPerSecondRequest, {
+try_from!(item: &sahyadri_wire::EstimateNetworkHashesPerSecondRequestMessage, sahyadri_rpc_core::EstimateNetworkHashesPerSecondRequest, {
     Self {
         window_size: item.window_size,
         start_hash: if item.start_hash.is_empty() { None } else { Some(RpcHash::from_str(&item.start_hash)?) },
     }
 });
 try_from!(
-    item: &protowire::EstimateNetworkHashesPerSecondResponseMessage,
+    item: &sahyadri_wire::EstimateNetworkHashesPerSecondResponseMessage,
     RpcResult<sahyadri_rpc_core::EstimateNetworkHashesPerSecondResponse>,
     { Self { network_hashes_per_second: item.network_hashes_per_second } }
 );
 
-try_from!(item: &protowire::GetMempoolEntriesByAddressesRequestMessage, sahyadri_rpc_core::GetMempoolEntriesByAddressesRequest, {
+try_from!(item: &sahyadri_wire::GetMempoolEntriesByAddressesRequestMessage, sahyadri_rpc_core::GetMempoolEntriesByAddressesRequest, {
     Self {
         addresses: item.addresses.iter().map(|x| x.as_str().try_into()).collect::<Result<Vec<_>, _>>()?,
         include_orphan_pool: item.include_orphan_pool,
@@ -1271,27 +1271,27 @@ try_from!(item: &protowire::GetMempoolEntriesByAddressesRequestMessage, sahyadri
     }
 });
 try_from!(
-    item: &protowire::GetMempoolEntriesByAddressesResponseMessage,
+    item: &sahyadri_wire::GetMempoolEntriesByAddressesResponseMessage,
     RpcResult<sahyadri_rpc_core::GetMempoolEntriesByAddressesResponse>,
     { Self { entries: item.entries.iter().map(|x| x.try_into()).collect::<Result<Vec<_>, _>>()? } }
 );
 
-try_from!(&protowire::GetCoinSupplyRequestMessage, sahyadri_rpc_core::GetCoinSupplyRequest);
-try_from!(item: &protowire::GetCoinSupplyResponseMessage, RpcResult<sahyadri_rpc_core::GetCoinSupplyResponse>, {
+try_from!(&sahyadri_wire::GetCoinSupplyRequestMessage, sahyadri_rpc_core::GetCoinSupplyRequest);
+try_from!(item: &sahyadri_wire::GetCoinSupplyResponseMessage, RpcResult<sahyadri_rpc_core::GetCoinSupplyResponse>, {
     Self { max_kana: item.max_kana, circulating_kana: item.circulating_kana }
 });
 
-try_from!(item: &protowire::GetDaaScoreTimestampEstimateRequestMessage, sahyadri_rpc_core::GetDaaScoreTimestampEstimateRequest , {
+try_from!(item: &sahyadri_wire::GetDaaScoreTimestampEstimateRequestMessage, sahyadri_rpc_core::GetDaaScoreTimestampEstimateRequest , {
     Self {
         daa_scores: item.daa_scores.clone()
     }
 });
-try_from!(item: &protowire::GetDaaScoreTimestampEstimateResponseMessage, RpcResult<sahyadri_rpc_core::GetDaaScoreTimestampEstimateResponse>, {
+try_from!(item: &sahyadri_wire::GetDaaScoreTimestampEstimateResponseMessage, RpcResult<sahyadri_rpc_core::GetDaaScoreTimestampEstimateResponse>, {
     Self { timestamps: item.timestamps.clone() }
 });
 
-try_from!(&protowire::GetFeeEstimateRequestMessage, sahyadri_rpc_core::GetFeeEstimateRequest);
-try_from!(item: &protowire::GetFeeEstimateResponseMessage, RpcResult<sahyadri_rpc_core::GetFeeEstimateResponse>, {
+try_from!(&sahyadri_wire::GetFeeEstimateRequestMessage, sahyadri_rpc_core::GetFeeEstimateRequest);
+try_from!(item: &sahyadri_wire::GetFeeEstimateResponseMessage, RpcResult<sahyadri_rpc_core::GetFeeEstimateResponse>, {
     Self {
         estimate: item.estimate
             .as_ref()
@@ -1299,12 +1299,12 @@ try_from!(item: &protowire::GetFeeEstimateResponseMessage, RpcResult<sahyadri_rp
             .try_into()?
     }
 });
-try_from!(item: &protowire::GetFeeEstimateExperimentalRequestMessage, sahyadri_rpc_core::GetFeeEstimateExperimentalRequest, {
+try_from!(item: &sahyadri_wire::GetFeeEstimateExperimentalRequestMessage, sahyadri_rpc_core::GetFeeEstimateExperimentalRequest, {
     Self {
         verbose: item.verbose
     }
 });
-try_from!(item: &protowire::GetFeeEstimateExperimentalResponseMessage, RpcResult<sahyadri_rpc_core::GetFeeEstimateExperimentalResponse>, {
+try_from!(item: &sahyadri_wire::GetFeeEstimateExperimentalResponseMessage, RpcResult<sahyadri_rpc_core::GetFeeEstimateExperimentalResponse>, {
     Self {
         estimate: item.estimate
             .as_ref()
@@ -1314,30 +1314,30 @@ try_from!(item: &protowire::GetFeeEstimateExperimentalResponseMessage, RpcResult
     }
 });
 
-try_from!(item: &protowire::GetCurrentBlockColorRequestMessage, sahyadri_rpc_core::GetCurrentBlockColorRequest, {
+try_from!(item: &sahyadri_wire::GetCurrentBlockColorRequestMessage, sahyadri_rpc_core::GetCurrentBlockColorRequest, {
     Self {
         hash: RpcHash::from_str(&item.hash)?
     }
 });
-try_from!(item: &protowire::GetCurrentBlockColorResponseMessage, RpcResult<sahyadri_rpc_core::GetCurrentBlockColorResponse>, {
+try_from!(item: &sahyadri_wire::GetCurrentBlockColorResponseMessage, RpcResult<sahyadri_rpc_core::GetCurrentBlockColorResponse>, {
     Self {
         blue: item.blue
     }
 });
-try_from!(item: &protowire::GetRegistryUnitReturnAddressRequestMessage, sahyadri_rpc_core::GetRegistryUnitReturnAddressRequest , {
+try_from!(item: &sahyadri_wire::GetRegistryUnitReturnAddressRequestMessage, sahyadri_rpc_core::GetRegistryUnitReturnAddressRequest , {
     Self {
         txid: Hash::from_str(&item.txid).unwrap_or_default(),
         accepting_block_daa_score: item.accepting_block_daa_score
     }
 });
-try_from!(item: &protowire::GetRegistryUnitReturnAddressResponseMessage, RpcResult<sahyadri_rpc_core::GetRegistryUnitReturnAddressResponse>, {
+try_from!(item: &sahyadri_wire::GetRegistryUnitReturnAddressResponseMessage, RpcResult<sahyadri_rpc_core::GetRegistryUnitReturnAddressResponse>, {
     Self { return_address: Address::try_from(item.return_address.clone())? }
 });
 
-try_from!(&protowire::PingRequestMessage, sahyadri_rpc_core::PingRequest);
-try_from!(&protowire::PingResponseMessage, RpcResult<sahyadri_rpc_core::PingResponse>);
+try_from!(&sahyadri_wire::PingRequestMessage, sahyadri_rpc_core::PingRequest);
+try_from!(&sahyadri_wire::PingResponseMessage, RpcResult<sahyadri_rpc_core::PingResponse>);
 
-try_from!(item: &protowire::GetMetricsRequestMessage, sahyadri_rpc_core::GetMetricsRequest, {
+try_from!(item: &sahyadri_wire::GetMetricsRequestMessage, sahyadri_rpc_core::GetMetricsRequest, {
     Self {
         process_metrics: item.process_metrics,
         connection_metrics: item.connection_metrics,
@@ -1347,7 +1347,7 @@ try_from!(item: &protowire::GetMetricsRequestMessage, sahyadri_rpc_core::GetMetr
         custom_metrics : item.custom_metrics,
     }
 });
-try_from!(item: &protowire::GetMetricsResponseMessage, RpcResult<sahyadri_rpc_core::GetMetricsResponse>, {
+try_from!(item: &sahyadri_wire::GetMetricsResponseMessage, RpcResult<sahyadri_rpc_core::GetMetricsResponse>, {
     Self {
         server_time: item.server_time,
         process_metrics: item.process_metrics.as_ref().map(|x| x.try_into()).transpose()?,
@@ -1360,10 +1360,10 @@ try_from!(item: &protowire::GetMetricsResponseMessage, RpcResult<sahyadri_rpc_co
     }
 });
 
-try_from!(item: &protowire::GetConnectionsRequestMessage, sahyadri_rpc_core::GetConnectionsRequest, {
+try_from!(item: &sahyadri_wire::GetConnectionsRequestMessage, sahyadri_rpc_core::GetConnectionsRequest, {
     Self { include_profile_data : item.include_profile_data }
 });
-try_from!(item: &protowire::GetConnectionsResponseMessage, RpcResult<sahyadri_rpc_core::GetConnectionsResponse>, {
+try_from!(item: &sahyadri_wire::GetConnectionsResponseMessage, RpcResult<sahyadri_rpc_core::GetConnectionsResponse>, {
     Self {
         clients: item.clients,
         peers: item.peers as u16,
@@ -1371,8 +1371,8 @@ try_from!(item: &protowire::GetConnectionsResponseMessage, RpcResult<sahyadri_rp
     }
 });
 
-try_from!(&protowire::GetSystemInfoRequestMessage, sahyadri_rpc_core::GetSystemInfoRequest);
-try_from!(item: &protowire::GetSystemInfoResponseMessage, RpcResult<sahyadri_rpc_core::GetSystemInfoResponse>, {
+try_from!(&sahyadri_wire::GetSystemInfoRequestMessage, sahyadri_rpc_core::GetSystemInfoRequest);
+try_from!(item: &sahyadri_wire::GetSystemInfoResponseMessage, RpcResult<sahyadri_rpc_core::GetSystemInfoResponse>, {
     Self {
         version: item.version.clone(),
         system_id: (!item.system_id.is_empty()).then(|| FromHex::from_hex(&item.system_id)).transpose()?,
@@ -1384,8 +1384,8 @@ try_from!(item: &protowire::GetSystemInfoResponseMessage, RpcResult<sahyadri_rpc
     }
 });
 
-try_from!(&protowire::GetServerInfoRequestMessage, sahyadri_rpc_core::GetServerInfoRequest);
-try_from!(item: &protowire::GetServerInfoResponseMessage, RpcResult<sahyadri_rpc_core::GetServerInfoResponse>, {
+try_from!(&sahyadri_wire::GetServerInfoRequestMessage, sahyadri_rpc_core::GetServerInfoRequest);
+try_from!(item: &sahyadri_wire::GetServerInfoResponseMessage, RpcResult<sahyadri_rpc_core::GetServerInfoResponse>, {
     Self {
         rpc_api_version: item.rpc_api_version as u16,
         rpc_api_revision: item.rpc_api_revision as u16,
@@ -1397,66 +1397,66 @@ try_from!(item: &protowire::GetServerInfoResponseMessage, RpcResult<sahyadri_rpc
     }
 });
 
-try_from!(&protowire::GetSyncStatusRequestMessage, sahyadri_rpc_core::GetSyncStatusRequest);
-try_from!(item: &protowire::GetSyncStatusResponseMessage, RpcResult<sahyadri_rpc_core::GetSyncStatusResponse>, {
+try_from!(&sahyadri_wire::GetSyncStatusRequestMessage, sahyadri_rpc_core::GetSyncStatusRequest);
+try_from!(item: &sahyadri_wire::GetSyncStatusResponseMessage, RpcResult<sahyadri_rpc_core::GetSyncStatusResponse>, {
     Self {
         is_synced: item.is_synced,
     }
 });
 
-try_from!(item: &protowire::NotifyRegistryChangedRequestMessage, sahyadri_rpc_core::NotifyRegistryChangedRequest, {
+try_from!(item: &sahyadri_wire::NotifyRegistryChangedRequestMessage, sahyadri_rpc_core::NotifyRegistryChangedRequest, {
     Self {
         addresses: item.addresses.iter().map(|x| x.as_str().try_into()).collect::<Result<Vec<_>, _>>()?,
         command: item.command.into(),
     }
 });
-try_from!(item: &protowire::StopNotifyingRegistryChangedRequestMessage, sahyadri_rpc_core::NotifyRegistryChangedRequest, {
+try_from!(item: &sahyadri_wire::StopNotifyingRegistryChangedRequestMessage, sahyadri_rpc_core::NotifyRegistryChangedRequest, {
     Self {
         addresses: item.addresses.iter().map(|x| x.as_str().try_into()).collect::<Result<Vec<_>, _>>()?,
         command: Command::Stop,
     }
 });
-try_from!(&protowire::NotifyRegistryChangedResponseMessage, RpcResult<sahyadri_rpc_core::NotifyRegistryChangedResponse>);
-try_from!(&protowire::StopNotifyingRegistryChangedResponseMessage, RpcResult<sahyadri_rpc_core::NotifyRegistryChangedResponse>);
+try_from!(&sahyadri_wire::NotifyRegistryChangedResponseMessage, RpcResult<sahyadri_rpc_core::NotifyRegistryChangedResponse>);
+try_from!(&sahyadri_wire::StopNotifyingRegistryChangedResponseMessage, RpcResult<sahyadri_rpc_core::NotifyRegistryChangedResponse>);
 
 try_from!(
-    item: &protowire::NotifyPruningPointRegistryUnitSetOverrideRequestMessage,
+    item: &sahyadri_wire::NotifyPruningPointRegistryUnitSetOverrideRequestMessage,
     sahyadri_rpc_core::NotifyPruningPointRegistryUnitSetOverrideRequest,
     { Self { command: item.command.into() } }
 );
 try_from!(
-    _item: &protowire::StopNotifyingPruningPointRegistryUnitSetOverrideRequestMessage,
+    _item: &sahyadri_wire::StopNotifyingPruningPointRegistryUnitSetOverrideRequestMessage,
     sahyadri_rpc_core::NotifyPruningPointRegistryUnitSetOverrideRequest,
     { Self { command: Command::Stop } }
 );
 try_from!(
-    &protowire::NotifyPruningPointRegistryUnitSetOverrideResponseMessage,
+    &sahyadri_wire::NotifyPruningPointRegistryUnitSetOverrideResponseMessage,
     RpcResult<sahyadri_rpc_core::NotifyPruningPointRegistryUnitSetOverrideResponse>
 );
 try_from!(
-    &protowire::StopNotifyingPruningPointRegistryUnitSetOverrideResponseMessage,
+    &sahyadri_wire::StopNotifyingPruningPointRegistryUnitSetOverrideResponseMessage,
     RpcResult<sahyadri_rpc_core::NotifyPruningPointRegistryUnitSetOverrideResponse>
 );
 
-try_from!(item: &protowire::NotifyFinalityConflictRequestMessage, sahyadri_rpc_core::NotifyFinalityConflictRequest, {
+try_from!(item: &sahyadri_wire::NotifyFinalityConflictRequestMessage, sahyadri_rpc_core::NotifyFinalityConflictRequest, {
     Self { command: item.command.into() }
 });
-try_from!(&protowire::NotifyFinalityConflictResponseMessage, RpcResult<sahyadri_rpc_core::NotifyFinalityConflictResponse>);
+try_from!(&sahyadri_wire::NotifyFinalityConflictResponseMessage, RpcResult<sahyadri_rpc_core::NotifyFinalityConflictResponse>);
 
-try_from!(item: &protowire::NotifyVirtualDaaScoreChangedRequestMessage, sahyadri_rpc_core::NotifyVirtualDaaScoreChangedRequest, {
+try_from!(item: &sahyadri_wire::NotifyVirtualDaaScoreChangedRequestMessage, sahyadri_rpc_core::NotifyVirtualDaaScoreChangedRequest, {
     Self { command: item.command.into() }
 });
-try_from!(&protowire::NotifyVirtualDaaScoreChangedResponseMessage, RpcResult<sahyadri_rpc_core::NotifyVirtualDaaScoreChangedResponse>);
+try_from!(&sahyadri_wire::NotifyVirtualDaaScoreChangedResponseMessage, RpcResult<sahyadri_rpc_core::NotifyVirtualDaaScoreChangedResponse>);
 
-try_from!(item: &protowire::NotifyVirtualChainChangedRequestMessage, sahyadri_rpc_core::NotifyVirtualChainChangedRequest, {
+try_from!(item: &sahyadri_wire::NotifyVirtualChainChangedRequestMessage, sahyadri_rpc_core::NotifyVirtualChainChangedRequest, {
     Self { include_accepted_transaction_ids: item.include_accepted_transaction_ids, command: item.command.into() }
 });
-try_from!(&protowire::NotifyVirtualChainChangedResponseMessage, RpcResult<sahyadri_rpc_core::NotifyVirtualChainChangedResponse>);
+try_from!(&sahyadri_wire::NotifyVirtualChainChangedResponseMessage, RpcResult<sahyadri_rpc_core::NotifyVirtualChainChangedResponse>);
 
-try_from!(item: &protowire::NotifySinkBlueScoreChangedRequestMessage, sahyadri_rpc_core::NotifySinkBlueScoreChangedRequest, {
+try_from!(item: &sahyadri_wire::NotifySinkBlueScoreChangedRequestMessage, sahyadri_rpc_core::NotifySinkBlueScoreChangedRequest, {
     Self { command: item.command.into() }
 });
-try_from!(&protowire::NotifySinkBlueScoreChangedResponseMessage, RpcResult<sahyadri_rpc_core::NotifySinkBlueScoreChangedResponse>);
+try_from!(&sahyadri_wire::NotifySinkBlueScoreChangedResponseMessage, RpcResult<sahyadri_rpc_core::NotifySinkBlueScoreChangedResponse>);
 
 // ----------------------------------------------------------------------------
 // Unit tests
@@ -1468,20 +1468,20 @@ try_from!(&protowire::NotifySinkBlueScoreChangedResponseMessage, RpcResult<sahya
 mod tests {
     use sahyadri_rpc_core::{RpcError, RpcResult, SubmitBlockRejectReason, SubmitBlockReport, SubmitBlockResponse};
 
-    use crate::protowire::{self, SubmitBlockResponseMessage, submit_block_response_message::RejectReason};
+    use crate::sahyadri_wire::{self, SubmitBlockResponseMessage, submit_block_response_message::RejectReason};
 
     #[test]
     fn test_submit_block_response() {
         struct Test {
             rpc_core: RpcResult<sahyadri_rpc_core::SubmitBlockResponse>,
-            protowire: protowire::SubmitBlockResponseMessage,
+            sahyadri_wire: sahyadri_wire::SubmitBlockResponseMessage,
         }
         impl Test {
             fn new(
                 rpc_core: RpcResult<sahyadri_rpc_core::SubmitBlockResponse>,
-                protowire: protowire::SubmitBlockResponseMessage,
+                sahyadri_wire: sahyadri_wire::SubmitBlockResponseMessage,
             ) -> Self {
-                Self { rpc_core, protowire }
+                Self { rpc_core, sahyadri_wire }
             }
         }
         let tests = vec![
@@ -1493,7 +1493,7 @@ mod tests {
                 Ok(SubmitBlockResponse { report: SubmitBlockReport::Reject(SubmitBlockRejectReason::BlockInvalid) }),
                 SubmitBlockResponseMessage {
                     reject_reason: RejectReason::BlockInvalid as i32,
-                    error: Some(protowire::RpcError {
+                    error: Some(sahyadri_wire::RpcError {
                         message: RpcError::SubmitBlockError(SubmitBlockRejectReason::BlockInvalid).to_string(),
                     }),
                 },
@@ -1502,7 +1502,7 @@ mod tests {
                 Ok(SubmitBlockResponse { report: SubmitBlockReport::Reject(SubmitBlockRejectReason::IsInIBD) }),
                 SubmitBlockResponseMessage {
                     reject_reason: RejectReason::IsInIbd as i32,
-                    error: Some(protowire::RpcError {
+                    error: Some(sahyadri_wire::RpcError {
                         message: RpcError::SubmitBlockError(SubmitBlockRejectReason::IsInIBD).to_string(),
                     }),
                 },
@@ -1510,8 +1510,8 @@ mod tests {
             Test::new(
                 Ok(SubmitBlockResponse { report: SubmitBlockReport::Reject(SubmitBlockRejectReason::RouteIsFull) }),
                 SubmitBlockResponseMessage {
-                    reject_reason: RejectReason::None as i32, // This rpc core reject reason has no matching protowire variant
-                    error: Some(protowire::RpcError {
+                    reject_reason: RejectReason::None as i32, // This rpc core reject reason has no matching sahyadri_wire variant
+                    error: Some(sahyadri_wire::RpcError {
                         message: RpcError::SubmitBlockError(SubmitBlockRejectReason::RouteIsFull).to_string(),
                     }),
                 },
@@ -1520,11 +1520,11 @@ mod tests {
 
         for test in tests {
             let cnv_protowire: SubmitBlockResponseMessage = test.rpc_core.as_ref().map_err(|x| x.clone()).into();
-            assert_eq!(cnv_protowire.reject_reason, test.protowire.reject_reason);
-            assert_eq!(cnv_protowire.error.is_some(), test.protowire.error.is_some());
-            assert_eq!(cnv_protowire.error, test.protowire.error);
+            assert_eq!(cnv_protowire.reject_reason, test.sahyadri_wire.reject_reason);
+            assert_eq!(cnv_protowire.error.is_some(), test.sahyadri_wire.error.is_some());
+            assert_eq!(cnv_protowire.error, test.sahyadri_wire.error);
 
-            let cnv_rpc_core: RpcResult<SubmitBlockResponse> = (&test.protowire).try_into();
+            let cnv_rpc_core: RpcResult<SubmitBlockResponse> = (&test.sahyadri_wire).try_into();
             assert_eq!(cnv_rpc_core.is_ok(), test.rpc_core.is_ok());
             match cnv_rpc_core {
                 Ok(ref cnv_response) => {

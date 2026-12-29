@@ -1,15 +1,15 @@
 use crate::from;
-use crate::protowire;
+use crate::sahyadri_wire;
 
 // ----------------------------------------------------------------------------
-// rpc_core to protowire
+// rpc_core to sahyadri_wire
 // ----------------------------------------------------------------------------
 
-from!(item: sahyadri_rpc_core::RpcError, protowire::RpcError, { Self { message: item.to_string() } });
-from!(item: &sahyadri_rpc_core::RpcError, protowire::RpcError, { Self { message: item.to_string() } });
+from!(item: sahyadri_rpc_core::RpcError, sahyadri_wire::RpcError, { Self { message: item.to_string() } });
+from!(item: &sahyadri_rpc_core::RpcError, sahyadri_wire::RpcError, { Self { message: item.to_string() } });
 
 // ----------------------------------------------------------------------------
-// protowire to rpc_core
+// sahyadri_wire to rpc_core
 // ----------------------------------------------------------------------------
 
-from!(item: &protowire::RpcError, sahyadri_rpc_core::RpcError, { sahyadri_rpc_core::RpcError::from(item.message.to_string()) });
+from!(item: &sahyadri_wire::RpcError, sahyadri_rpc_core::RpcError, { sahyadri_rpc_core::RpcError::from(item.message.to_string()) });
