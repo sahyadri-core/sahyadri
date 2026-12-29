@@ -5,6 +5,7 @@ use std::fs::{self, File, OpenOptions};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::Arc;
 
 const JOURNAL_MAGIC: &[u8; 8] = b"SALHRWAL";
 const JOURNAL_VERSION_V1: u8 = 1;
@@ -49,6 +50,7 @@ pub enum JournalError {
     StateReuseBlocked { index: u64 },
     RecoveryRequired,
     CommitmentMismatch,
+    Locked,
 }
 
 #[derive(Debug, Clone)]
@@ -60,14 +62,42 @@ pub struct WalletJournal {
     reserved_body_hash: Option<[u8; 32]>,
     local_spent_epoch: u64,
     local_spent_bitmap: u64,
+    _lock_file: Arc<File>,
 }
 
 impl WalletJournal {
+    fn acquire_lock(path: &Path) -> Result<Arc<File>, JournalError> {
+        let mut lock_path = path.to_path_buf();
+        let mut name = path.file_name().ok_or(JournalError::Corrupted)?.to_os_string();
+        name.push(".lock");
+        lock_path.set_file_name(name);
+
+        let mut opts = OpenOptions::new();
+        opts.read(true).write(true).create(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            opts.mode(0o600);
+        }
+        let f = opts.open(&lock_path).map_err(|e| JournalError::Io(e.to_string()))?;
+
+        #[cfg(unix)]
+        {
+            use std::os::unix::io::AsRawFd;
+            let rc = unsafe { libc::flock(f.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) };
+            if rc != 0 {
+                return Err(JournalError::Locked);
+            }
+        }
+        Ok(Arc::new(f))
+    }
+
     pub fn open_or_create<P: AsRef<Path>>(path: P, address: Address) -> Result<Self, JournalError> {
         let path_buf = path.as_ref().to_path_buf();
+        let lock_file = Self::acquire_lock(&path_buf)?;
         if path_buf.exists() {
             let bytes = fs::read(&path_buf).map_err(|e| JournalError::Io(e.to_string()))?;
-            let journal = Self::decode(path_buf, &bytes)?;
+            let journal = Self::decode(path_buf, &bytes, lock_file)?;
             if journal.address != address {
                 return Err(JournalError::AddressMismatch);
             }
@@ -81,6 +111,7 @@ impl WalletJournal {
                 reserved_body_hash: None,
                 local_spent_epoch: 0,
                 local_spent_bitmap: 0,
+                _lock_file: lock_file,
             };
             journal.persist_atomic()?;
             Ok(journal)
@@ -89,14 +120,17 @@ impl WalletJournal {
 
     /// Create a journal in RecoveryRequired state after Shamir restore before chain sync.
     pub fn init_for_recovery<P: AsRef<Path>>(path: P, address: Address) -> Result<Self, JournalError> {
+        let path_buf = path.as_ref().to_path_buf();
+        let lock_file = Self::acquire_lock(&path_buf)?;
         let journal = Self {
-            path: path.as_ref().to_path_buf(),
+            path: path_buf,
             address,
             state: JournalState::RecoveryRequired,
             current_index: 0,
             reserved_body_hash: None,
             local_spent_epoch: 0,
             local_spent_bitmap: 0,
+            _lock_file: lock_file,
         };
         journal.persist_atomic()?;
         Ok(journal)
@@ -357,7 +391,7 @@ impl WalletJournal {
         buf
     }
 
-    fn decode(path: PathBuf, bytes: &[u8]) -> Result<Self, JournalError> {
+    fn decode(path: PathBuf, bytes: &[u8], lock_file: Arc<File>) -> Result<Self, JournalError> {
         if bytes.len() < 9 || &bytes[0..8] != JOURNAL_MAGIC {
             return Err(JournalError::Corrupted);
         }
@@ -389,6 +423,7 @@ impl WalletJournal {
                 reserved_body_hash,
                 local_spent_epoch,
                 local_spent_bitmap,
+                _lock_file: lock_file,
             });
         }
 
@@ -418,6 +453,7 @@ impl WalletJournal {
                 reserved_body_hash,
                 local_spent_epoch,
                 local_spent_bitmap,
+                _lock_file: lock_file,
             });
         }
 

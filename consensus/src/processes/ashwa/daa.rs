@@ -883,7 +883,7 @@ pub fn verify_persisted_daa_score<R: AshwaDaaReader>(
 // ASHWA_ASERT_DIFFICULTY_V1
 /// ASERT-style O(1) difficulty: depends only on the chain parent's
 /// (timestamp, daa_score) and a fixed genesis anchor. No window scan.
-const ASHWA_ASERT_TAU_MS: u64 = 30_000;
+const ASHWA_ASERT_TAU_MS: u64 = 600_000;
 
 fn ashwa_asert_tau_ms() -> u64 {
     // Test-only experiment knob: compiled out of every non-test build.

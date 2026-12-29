@@ -12,6 +12,9 @@ path = "src/lib.rs"
 sha3 = "0.10"
 zeroize = { version = "1.8", features = ["derive"] }
 
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
 [dev-dependencies]
 criterion = "0.5"
 

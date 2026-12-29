@@ -69,6 +69,12 @@ impl SyncWaveNode {
 pub struct SyncWaveState {
     pub balance: u64,
     pub recent_flashes: Vec<SyncWaveFlashEntry>,
+    #[serde(default)]
+    pub saras_index: u64,
+    #[serde(default)]
+    pub saras_commitment: Option<[u8; 32]>,
+    #[serde(default)]
+    pub saras_used_bitmap: u64,
 
     /// Original ScriptPublicKey version used to derive the SMT leaf key.
     pub script_public_key_version: u16,

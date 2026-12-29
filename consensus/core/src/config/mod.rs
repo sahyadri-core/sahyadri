@@ -1,3 +1,4 @@
+use std::ops::Deref;
 pub mod bps;
 pub mod constants;
 pub mod genesis;
