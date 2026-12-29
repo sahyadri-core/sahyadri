@@ -95,8 +95,8 @@ pub mod sahyadrid_request_convert {
     use impl_into_sahyadrid_request;
 
     macro_rules! impl_into_sahyadrid_request_ex {
-        // ($($core_struct:ident)::+, $($protowire_struct:ident)::+, $($variant:ident)::+) => {
-        ($core_struct:path, $protowire_struct:ident, $variant:ident) => {
+        // ($($core_struct:ident)::+, $($wire_struct:ident)::+, $($variant:ident)::+) => {
+        ($core_struct:path, $wire_struct:ident, $variant:ident) => {
             // ----------------------------------------------------------------------------
             // rpc_core to sahyadri_wire
             // ----------------------------------------------------------------------------
@@ -150,14 +150,14 @@ pub mod sahyadrid_request_convert {
                 }
             }
 
-            impl From<$protowire_struct> for SahyadridRequest {
-                fn from(item: $protowire_struct) -> Self {
+            impl From<$wire_struct> for SahyadridRequest {
+                fn from(item: $wire_struct) -> Self {
                     Self { id: 0, payload: Some(sahyadrid_request::Payload::$variant(item)) }
                 }
             }
 
-            impl From<$protowire_struct> for sahyadrid_request::Payload {
-                fn from(item: $protowire_struct) -> Self {
+            impl From<$wire_struct> for sahyadrid_request::Payload {
+                fn from(item: $wire_struct) -> Self {
                     sahyadrid_request::Payload::$variant(item)
                 }
             }
@@ -241,41 +241,41 @@ pub mod sahyadrid_response_convert {
                 impl_into_sahyadrid_response_ex!(sahyadri_rpc_core::[<$name Response>],[<$name ResponseMessage>],[<$name Response>]);
             }
         };
-        ($core_name:tt, $protowire_name:tt) => {
+        ($core_name:tt, $wire_name:tt) => {
             paste::paste! {
-                impl_into_sahyadrid_response_base!(sahyadri_rpc_core::[<$core_name Response>],[<$protowire_name ResponseMessage>],[<$protowire_name Response>]);
+                impl_into_sahyadrid_response_base!(sahyadri_rpc_core::[<$core_name Response>],[<$wire_name ResponseMessage>],[<$wire_name Response>]);
             }
         };
     }
     use impl_into_sahyadrid_response;
 
     macro_rules! impl_into_sahyadrid_response_base {
-        ($core_struct:path, $protowire_struct:ident, $variant:ident) => {
+        ($core_struct:path, $wire_struct:ident, $variant:ident) => {
             // ----------------------------------------------------------------------------
             // rpc_core to sahyadri_wire
             // ----------------------------------------------------------------------------
 
-            impl From<RpcResult<$core_struct>> for $protowire_struct {
+            impl From<RpcResult<$core_struct>> for $wire_struct {
                 fn from(item: RpcResult<$core_struct>) -> Self {
                     item.as_ref().map_err(|x| (*x).clone()).into()
                 }
             }
 
-            impl From<RpcError> for $protowire_struct {
+            impl From<RpcError> for $wire_struct {
                 fn from(item: RpcError) -> Self {
                     let x: RpcResult<&$core_struct> = Err(item);
                     x.into()
                 }
             }
 
-            impl From<$protowire_struct> for sahyadrid_response::Payload {
-                fn from(item: $protowire_struct) -> Self {
+            impl From<$wire_struct> for sahyadrid_response::Payload {
+                fn from(item: $wire_struct) -> Self {
                     sahyadrid_response::Payload::$variant(item)
                 }
             }
 
-            impl From<$protowire_struct> for SahyadridResponse {
-                fn from(item: $protowire_struct) -> Self {
+            impl From<$wire_struct> for SahyadridResponse {
+                fn from(item: $wire_struct) -> Self {
                     Self { id: 0, payload: Some(sahyadrid_response::Payload::$variant(item)) }
                 }
             }
@@ -284,7 +284,7 @@ pub mod sahyadrid_response_convert {
     use impl_into_sahyadrid_response_base;
 
     macro_rules! impl_into_sahyadrid_response_ex {
-        ($core_struct:path, $protowire_struct:ident, $variant:ident) => {
+        ($core_struct:path, $wire_struct:ident, $variant:ident) => {
             // ----------------------------------------------------------------------------
             // rpc_core to sahyadri_wire
             // ----------------------------------------------------------------------------
@@ -313,7 +313,7 @@ pub mod sahyadrid_response_convert {
                 }
             }
 
-            impl_into_sahyadrid_response_base!($core_struct, $protowire_struct, $variant);
+            impl_into_sahyadrid_response_base!($core_struct, $wire_struct, $variant);
 
             // ----------------------------------------------------------------------------
             // sahyadri_wire to rpc_core
@@ -351,23 +351,23 @@ pub mod sahyadrid_response_convert {
                 impl_into_sahyadrid_notify_response_ex!(sahyadri_rpc_core::[<$name Response>],[<$name ResponseMessage>]);
             }
         };
-        ($core_name:tt, $protowire_name:tt) => {
-            impl_into_sahyadrid_response!($core_name, $protowire_name);
+        ($core_name:tt, $wire_name:tt) => {
+            impl_into_sahyadrid_response!($core_name, $wire_name);
 
             paste::paste! {
-                impl_into_sahyadrid_notify_response_ex!(sahyadri_rpc_core::[<$core_name Response>],[<$protowire_name ResponseMessage>]);
+                impl_into_sahyadrid_notify_response_ex!(sahyadri_rpc_core::[<$core_name Response>],[<$wire_name ResponseMessage>]);
             }
         };
     }
     use impl_into_sahyadrid_notify_response;
 
     macro_rules! impl_into_sahyadrid_notify_response_ex {
-        ($($core_struct:ident)::+, $protowire_struct:ident) => {
+        ($($core_struct:ident)::+, $wire_struct:ident) => {
             // ----------------------------------------------------------------------------
             // rpc_core to sahyadri_wire
             // ----------------------------------------------------------------------------
 
-            impl<T> From<Result<(), T>> for $protowire_struct
+            impl<T> From<Result<(), T>> for $wire_struct
             where
                 T: Into<RpcError>,
             {

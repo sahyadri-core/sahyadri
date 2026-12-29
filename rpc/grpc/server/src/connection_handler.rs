@@ -157,7 +157,7 @@ impl ConnectionHandler {
 
         // Spawn server task
         let server_handle = tokio::spawn(async move {
-            let protowire_server = RpcServer::new(connection_handler)
+            let wire_server = RpcServer::new(connection_handler)
                 .accept_compressed(CompressionEncoding::Gzip)
                 .send_compressed(CompressionEncoding::Gzip)
                 .max_decoding_message_size(RPC_MAX_MESSAGE_SIZE);
@@ -170,8 +170,8 @@ impl ConnectionHandler {
                 use base64::Engine;
                 format!("Basic {}", base64::engine::general_purpose::STANDARD.encode(format!("{user}:{pass}")))
             });
-            let protowire_server =
-                tonic::service::interceptor::InterceptedService::new(protowire_server, AuthInterceptor { expected: auth_expected });
+            let wire_server =
+                tonic::service::interceptor::InterceptedService::new(wire_server, AuthInterceptor { expected: auth_expected });
 
             let mut builder = TonicServer::builder()
                 .layer(MapRequestBodyLayer::new(move |body| CountBytesBody::new(body, bytes_rx.clone()).boxed_unsync()))
@@ -184,7 +184,7 @@ impl ConnectionHandler {
             }
 
             let serve_result = builder
-                .add_service(protowire_server)
+                .add_service(wire_server)
                 .serve_with_shutdown(
                     serve_address.into(),
                     signal_receiver.map(|_| {

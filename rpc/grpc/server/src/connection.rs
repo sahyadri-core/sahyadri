@@ -395,7 +395,7 @@ fn match_for_h2_no_error(err_status: &tonic::Status) -> bool {
 #[derive(Clone, Debug, Hash, Eq, PartialEq, Default)]
 pub enum GrpcEncoding {
     #[default]
-    ProtowireResponse = 0,
+    WireResponse = 0,
 }
 
 #[async_trait::async_trait]
@@ -406,7 +406,7 @@ impl ConnectionT for Connection {
     type Error = super::error::GrpcServerError;
 
     fn encoding(&self) -> Self::Encoding {
-        GrpcEncoding::ProtowireResponse
+        GrpcEncoding::WireResponse
     }
 
     fn into_message(notification: &sahyadri_rpc_core::Notification, _: &Self::Encoding) -> Self::Message {

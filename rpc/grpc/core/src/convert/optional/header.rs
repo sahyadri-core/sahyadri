@@ -3,7 +3,7 @@ use crate::{from, try_from};
 use sahyadri_rpc_core::{FromRpcHex, RpcError, RpcHash, RpcResult, ToRpcHex};
 use std::{convert::TryFrom, str::FromStr};
 
-fn compressed_parents_to_protowire(parents: &sahyadri_rpc_core::RpcCompressedParents) -> Vec<sahyadri_wire::RpcBlockLevelRun> {
+fn compressed_parents_to_wire(parents: &sahyadri_rpc_core::RpcCompressedParents) -> Vec<sahyadri_wire::RpcBlockLevelRun> {
     parents
         .raw()
         .iter()
@@ -14,7 +14,7 @@ fn compressed_parents_to_protowire(parents: &sahyadri_rpc_core::RpcCompressedPar
         .collect()
 }
 
-fn compressed_parents_from_protowire(runs: &[sahyadri_wire::RpcBlockLevelRun]) -> RpcResult<sahyadri_rpc_core::RpcCompressedParents> {
+fn compressed_parents_from_wire(runs: &[sahyadri_wire::RpcBlockLevelRun]) -> RpcResult<sahyadri_rpc_core::RpcCompressedParents> {
     let mut tuples = Vec::with_capacity(runs.len());
     for run in runs.iter() {
         let cumulative_level = u8::try_from(run.cumulative_level)?;
@@ -32,7 +32,7 @@ from!(item: &sahyadri_rpc_core::RpcOptionalHeader, sahyadri_wire::RpcOptionalHea
     Self {
         version: item.version.map(|x| x.into()),
         hash: item.hash.map(|x| x.to_string()),
-        parents_by_level: item.parents_by_level.as_ref().map(compressed_parents_to_protowire).unwrap_or_default(),
+        parents_by_level: item.parents_by_level.as_ref().map(compressed_parents_to_wire).unwrap_or_default(),
         hash_merkle_root: item.hash_merkle_root.map(|x| x.to_string()),
         accepted_id_merkle_root: item.accepted_id_merkle_root.map(|x| x.to_string()),
         account_commitment: item.account_commitment.map(|x| x.to_string()),
@@ -54,7 +54,7 @@ try_from!(item: &sahyadri_wire::RpcOptionalHeader, sahyadri_rpc_core::RpcOptiona
     Self {
         version: item.version.map(|x| x as u16),
         hash: item.hash.as_ref().map(|x| RpcHash::from_str(x)).transpose()?,
-        parents_by_level: Some(compressed_parents_from_protowire(&item.parents_by_level)?),
+        parents_by_level: Some(compressed_parents_from_wire(&item.parents_by_level)?),
         hash_merkle_root: item.hash_merkle_root.as_ref().map(|x| RpcHash::from_str(x)).transpose()?,
         accepted_id_merkle_root: item.accepted_id_merkle_root.as_ref().map(|x| RpcHash::from_str(x)).transpose()?,
         account_commitment: item.account_commitment.as_ref().map(|x| RpcHash::from_str(x)).transpose()?,

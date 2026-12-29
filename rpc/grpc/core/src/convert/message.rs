@@ -1519,10 +1519,10 @@ mod tests {
         ];
 
         for test in tests {
-            let cnv_protowire: SubmitBlockResponseMessage = test.rpc_core.as_ref().map_err(|x| x.clone()).into();
-            assert_eq!(cnv_protowire.reject_reason, test.sahyadri_wire.reject_reason);
-            assert_eq!(cnv_protowire.error.is_some(), test.sahyadri_wire.error.is_some());
-            assert_eq!(cnv_protowire.error, test.sahyadri_wire.error);
+            let cnv_wire: SubmitBlockResponseMessage = test.rpc_core.as_ref().map_err(|x| x.clone()).into();
+            assert_eq!(cnv_wire.reject_reason, test.sahyadri_wire.reject_reason);
+            assert_eq!(cnv_wire.error.is_some(), test.sahyadri_wire.error.is_some());
+            assert_eq!(cnv_wire.error, test.sahyadri_wire.error);
 
             let cnv_rpc_core: RpcResult<SubmitBlockResponse> = (&test.sahyadri_wire).try_into();
             assert_eq!(cnv_rpc_core.is_ok(), test.rpc_core.is_ok());
