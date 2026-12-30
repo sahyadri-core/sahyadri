@@ -62,7 +62,7 @@ impl TransactionValidator {
                     }
                 }
                 return Err(TxRuleError::Message(
-                    "Legacy Dilithium DID is deactivated; use signatureless DCRT_STARK/DUPD_STARK/DDEC_STARK".into(),
+                    "Legacy DID format is deactivated; use signatureless DCRT_STARK/DUPD_STARK/DDEC_STARK".into(),
                 ));
             }
         }
@@ -269,9 +269,11 @@ fn validate_did_op_in_isolation(tx: &Transaction, tag: &[u8]) -> TxResult<()> {
                 .map_err(|_| TxRuleError::Message(
                     "DCRT_STARK address payload must be 32 bytes".to_string(),
                 ))?;
-            if auth_proof.is_empty() {
+            if auth_proof.len() != saras::params::EPOCH_STEADY_PAYLOAD_BYTES
+                && auth_proof.len() != saras::params::EPOCH_GENESIS_PAYLOAD_BYTES
+            {
                 return Err(TxRuleError::Message(
-                    "DCRT_STARK SARAS authorization proof is empty".to_string(),
+                    "DCRT_STARK SARAS authorization proof has invalid length".to_string(),
                 ));
             }
             Ok(())
@@ -283,8 +285,10 @@ fn validate_did_op_in_isolation(tx: &Transaction, tag: &[u8]) -> TxResult<()> {
             if document.len() > MAX_DID_DOC_BYTES {
                 return Err(TxRuleError::Message("DUPD_STARK document exceeds size limit".to_string()));
             }
-            if auth_proof.is_empty() {
-                return Err(TxRuleError::Message("DUPD_STARK SARAS authorization proof is empty".to_string()));
+            if auth_proof.len() != saras::params::EPOCH_STEADY_PAYLOAD_BYTES
+                && auth_proof.len() != saras::params::EPOCH_GENESIS_PAYLOAD_BYTES
+            {
+                return Err(TxRuleError::Message("DUPD_STARK SARAS authorization proof has invalid length".to_string()));
             }
             Ok(())
         }
@@ -292,8 +296,10 @@ fn validate_did_op_in_isolation(tx: &Transaction, tag: &[u8]) -> TxResult<()> {
             if !did.starts_with("did:sahyadri:") {
                 return Err(TxRuleError::Message("DDEC_STARK invalid DID prefix".to_string()));
             }
-            if auth_proof.is_empty() {
-                return Err(TxRuleError::Message("DDEC_STARK SARAS authorization proof is empty".to_string()));
+            if auth_proof.len() != saras::params::EPOCH_STEADY_PAYLOAD_BYTES
+                && auth_proof.len() != saras::params::EPOCH_GENESIS_PAYLOAD_BYTES
+            {
+                return Err(TxRuleError::Message("DDEC_STARK SARAS authorization proof has invalid length".to_string()));
             }
             Ok(())
         }

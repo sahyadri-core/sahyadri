@@ -1,6 +1,6 @@
 //! Pure Signatureless Web5 DID state inside the account SMT (`DID_STARK`).
 //!
-//! Zero public keys and zero Dilithium/asymmetric signatures:
+//! Zero elliptic-curve public keys and zero asymmetric curve signatures:
 //! - DID format: `did:sahyadri:<csm_address>` where `<csm_address>` is a Bech32m
 //!   `Version::SignaturelessStark` address (`csm:s...` / `csmtest:s...`) encoding the
 //!   32-byte Poseidon2 address derived from the user's 64-byte (512-bit) secret key `sk`.
@@ -23,7 +23,7 @@ use sha3::{Digest, Sha3_256};
 use std::collections::HashMap;
 
 pub const MAX_DID_DOC_BYTES: usize = 16 * 1024;
-pub const MAX_STARK_DID_PROOF_BYTES: usize = 4 * 1024 * 1024 + 64;
+pub const MAX_STARK_DID_PROOF_BYTES: usize = saras::params::EPOCH_GENESIS_PAYLOAD_BYTES;
 const DID_PREFIX: &str = "did:sahyadri:";
 
 #[derive(Debug)]
@@ -144,7 +144,7 @@ fn rd_proof(p: &[u8], o: &mut usize) -> Option<Vec<u8>> {
 }
 
 /// Parse pure signatureless DID operations (`DCRT_STARK`, `DUPD_STARK`, `DDEC_STARK`).
-/// Legacy Dilithium `DCRT`/`DUPD`/`DDEC` payloads are ignored/deactivated.
+/// Legacy 4-byte `DCRT`/`DUPD`/`DDEC` payloads are ignored/deactivated.
 pub fn parse_did_op(payload: &[u8]) -> Option<DidOp> {
     if payload.len() < 10 {
         return None;

@@ -121,7 +121,7 @@ impl GrpcClient {
         timeout_duration: Option<u64>,
         counters: Arc<TowerConnectionCounters>,
     ) -> Result<GrpcClient> {
-        let schema = Regex::new(r"^grpc://").unwrap();
+        let schema = Regex::new(r"^grpcs?://").unwrap();
         if !schema.is_match(&url) {
             return Err(Error::GrpcAddressSchema(url));
         }
@@ -609,20 +609,70 @@ impl Inner {
         request_timeout: u64,
         counters: Arc<TowerConnectionCounters>,
     ) -> Result<(Streaming<SahyadridResponse>, ServerFeatures)> {
+        // Parse optional grpcs:// TLS and Basic-Auth (URL userinfo or SAHYADRI_RPC_AUTH / @file)
+        let (use_tls, rest) = if let Some(r) = url.strip_prefix("grpcs://") {
+            (true, r)
+        } else if let Some(r) = url.strip_prefix("grpc://") {
+            (false, r)
+        } else {
+            return Err(Error::GrpcAddressSchema(url));
+        };
+
+        let (url_auth, host_part) = match rest.split_once('@') {
+            Some((creds, host)) if !creds.contains('/') => (Some(creds.to_string()), host),
+            _ => (None, rest),
+        };
+
+        let raw_auth = url_auth.or_else(|| {
+            std::env::var("SAHYADRI_RPC_AUTH").ok().and_then(|v| {
+                let s = if let Some(path) = v.strip_prefix('@') {
+                    std::fs::read_to_string(path).ok()?
+                } else {
+                    v
+                };
+                let trimmed = s.trim_end_matches(&['\r', '\n'][..]).to_string();
+                if trimmed.is_empty() { None } else { Some(trimmed) }
+            })
+        });
+
+        let auth_header: Option<tonic::metadata::MetadataValue<tonic::metadata::Ascii>> = match raw_auth {
+            Some(creds) => {
+                use base64::Engine as _;
+                let encoded = base64::engine::general_purpose::STANDARD.encode(creds.as_bytes());
+                let val = tonic::metadata::MetadataValue::try_from(format!("Basic {}", encoded))
+                    .map_err(|e| Error::String(format!("invalid RPC auth header: {}", e)))?;
+                Some(val)
+            }
+            None => None,
+        };
+
+        let endpoint_uri = format!("{}://{}", if use_tls { "https" } else { "http" }, host_part)
+            .parse::<tonic::transport::Uri>()
+            .map_err(|e| Error::String(e.to_string()))?;
+
+        let mut endpoint = tonic::transport::Channel::builder(endpoint_uri);
+        if use_tls {
+            let mut tls = tonic::transport::ClientTlsConfig::new().with_webpki_roots();
+            if let Ok(ca_path) = std::env::var("SAHYADRI_RPC_CA_CERT") {
+                if !ca_path.is_empty() {
+                    let pem = std::fs::read(&ca_path)
+                        .map_err(|e| Error::String(format!("failed to read SAHYADRI_RPC_CA_CERT {}: {}", ca_path, e)))?;
+                    tls = tls.ca_certificate(tonic::transport::Certificate::from_pem(pem));
+                }
+            }
+            endpoint = endpoint.tls_config(tls).map_err(|e| Error::String(e.to_string()))?;
+        }
+
         // gRPC endpoint
         #[cfg(not(feature = "heap"))]
-        let channel =
-            tonic::transport::Channel::builder(url.parse::<tonic::transport::Uri>().map_err(|e| Error::String(e.to_string()))?)
-                .timeout(tokio::time::Duration::from_millis(request_timeout))
-                .connect_timeout(tokio::time::Duration::from_millis(CONNECT_TIMEOUT_DURATION))
-                .connect()
-                .await?;
+        let channel = endpoint
+            .timeout(tokio::time::Duration::from_millis(request_timeout))
+            .connect_timeout(tokio::time::Duration::from_millis(CONNECT_TIMEOUT_DURATION))
+            .connect()
+            .await?;
 
         #[cfg(feature = "heap")]
-        let channel =
-            tonic::transport::Channel::builder(url.parse::<tonic::transport::Uri>().map_err(|e| Error::String(e.to_string()))?)
-                .connect()
-                .await?;
+        let channel = endpoint.connect().await?;
 
         let bytes_rx = &counters.bytes_rx;
         let bytes_tx = &counters.bytes_tx;
@@ -631,17 +681,25 @@ impl Inner {
             .layer(MapRequestBodyLayer::new(move |body| CountBytesBody::new(body, bytes_tx.clone()).boxed_unsync()))
             .service(channel);
 
-        // Build the gRPC client with an interceptor setting the request timeout
+        // Build the gRPC client with an interceptor setting the request timeout and optional Basic-Auth
         #[cfg(not(feature = "heap"))]
         let request_timeout = tokio::time::Duration::from_millis(request_timeout);
         #[cfg(not(feature = "heap"))]
         let mut client = RpcClient::with_interceptor(channel, move |mut req: tonic::Request<()>| {
             req.set_timeout(request_timeout);
+            if let Some(ref auth) = auth_header {
+                req.metadata_mut().insert("authorization", auth.clone());
+            }
             Ok(req)
         });
 
         #[cfg(feature = "heap")]
-        let mut client = RpcClient::new(channel);
+        let mut client = RpcClient::with_interceptor(channel, move |mut req: tonic::Request<()>| {
+            if let Some(ref auth) = auth_header {
+                req.metadata_mut().insert("authorization", auth.clone());
+            }
+            Ok(req)
+        });
 
         client = client
             .max_decoding_message_size(RPC_MAX_MESSAGE_SIZE);
