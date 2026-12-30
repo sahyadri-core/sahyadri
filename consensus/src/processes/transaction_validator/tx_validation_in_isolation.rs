@@ -55,10 +55,9 @@ impl TransactionValidator {
                 if tx.payload.len() >= 10 {
                     let p10 = &tx.payload[..10];
                     if p10 == b"DCRT_STARK" || p10 == b"DUPD_STARK" || p10 == b"DDEC_STARK" {
+                        check_canonical_account_envelope(tx)?;
                         check_did_output_value_ranges(tx)?;
-                        if p10 == b"DCRT_STARK" {
-                            verify_did_create_signature(tx)?;
-                        }
+                        validate_did_op_in_isolation(tx, p10)?;
                         return Ok(());
                     }
                 }
@@ -222,17 +221,37 @@ fn check_did_output_value_ranges(tx: &Transaction) -> TxResult<()> {
 /// Validate DID Create wire structure at stateless admission.
 /// The parent-root AccountState performs authoritative SARAS proof
 /// and one-time-slot verification during block processing.
-fn verify_did_create_signature(tx: &Transaction) -> TxResult<()> {
-    use crate::pipeline::virtual_processor::did_changes::{parse_did_op, DidOp};
+/// Enforce a canonical zeroed outer envelope for account-model transactions so
+/// tx IDs cannot be malleated via unsigned header/envelope fields.
+fn check_canonical_account_envelope(tx: &Transaction) -> TxResult<()> {
+    if tx.version != 0
+        || !tx.inputs.is_empty()
+        || !tx.outputs.is_empty()
+        || tx.lock_time != 0
+        || !tx.subnetwork_id.is_native()
+        || tx.gas != 0
+    {
+        return Err(TxRuleError::Message(
+            "Non-canonical outer envelope for account transaction (expected version=0, no inputs/outputs, lock_time=0, native subnetwork, gas=0)"
+                .to_string(),
+        ));
+    }
+    Ok(())
+}
+
+/// Validate DID operation wire structure at stateless admission for all STARK DID ops.
+/// The parent-root AccountState performs authoritative SARAS proof and slot verification.
+fn validate_did_op_in_isolation(tx: &Transaction, tag: &[u8]) -> TxResult<()> {
+    use crate::pipeline::virtual_processor::did_changes::{parse_did_op, DidOp, MAX_DID_DOC_BYTES};
     use sahyadri_addresses::{Address, Version};
 
-    // The current parent-root AccountState ratchet is unavailable in this
-    // stateless admission phase. Validate wire shape here; the block transition
-    // performs the authoritative SARAS proof and slot verification.
     let op = parse_did_op(&tx.payload)
-        .ok_or_else(|| TxRuleError::Message("DCRT_STARK payload parse failed".to_string()))?;
-    match op {
-        DidOp::Create { did, csm_address, auth_proof, .. } => {
+        .ok_or_else(|| TxRuleError::Message("DID_STARK payload parse failed".to_string()))?;
+    match (tag, op) {
+        (b"DCRT_STARK", DidOp::Create { did, csm_address, document, auth_proof, .. }) => {
+            if document.len() > MAX_DID_DOC_BYTES {
+                return Err(TxRuleError::Message("DCRT_STARK document exceeds size limit".to_string()));
+            }
             if did != format!("did:sahyadri:{}", csm_address) {
                 return Err(TxRuleError::Message("DCRT_STARK did/csm_address mismatch".to_string()));
             }
@@ -257,7 +276,28 @@ fn verify_did_create_signature(tx: &Transaction) -> TxResult<()> {
             }
             Ok(())
         }
-        _ => Ok(()),
+        (b"DUPD_STARK", DidOp::Update { did, document, auth_proof, .. }) => {
+            if !did.starts_with("did:sahyadri:") {
+                return Err(TxRuleError::Message("DUPD_STARK invalid DID prefix".to_string()));
+            }
+            if document.len() > MAX_DID_DOC_BYTES {
+                return Err(TxRuleError::Message("DUPD_STARK document exceeds size limit".to_string()));
+            }
+            if auth_proof.is_empty() {
+                return Err(TxRuleError::Message("DUPD_STARK SARAS authorization proof is empty".to_string()));
+            }
+            Ok(())
+        }
+        (b"DDEC_STARK", DidOp::Deactivate { did, auth_proof, .. }) => {
+            if !did.starts_with("did:sahyadri:") {
+                return Err(TxRuleError::Message("DDEC_STARK invalid DID prefix".to_string()));
+            }
+            if auth_proof.is_empty() {
+                return Err(TxRuleError::Message("DDEC_STARK SARAS authorization proof is empty".to_string()));
+            }
+            Ok(())
+        }
+        _ => Err(TxRuleError::Message("DID_STARK tag/variant mismatch".to_string())),
     }
 }
 
@@ -295,6 +335,7 @@ fn check_transaction_subnetwork(tx: &Transaction) -> TxResult<()> {
 }
 
 fn validate_flash_payload(tx: &Transaction) -> TxResult<()> {
+    check_canonical_account_envelope(tx)?;
     if FlashTransaction::is_flash_tx(tx)
     {
         return Ok(());

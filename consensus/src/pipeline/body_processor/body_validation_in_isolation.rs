@@ -68,10 +68,13 @@ impl BlockBodyProcessor {
             // Calculate the non-contextual masses
             let NonContextualMasses { compute_mass, transient_mass } = self.mass_calculator.calc_non_contextual_masses(tx);
 
-            // Read the storage mass commitment. This value cannot be computed here w/o REGISTRY_UNIT context
-            // so we use the commitment. Later on, when the transaction is verified in context, we use
-            // the context to calculate the expected storage mass and verify it matches this commitment
-            let storage_mass_commitment = tx.mass();
+            // For inputless non-coinbase account transactions, derive storage mass directly
+            // from the computed non-contextual mass instead of trusting a miner-declared value.
+            let storage_mass_commitment = if !tx.is_coinbase() && tx.inputs.is_empty() {
+                compute_mass
+            } else {
+                tx.mass()
+            };
 
             // Sum over the various masses separately
             total_compute_mass = total_compute_mass.saturating_add(compute_mass);

@@ -733,12 +733,11 @@ impl RpcApi for RpcCoreService {
         }
 
         // TODO: consider adding an error field to SubmitBlockReport to document both the report and error fields
-        let _is_synced = self.mining_rule_engine.should_mine(sink_daa_score_timestamp);
+        let is_synced = self.mining_rule_engine.should_mine(sink_daa_score_timestamp);
 
-        // if !self.config.enable_unsynced_mining && !is_synced {
-        // error = "Block not submitted - node is not synced"
-        //  return Ok(SubmitBlockResponse { report: SubmitBlockReport::Reject(SubmitBlockRejectReason::IsInIBD) });
-        // }
+        if !self.config.enable_unsynced_mining && !is_synced {
+            return Ok(SubmitBlockResponse { report: SubmitBlockReport::Reject(SubmitBlockRejectReason::IsInIBD) });
+        }
 
         let try_block: RpcResult<Block> = request.block.try_into();
         if let Err(err) = &try_block {
