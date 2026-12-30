@@ -318,6 +318,7 @@ impl MiningManager {
                 accepted_transactions.push(accepted_transaction);
                 accepted_transactions.extend(self.validate_and_insert_unorphaned_transactions(consensus, unorphaned_transactions));
                 self.counters.increase_tx_counts(1, priority);
+                self.block_template_cache.clear();
 
                 Ok(TransactionInsertion::new(removed, accepted_transactions))
             }

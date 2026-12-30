@@ -537,16 +537,13 @@ impl RpcCoreService {
         payload.extend_from_slice(&(proof_bytes.len() as u32).to_le_bytes());
         payload.extend_from_slice(&proof_bytes);
 
-        let sender_spk = sahyadri_txscript::pay_to_address_script(&sender_address);
         let tx = sahyadri_consensus_core::tx::Transaction::new(
             0,
             vec![],
-            vec![sahyadri_consensus_core::tx::TransactionOutput { value: 0, script_public_key: sender_spk }],
+            vec![],
             0,
-            sahyadri_consensus_core::subnets::SubnetworkId::from_bytes([
-                b'D', b'I', b'D', b'_', 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
-            ]),
-            1000,
+            sahyadri_consensus_core::subnets::SUBNETWORK_ID_NATIVE,
+            0,
             payload,
         );
 
@@ -615,15 +612,10 @@ impl RpcCoreService {
         let tx = sahyadri_consensus_core::tx::Transaction::new(
             0,
             vec![],
-            vec![sahyadri_consensus_core::tx::TransactionOutput {
-                value: 0,
-                script_public_key: sahyadri_consensus_core::tx::ScriptPublicKey::from_vec(0, vec![]),
-            }],
+            vec![],
             0,
-            sahyadri_consensus_core::subnets::SubnetworkId::from_bytes([
-                b'D', b'I', b'D', b'_', 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
-            ]),
-            1000,
+            sahyadri_consensus_core::subnets::SUBNETWORK_ID_NATIVE,
+            0,
             payload,
         );
 
@@ -675,15 +667,10 @@ impl RpcCoreService {
         let tx = sahyadri_consensus_core::tx::Transaction::new(
             0,
             vec![],
-            vec![sahyadri_consensus_core::tx::TransactionOutput {
-                value: 0,
-                script_public_key: sahyadri_consensus_core::tx::ScriptPublicKey::from_vec(0, vec![]),
-            }],
+            vec![],
             0,
-            sahyadri_consensus_core::subnets::SubnetworkId::from_bytes([
-                b'D', b'I', b'D', b'_', 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
-            ]),
-            1000,
+            sahyadri_consensus_core::subnets::SUBNETWORK_ID_NATIVE,
+            0,
             payload,
         );
 

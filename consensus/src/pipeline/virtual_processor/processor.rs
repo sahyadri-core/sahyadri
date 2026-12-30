@@ -139,6 +139,7 @@ pub struct VirtualStateProcessor {
     pub(super) sync_wave_checkpoint_store: Arc<crate::model::stores::sync_wave_checkpoint::DbSyncWaveCheckpointStore>,
     pub(super) ashwa_relations_store: Arc<DbAshwaRelationsStore>,
     pub(super) ashwa_shadow_runner: AshwaShadowRunner,
+    ashwa_window_runner: parking_lot::Mutex<Option<(Hash, Arc<AshwaShadowRunner>)>>,
     pub(super) headers_store: Arc<DbHeadersStore>,
     pub(super) daa_excluded_store: Arc<DbDaaStore>,
     pub(super) block_transactions_store: Arc<DbBlockTransactionsStore>,
@@ -360,6 +361,7 @@ pub fn dhara_pose_last_receipt(
             sync_wave_checkpoint_store: storage.sync_wave_checkpoint_store.clone(),
             ashwa_relations_store: storage.ashwa_relations_store.clone(),
             ashwa_shadow_runner,
+            ashwa_window_runner: parking_lot::Mutex::new(None),
             daa_excluded_store: storage.daa_excluded_store.clone(),
             block_transactions_store: storage.block_transactions_store.clone(),
             pruning_point_store: storage.pruning_point_store.clone(),
@@ -531,18 +533,28 @@ pub fn dhara_pose_last_receipt(
                 .order_prepared_virtual_candidate(prepared)
                 .map_err(|e| RuleError::AshwaConsensusFailed(format!("Ashwa virtual candidate ordering: {e:?}")))?
         } else {
-            let window_runner = AshwaShadowRunner::new_with_cache_budget(
-                window_anchor,
-                crate::processes::ashwa::relations_loader::ASHWA_MAX_WINDOW_BLOCKS,
-                crate::processes::ashwa::relations_loader::ASHWA_MAX_WINDOW_PARENT_EDGES,
-                0,
-            );
-            let prepared = window_runner
-                .prepare_candidate(&reader, candidate, direct_parents.iter().copied())
-                .map_err(|e| RuleError::AshwaConsensusFailed(format!("Ashwa windowed virtual candidate context: {e:?}")))?;
-            window_runner
-                .order_prepared_virtual_candidate(prepared)
-                .map_err(|e| RuleError::AshwaConsensusFailed(format!("Ashwa windowed virtual candidate ordering: {e:?}")))?
+           let window_runner = {
+               let mut guard = self.ashwa_window_runner.lock();
+               match guard.as_ref() {
+                   Some((anchor, runner)) if *anchor == window_anchor => runner.clone(),
+                   _ => {
+                       let runner = Arc::new(AshwaShadowRunner::new_with_cache_budget(
+                           window_anchor,
+                           crate::processes::ashwa::relations_loader::ASHWA_MAX_WINDOW_BLOCKS,
+                           crate::processes::ashwa::relations_loader::ASHWA_MAX_WINDOW_PARENT_EDGES,
+                           64 * 1024 * 1024,
+                       ));
+                       *guard = Some((window_anchor, runner.clone()));
+                       runner
+                   }
+               }
+           };
+           let prepared = window_runner
+               .prepare_candidate_with_cache(&reader, candidate, direct_parents.iter().copied())
+               .map_err(|e| RuleError::AshwaConsensusFailed(format!("Ashwa windowed virtual candidate context: {e:?}")))?;
+           window_runner
+               .order_prepared_virtual_candidate(prepared)
+               .map_err(|e| RuleError::AshwaConsensusFailed(format!("Ashwa windowed virtual candidate ordering: {e:?}")))?
         };
         let chain_parent = result
             .block_consensus
@@ -3322,7 +3334,14 @@ pub fn dhara_pose_last_receipt(
                 let sender_spk = crate::pipeline::virtual_processor::flash_tx::flash_addr_to_spk(&ftx.sender_addr);
                 let balance = match crate::model::stores::account_store::AccountStoreReader::get(&*self.account_store, &sender_spk) {
                     Ok(state) => state.balance,
-                    Err(_) => continue,
+                    Err(e) => {
+                        log::warn!(
+                            "SAHYADRI template: skipping FLASH_TX ({:?}), sender missing in account_store: {:?}",
+                            ftx.flash_id(),
+                            e
+                        );
+                        continue;
+                    }
                 };
                 let prev_spent = sender_spent.get(&ftx.sender_addr).copied().unwrap_or(0);
                 let Some(new_spent) = prev_spent.checked_add(tx_cost) else {

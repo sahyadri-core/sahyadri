@@ -148,7 +148,7 @@ mod dense_rank {
     use super::super::k_coloring::{KColoringError, KColoringRules};
     use super::{RankError, rank_deficit};
 
-    const INLINE_WORDS: usize = 8; // Covers up to 512 blocks on the stack with zero heap allocations.
+    const INLINE_WORDS: usize = 32; // Covers up to 2048 blocks on the stack with zero heap allocations.
 
     #[derive(Clone)]
     enum BitSet {
