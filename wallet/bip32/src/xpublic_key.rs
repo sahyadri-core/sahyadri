@@ -1,7 +1,7 @@
 //! Extended public keys
 //!
 use crate::{
-    ChildNumber, DerivationPath, DilithiumPkHash, Error, ExtendedKey, ExtendedKeyAttrs, ExtendedPrivateKey, KEY_SIZE, KeyFingerprint,
+    ChildNumber, DerivationPath, Bip32PkHash, Error, ExtendedKey, ExtendedKeyAttrs, ExtendedPrivateKey, KEY_SIZE, KeyFingerprint,
     Prefix, PrivateKey, PublicKey, PublicKeyBytes, Result, types::*,
 };
 use borsh::{BorshDeserialize, BorshSerialize};
@@ -10,9 +10,9 @@ use hmac::Mac;
 use serde::{Deserialize, Deserializer, Serialize, Serializer, de};
 use std::fmt;
 
-///// Extended public Dilithium3 ECDSA verification key.
-//#[cfg(feature = "Dilithium3")]
-//#[cfg_attr(docsrs, doc(cfg(feature = "Dilithium3")))]
+///// Extended public verification key.
+//#[cfg(feature = "legacy-xpub")]
+//#[cfg_attr(docsrs, doc(cfg(feature = "legacy-xpub")))]
 //pub type XPub = ExtendedPublicKey<k256::ecdsa::VerifyingKey>;
 
 /// Extended public keys derived using BIP32.
@@ -135,7 +135,7 @@ where
     }
 }
 
-impl fmt::Display for ExtendedPublicKey<DilithiumPkHash> {
+impl fmt::Display for ExtendedPublicKey<Bip32PkHash> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         self.to_string(None).fmt(f)
     }

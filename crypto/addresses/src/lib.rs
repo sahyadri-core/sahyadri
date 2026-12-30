@@ -142,8 +142,8 @@ pub enum Version {
     PubKeyECDSA = 1,
     /// ScriptHash addresses always have the version byte set to 8
     ScriptHash = 8,
-    /// Dilithium3 post-quantum: version 2, payload is 20-byte SHA256 hash of the full Dilithium public key
-    PubKeyDilithium = 129,
+    /// Legacy post-quantum address version 129 (20-byte hash payload; superseded by SignaturelessStark v130)
+    LegacyPubKey = 129,
     /// Pure signatureless 32-byte Poseidon2 address (Bech32m leading 's')
     SignaturelessStark = 130,
 }
@@ -156,7 +156,7 @@ impl TryFrom<&str> for Version {
             "PubKey" => Ok(Version::PubKey),
             "PubKeyECDSA" => Ok(Version::PubKeyECDSA),
             "ScriptHash" => Ok(Version::ScriptHash),
-            "PubKeyDilithium" => Ok(Version::PubKeyDilithium),
+            "LegacyPubKey" => Ok(Version::LegacyPubKey),
             "SignaturelessStark" => Ok(Version::SignaturelessStark),
             _ => Err(AddressError::InvalidVersionString(value.to_owned())),
         }
@@ -169,7 +169,7 @@ impl Version {
             Version::PubKey => 32,
             Version::PubKeyECDSA => 33,
             Version::ScriptHash => 32,
-            Version::PubKeyDilithium => 20,
+            Version::LegacyPubKey => 20,
             Version::SignaturelessStark => 32,
         }
     }
@@ -183,7 +183,7 @@ impl TryFrom<u8> for Version {
             128 => Ok(Version::PubKey),
             1 => Ok(Version::PubKeyECDSA),
             8 => Ok(Version::ScriptHash),
-            129 => Ok(Version::PubKeyDilithium),
+            129 => Ok(Version::LegacyPubKey),
             130 => Ok(Version::SignaturelessStark),
             _ => Err(AddressError::InvalidVersion(value)),
         }
@@ -196,7 +196,7 @@ impl Display for Version {
             Version::PubKey => write!(f, "PubKey"),
             Version::PubKeyECDSA => write!(f, "PubKeyECDSA"),
             Version::ScriptHash => write!(f, "ScriptHash"),
-            Version::PubKeyDilithium => write!(f, "PubKeyDilithium"),
+            Version::LegacyPubKey => write!(f, "LegacyPubKey"),
             Version::SignaturelessStark => write!(f, "SignaturelessStark"),
         }
     }

@@ -70,7 +70,7 @@ mod tests {
 
         let block_hash = Hash::from_bytes([8u8; 32]);
 
-        // Insert 1 dummy tx (no valid Dilithium sig) — not enough for aggregation
+        // Insert 1 dummy tx (no valid SARAS auth) — not enough for aggregation
         let dummy_tx = Transaction::new(
             0, vec![], vec![], 0,
             sahyadri_consensus_core::subnets::SubnetworkId::from_bytes([0u8; 20]),

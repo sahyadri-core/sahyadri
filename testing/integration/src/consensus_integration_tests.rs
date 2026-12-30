@@ -48,7 +48,7 @@ use crate::common::json::{json_line_to_block, json_line_to_trusted_block};
 use flate2::read::GzDecoder;
 use futures_util::{FutureExt, future::try_join_all};
 use itertools::Itertools;
-// use sahyadri_consensus_core::hashing::sighash::calc_Dilithium3_signature_hash;
+// use sahyadri_consensus_core::hashing::sighash::calc_Legacy_signature_hash;
 use sahyadri_consensus_core::muhash::MuHashExtensions;
 use sahyadri_core::core::Core;
 use sahyadri_core::signals::Shutdown;
@@ -1921,7 +1921,7 @@ async fn payload_for_native_tx_test() {
 //
 //     // Set up signing key for signature verification
 //     let (secret_key, _) = secp.generate_keypair(&mut rand::thread_rng());
-//     let keypair = Dilithium::Keypair::from_seckey_slice(Dilithium::DILITHIUM3, &secret_key.secret_bytes()).unwrap();
+//     let keypair = Legacy::Keypair::from_seckey_slice(Legacy::LEGACY, &secret_key.secret_bytes()).unwrap();
 //     let pub_key = keypair.x_only_public_key().0.serialize();
 //
 //     let reused_values = SigHashReusedValuesUnsync::new();
@@ -1996,9 +1996,9 @@ async fn payload_for_native_tx_test() {
 //     tx_for_signing.entries = vec![Some(initial_registry_unit_collection[0].1.clone())];
 //
 //     let signature = {
-//         let hash = calc_Dilithium3_signature_hash(&tx_for_signing.as_verifiable(), 0, SIG_HASH_ALL, &reused_values);
-//         let msg = Dilithium::Message::from_digest_slice(hash.as_bytes().as_slice()).unwrap();
-//         let sig = keypair.sign_Dilithium3(msg);
+//         let hash = calc_Legacy_signature_hash(&tx_for_signing.as_verifiable(), 0, SIG_HASH_ALL, &reused_values);
+//         let msg = Legacy::Message::from_digest_slice(hash.as_bytes().as_slice()).unwrap();
+//         let sig = keypair.sign_Legacy(msg);
 //         let mut signature = sig.as_ref().to_vec();
 //         signature.push(SIG_HASH_ALL.to_u8());
 //         signature
@@ -2031,15 +2031,15 @@ async fn payload_for_native_tx_test() {
 //     use sahyadri_txscript::opcodes::codes::*;
 //     use sahyadri_txscript::pay_to_script_hash_script;
 //     use sahyadri_txscript::script_builder::ScriptBuilder;
-//     use Dilithium::Keypair;
+//     use Legacy::Keypair;
 //
 //     init_allocator_with_default_settings();
 //
 //     let (secret_key, _) = secp.generate_keypair(&mut rand::thread_rng());
-//     let keypair = Keypair::from_seckey_slice(Dilithium::DILITHIUM3, &secret_key.secret_bytes()).unwrap();
+//     let keypair = Keypair::from_seckey_slice(Legacy::LEGACY, &secret_key.secret_bytes()).unwrap();
 //     let pub_key = keypair.x_only_public_key().0.serialize();
 //
-//     // Basic redeem script: check a single Dilithium3 signature against the generated pubkey
+//     // Basic redeem script: check a single Legacy signature against the generated pubkey
 //     let redeem_script = ScriptBuilder::new().add_data(&pub_key).unwrap().add_op(OpCheckSig).unwrap().drain();
 //     let p2sh_script = pay_to_script_hash_script(&redeem_script);
 //     let op_true_spk = ScriptPublicKey::from_vec(0, vec![OpTrue]);
@@ -2081,9 +2081,9 @@ async fn payload_for_native_tx_test() {
 //         let reused_values = SigHashReusedValuesUnsync::new();
 //         let mut tx_for_signing = MutableTransaction::from_tx(tx.clone());
 //         tx_for_signing.entries[0] = Some(registry_unit.clone());
-//         let hash = calc_Dilithium3_signature_hash(&tx_for_signing.as_verifiable(), 0, sig_hash, &reused_values);
-//         let msg = Dilithium::Message::from_digest_slice(hash.as_bytes().as_slice()).unwrap();
-//         let sig = keypair.sign_Dilithium3(msg);
+//         let hash = calc_Legacy_signature_hash(&tx_for_signing.as_verifiable(), 0, sig_hash, &reused_values);
+//         let msg = Legacy::Message::from_digest_slice(hash.as_bytes().as_slice()).unwrap();
+//         let sig = keypair.sign_Legacy(msg);
 //         let mut signature = sig.as_ref().to_vec();
 //         signature.push(sig_hash.to_u8());
 //         ScriptBuilder::new().add_data(&signature).unwrap().add_data(&redeem_script).unwrap().drain()

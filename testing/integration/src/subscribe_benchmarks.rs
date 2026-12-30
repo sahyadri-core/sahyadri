@@ -70,7 +70,7 @@ fn create_client_addresses(index: usize, network_id: &NetworkId) -> Vec<Address>
         .map(|x| {
             Address::new(
                 (*network_id).into(),
-                sahyadri_addresses::Version::PubKeyDilithium,
+                sahyadri_addresses::Version::LegacyPubKey,
                 &Uint256::from_u64(x as u64).to_le_bytes()[..20],
             )
         })

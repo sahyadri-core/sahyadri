@@ -447,7 +447,7 @@ impl RpcCoreService {
         if !request.public_key_hex.is_empty() {
             return Ok(SubmitDidCreateResponse {
                 transaction_id: String::new(),
-                error: Some("Legacy Dilithium public_key_hex is deactivated; leave empty for signatureless DID_STARK".into()),
+                error: Some("Legacy public_key_hex is deactivated; leave empty for signatureless DID_STARK".into()),
             });
         }
 
@@ -567,7 +567,7 @@ impl RpcCoreService {
         if !request.current_public_key_hex.is_empty() {
             return Ok(SubmitDidUpdateResponse {
                 transaction_id: String::new(),
-                error: Some("Legacy Dilithium current_public_key_hex is deactivated; leave empty for DID_STARK".into()),
+                error: Some("Legacy current_public_key_hex is deactivated; leave empty for DID_STARK".into()),
             });
         }
 
@@ -583,7 +583,7 @@ impl RpcCoreService {
         } else if !request.new_public_key_hex.is_empty() {
             return Ok(SubmitDidUpdateResponse {
                 transaction_id: String::new(),
-                error: Some("Legacy Dilithium new_public_key_hex is deactivated; pass JSON document or leave empty".into()),
+                error: Some("Legacy new_public_key_hex is deactivated; pass JSON document or leave empty".into()),
             });
         } else {
             format!(
@@ -644,7 +644,7 @@ impl RpcCoreService {
         if !request.public_key_hex.is_empty() {
             return Ok(SubmitDidDeactivateResponse {
                 transaction_id: String::new(),
-                error: Some("Legacy Dilithium public_key_hex is deactivated; leave empty for DID_STARK".into()),
+                error: Some("Legacy public_key_hex is deactivated; leave empty for DID_STARK".into()),
             });
         }
 
@@ -1471,7 +1471,7 @@ NOTE: This error usually indicates an RPC conversion error between the node and 
             return Ok(RelaySubscribeResponse { subscribed: false, pending: Vec::new(), error: Some("did required".to_string()) });
         }
 
-        // Verify DID ownership via ML-DSA-65 signature proof.
+        // Verify DID ownership via SARAS-256-W16 authorization proof.
         if !self.verify_did_proof(&request.did, &request.proof, request.timestamp) {
             return Ok(RelaySubscribeResponse {
                 subscribed: false,
@@ -1604,7 +1604,7 @@ NOTE: This error usually indicates an RPC conversion error between the node and 
             return Ok(RelayPollResponse { envelopes: Vec::new(), remaining: 0, error: Some("did required".to_string()) });
         }
 
-        // Verify DID ownership via ML-DSA-65 signature proof.
+        // Verify DID ownership via SARAS-256-W16 authorization proof.
         if !self.verify_did_proof(&request.did, &request.proof, request.timestamp) {
             return Ok(RelayPollResponse {
                 envelopes: Vec::new(),

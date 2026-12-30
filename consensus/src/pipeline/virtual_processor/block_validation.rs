@@ -421,7 +421,7 @@ impl VirtualStateProcessor {
     ) -> Vec<(ValidatedTransaction<'a>, usize)> {
         use crate::processes::transaction_validator::tx_validation_in_isolation::validate_flash_payloads_batch;
 
-        // ── Phase 1: batch-parallel Dilithium3 signature verify ──
+        // ── Phase 1: batch-parallel SARAS-256-W16 authorization verify ──
         // Skip coinbase (index 0). Uses VERIFY_POOL (rayon) + AVX2 NTT.
         let candidates: Vec<(usize, &Transaction)> = txs.iter().enumerate().skip(1).collect();
         let candidates_ref: Vec<&Transaction> = candidates.iter().map(|(_, tx)| *tx).collect();

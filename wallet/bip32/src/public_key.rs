@@ -15,13 +15,13 @@ pub trait PublicKey: Sized {
     }
 }
 
-/// Dilithium public key hash for BIP32 (SHA256 of full Dilithium public key).
+/// Public key hash for BIP32 derivation.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, serde::Serialize, serde::Deserialize)]
-pub struct DilithiumPkHash(pub [u8; 32]);
+pub struct Bip32PkHash(pub [u8; 32]);
 
-impl PublicKey for DilithiumPkHash {
+impl PublicKey for Bip32PkHash {
     fn from_bytes(bytes: PublicKeyBytes) -> Result<Self> {
-        Ok(DilithiumPkHash(bytes))
+        Ok(Bip32PkHash(bytes))
     }
 
     fn to_bytes(&self) -> PublicKeyBytes {
@@ -29,6 +29,6 @@ impl PublicKey for DilithiumPkHash {
     }
 
     fn derive_child(&self, _other: PrivateKeyBytes) -> Result<Self> {
-        Err(Error::String("Dilithium does not support public key child derivation".into()))
+        Err(Error::String("Public key child derivation is not supported".into()))
     }
 }

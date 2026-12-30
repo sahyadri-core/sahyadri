@@ -140,7 +140,7 @@ impl Miner {
         // SAHYADRI ACCOUNT MODEL
         //
         // In the account model there is no per-outpoint tracking. A tx is
-        // signed by the sender's ML-DSA-65 pubkey, and validation reads the
+        // authorized by the sender's SARAS-256-W16 ratchet, and validation reads the
         // sender's `AccountState` (balance + recent_flashes) directly from
         // the SMT-backed account store.
         //

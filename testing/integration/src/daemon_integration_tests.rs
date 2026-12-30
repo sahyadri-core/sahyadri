@@ -191,7 +191,7 @@ async fn daemon_registry_units_propagation_test() {
     );
 
     // Some dummy non-monitored address
-    let blank_address = Address::new(sahyadrid1.network.into(), sahyadri_addresses::Version::PubKeyDilithium, &[0; 20]);
+    let blank_address = Address::new(sahyadrid1.network.into(), sahyadri_addresses::Version::LegacyPubKey, &[0; 20]);
 
     // Mine 1000 blocks to daemon #1
     let initial_blocks = coinbase_maturity;

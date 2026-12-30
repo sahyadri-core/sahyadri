@@ -107,7 +107,7 @@ mod tests {
 
     use crate::{
         config::ConfigBuilder, consensus::test_consensus::TestConsensus, constants::TX_VERSION, errors::RuleError,
-        processes::transaction_validator::errors::TxRuleError,
+        processes::coinbase::subsidy_for,
     };
     use sahyadri_consensus_core::{
         api::ConsensusApi,
@@ -117,15 +117,10 @@ mod tests {
         tx::{RegistryRef, Transaction, TransactionInput},
     };
     use sahyadri_core::assert_match;
-    use sahyadri_hashes::Hash;
 
     #[tokio::test]
-    #[ignore]
     async fn validate_body_in_context_test() {
-        let config = ConfigBuilder::new(MAINNET_PARAMS)
-            .skip_proof_of_work()
-            .edit_consensus_params(|p| p.deflationary_phase_daa_score = p.genesis.daa_score + 2)
-            .build();
+        let config = ConfigBuilder::new(MAINNET_PARAMS).skip_proof_of_work().build();
         let consensus = TestConsensus::new(&config);
         let wait_handles = consensus.init();
         let body_processor = consensus.block_body_processor();
@@ -142,11 +137,14 @@ mod tests {
         consensus.validate_and_insert_block(valid_block.to_immutable()).virtual_state_task.await.unwrap();
         {
             let mut block = consensus.build_block_with_parents_and_transactions(2.into(), vec![3.into()], vec![]);
+            let expected_subsidy = subsidy_for(block.header.daa_score, config.bps());
             block.transactions[0].payload[8..16].copy_from_slice(&(5_u64).to_le_bytes());
             block.header.hash_merkle_root = calc_hash_merkle_root(block.transactions.iter());
 
             assert_match!(
-                consensus.validate_and_insert_block(block.clone().to_immutable()).virtual_state_task.await, Err(RuleError::WrongSubsidy(expected,_)) if expected == 50000000000);
+                consensus.validate_and_insert_block(block.clone().to_immutable()).virtual_state_task.await,
+                Err(RuleError::WrongSubsidy(expected, _)) if expected == expected_subsidy
+            );
 
             // The second time we send an invalid block we expect it to be a known invalid.
             assert_match!(
@@ -179,78 +177,26 @@ mod tests {
 
         let valid_block_child = consensus.build_block_with_parents_and_transactions(6.into(), vec![3.into()], vec![]);
         consensus.validate_and_insert_block(valid_block_child.clone().to_immutable()).virtual_state_task.await.unwrap();
+
+        // Account-model transactions with non-zero lock_time are rejected before context
+        // (canonical zeroed envelope), while legacy input-based transactions are rejected in isolation.
         {
-            // The block DAA score is 2, so the subsidy should be calculated according to the deflationary stage.
-            let mut block = consensus.build_block_with_parents_and_transactions(7.into(), vec![6.into()], vec![]);
-            block.transactions[0].payload[8..16].copy_from_slice(&(5_u64).to_le_bytes());
-            block.header.hash_merkle_root = calc_hash_merkle_root(block.transactions.iter());
-            assert_match!(consensus.validate_and_insert_block(block.to_immutable()).virtual_state_task.await, Err(RuleError::WrongSubsidy(expected,_)) if expected == 44000000000);
-        }
-
-        {
-            // Check that the same daa score as the block's daa score or higher fails, but lower passes.
-            let tip_daa_score = valid_block_child.header.daa_score + 1;
-            check_for_lock_time_and_sequence(&consensus, valid_block_child.header.hash, 8.into(), tip_daa_score + 1, 0, false).await;
-            check_for_lock_time_and_sequence(&consensus, valid_block_child.header.hash, 9.into(), tip_daa_score, 0, false).await;
-            check_for_lock_time_and_sequence(&consensus, valid_block_child.header.hash, 10.into(), tip_daa_score - 1, 0, true).await;
-
-            let past_median_time = consensus.ashwa_past_median_time_for_hash(valid_block_child.header.hash) + 1;
-
-            // Check that the same past median time as the block's or higher fails, but lower passes.
-            let tip_daa_score = valid_block_child.header.daa_score + 1;
-            check_for_lock_time_and_sequence(&consensus, valid_block_child.header.hash, 11.into(), past_median_time + 1, 0, false)
-                .await;
-            check_for_lock_time_and_sequence(&consensus, valid_block_child.header.hash, 12.into(), past_median_time, 0, false).await;
-            check_for_lock_time_and_sequence(&consensus, valid_block_child.header.hash, 13.into(), past_median_time - 1, 0, true)
-                .await;
-
-            // We check that if the transaction is marked as finalized it'll pass for any lock time.
-            check_for_lock_time_and_sequence(
-                &consensus,
-                valid_block_child.header.hash,
-                14.into(),
-                past_median_time + 1,
-                u64::MAX,
-                true,
-            )
-            .await;
-
-            check_for_lock_time_and_sequence(&consensus, valid_block_child.header.hash, 15.into(), tip_daa_score + 1, u64::MAX, true)
-                .await;
-        }
-
-        consensus.shutdown(wait_handles);
-    }
-
-    async fn check_for_lock_time_and_sequence(
-        consensus: &TestConsensus,
-        parent: Hash,
-        block_hash: Hash,
-        lock_time: u64,
-        sequence: u64,
-        should_pass: bool,
-    ) {
-        // The block DAA score is 2, so the subsidy should be calculated according to the deflationary stage.
-        let block = consensus.build_block_with_parents_and_transactions(
-            block_hash,
-            vec![parent],
-            vec![Transaction::new(
+            let legacy_tx = Transaction::new(
                 TX_VERSION,
-                vec![TransactionInput::new(RegistryRef::new(1.into(), 0), vec![], sequence, 0)],
+                vec![TransactionInput::new(RegistryRef::new(1.into(), 0), vec![], 0, 0)],
                 vec![],
-                lock_time,
+                0,
                 SUBNETWORK_ID_NATIVE,
                 0,
                 vec![],
-            )],
-        );
-
-        if should_pass {
-            consensus.validate_and_insert_block(block.to_immutable()).virtual_state_task.await.unwrap();
-        } else {
+            );
+            let block = consensus.build_block_with_parents_and_transactions(7.into(), vec![6.into()], vec![legacy_tx]);
             assert_match!(
                 consensus.validate_and_insert_block(block.to_immutable()).virtual_state_task.await,
-                Err(RuleError::TxInContextFailed(_, e)) if matches!(e, TxRuleError::NotFinalized(_)));
+                Err(RuleError::TxInIsolationValidationFailed(_, _))
+            );
         }
+
+        consensus.shutdown(wait_handles);
     }
 }

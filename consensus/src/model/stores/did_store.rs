@@ -69,7 +69,7 @@ use std::sync::Arc;
 ///
 /// - **Unique Identification**: Globally unique DID string
 /// - **Ownership**: Linked to a CSM blockchain address (controller)
-/// - **Cryptographic Identity**: Dilithium3 post-quantum public key
+/// - **Cryptographic Identity**: SARAS-256-W16 post-quantum authorization state
 /// - **Structured Data**: JSON-LD document conforming to W3C DID spec
 /// - **Lifecycle Management**: Active/inactive state, version tracking
 ///
@@ -79,7 +79,7 @@ use std::sync::Arc;
 /// let doc = DidDocument {
 ///     did: "did:sahyadri:ABC123...".to_string(),
 ///     csm_address: "sahyadri:qxyz...".to_string(),
-///     public_key: "dilithium3_pubkey_hex...".to_string(),
+///     public_key: "saras_epoch_state_hex...".to_string(),
 ///     document: r#"{"@context": ["https://w3id.org/did/v1"]}"#.to_string(),
 ///     purposes: vec!["authentication".to_string()],
 ///     services: vec![],
@@ -106,7 +106,7 @@ pub struct DidDocument {
     pub did: String,
     /// Associated CSM blockchain address
     pub csm_address: String,
-    /// Dilithium public key (hex encoded)
+    /// SARAS authorization state (hex encoded)
     pub public_key: String,
     /// DID Document JSON content
     pub document: String,

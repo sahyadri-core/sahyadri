@@ -28,21 +28,21 @@ pub enum ScriptClass {
     PubKeyECDSA,
     /// Pay to script hash
     ScriptHash,
-    PubKeyDilithium,
+    LegacyPubKey,
 }
 
 const NON_STANDARD: &str = "nonstandard";
 const PUB_KEY: &str = "pubkey";
 const PUB_KEY_ECDSA: &str = "pubkeyecdsa";
 const SCRIPT_HASH: &str = "scripthash";
-const PUB_KEY_DILITHIUM: &str = "pubkeydilithium";
+const LEGACY_PUB_KEY: &str = "legacypubkey";
 
 impl ScriptClass {
     pub fn from_script(script_public_key: &ScriptPublicKey) -> Self {
         let script_public_key_ = script_public_key.script();
         if script_public_key.version() == MAX_SCRIPT_PUBLIC_KEY_VERSION {
-            if Self::is_pay_to_pubkey_dilithium(script_public_key_) {
-                ScriptClass::PubKeyDilithium
+            if Self::is_pay_to_legacy_pubkey(script_public_key_) {
+                ScriptClass::LegacyPubKey
             } else if Self::is_pay_to_pubkey(script_public_key_) {
                 ScriptClass::PubKey
             } else if Self::is_pay_to_pubkey_ecdsa(script_public_key_) {
@@ -86,7 +86,7 @@ impl ScriptClass {
     }
 
     #[inline(always)]
-    pub fn is_pay_to_pubkey_dilithium(script_public_key: &[u8]) -> bool {
+    pub fn is_pay_to_legacy_pubkey(script_public_key: &[u8]) -> bool {
         (script_public_key.len() == 22) && // 1 opcode + 20 data + 1 opcode
         (script_public_key[0] == 0x14) &&  // OP_PUSHBYTES_20
         (script_public_key[21] == opcodes::codes::OpCheckSig)
@@ -98,7 +98,7 @@ impl ScriptClass {
             ScriptClass::PubKey => PUB_KEY,
             ScriptClass::PubKeyECDSA => PUB_KEY_ECDSA,
             ScriptClass::ScriptHash => SCRIPT_HASH,
-            ScriptClass::PubKeyDilithium => PUB_KEY_DILITHIUM,
+            ScriptClass::LegacyPubKey => LEGACY_PUB_KEY,
         }
     }
 
@@ -108,7 +108,7 @@ impl ScriptClass {
             ScriptClass::PubKey => MAX_SCRIPT_PUBLIC_KEY_VERSION,
             ScriptClass::PubKeyECDSA => MAX_SCRIPT_PUBLIC_KEY_VERSION,
             ScriptClass::ScriptHash => MAX_SCRIPT_PUBLIC_KEY_VERSION,
-            ScriptClass::PubKeyDilithium => MAX_SCRIPT_PUBLIC_KEY_VERSION,
+            ScriptClass::LegacyPubKey => MAX_SCRIPT_PUBLIC_KEY_VERSION,
         }
     }
 }
@@ -128,7 +128,7 @@ impl FromStr for ScriptClass {
             PUB_KEY => Ok(ScriptClass::PubKey),
             PUB_KEY_ECDSA => Ok(ScriptClass::PubKeyECDSA),
             SCRIPT_HASH => Ok(ScriptClass::ScriptHash),
-            PUB_KEY_DILITHIUM => Ok(ScriptClass::PubKeyDilithium),
+            LEGACY_PUB_KEY => Ok(ScriptClass::LegacyPubKey),
             _ => Err(Error::InvalidScriptClass(script_class.to_string())),
         }
     }
@@ -148,7 +148,7 @@ impl From<Version> for ScriptClass {
             Version::PubKey => ScriptClass::PubKey,
             Version::PubKeyECDSA => ScriptClass::PubKeyECDSA,
             Version::ScriptHash => ScriptClass::ScriptHash,
-            Version::PubKeyDilithium => ScriptClass::PubKeyDilithium,
+            Version::LegacyPubKey => ScriptClass::LegacyPubKey,
             Version::SignaturelessStark => ScriptClass::PubKey,
         }
     }

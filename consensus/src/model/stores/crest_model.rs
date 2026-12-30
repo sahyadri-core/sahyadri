@@ -229,14 +229,14 @@ impl CrestService {
 /// Cryptographic Verification Method
 ///
 /// Represents a public key bound to this DID identity.
-/// Supports Dilithium3 post-quantum cryptography natively.
+/// Supports SARAS-256-W16 post-quantum cryptography natively.
 ///
 /// # Example
 ///
 /// ```ignore
 /// let auth_key = CrestVerificationMethod {
 ///     id: "#auth-key-1".to_string(),
-///     type_: "Dilithium3VerificationKey2024".to_string(),
+///     type_: "Saras256VerificationKey2026".to_string(),
 ///     controller: "did:sahyadri:abc123".to_string(),
 ///     public_key_multibase: Some("z...multibase...".to_string()),
 ///     purpose: CrestPurpose::Authentication,
@@ -248,7 +248,7 @@ pub struct CrestVerificationMethod {
     pub id: String,
 
     /// Verification method type
-    /// Standard: "Dilithium3VerificationKey2024"
+    /// Standard: "Saras256VerificationKey2026"
     /// Legacy: "Ed25519VerificationKey2018", "EcdsaSecp256k1VerificationKey2019"
     pub type_: String,
 
@@ -279,11 +279,11 @@ impl Default for CrestVerificationMethod {
 }
 
 impl CrestVerificationMethod {
-    /// Create Dilithium3 verification method (recommended for Sahyadri)
-    pub fn dilithium3(id: &str, controller: &str, multibase_pubkey: &str, purpose: CrestPurpose) -> Self {
+    /// Create SARAS-256-W16 verification method (recommended for Sahyadri)
+    pub fn saras256(id: &str, controller: &str, multibase_pubkey: &str, purpose: CrestPurpose) -> Self {
         Self {
             id: id.to_string(),
-            type_: "Dilithium3VerificationKey2024".to_string(),
+            type_: "Saras256VerificationKey2026".to_string(),
             controller: controller.to_string(),
             public_key_multibase: Some(multibase_pubkey.to_string()),
             public_key_base58: None,
@@ -303,9 +303,9 @@ impl CrestVerificationMethod {
         }
     }
 
-    /// Check if this is a post-quantum key (Dilithium)
+    /// Check if this is a post-quantum key (SARAS-256-W16)
     pub fn is_post_quantum(&self) -> bool {
-        self.type_.contains("Dilithium")
+        self.type_.contains("Saras256")
     }
 
     /// Extract raw public key bytes (tries multibase first, then base58)
@@ -354,10 +354,10 @@ impl CrestVerificationMethod {
 /// let mut identity = CrestDocument::new(
 ///     "did:sahyadri:Wxyz...",
 ///     "sahyadri:qABC...",
-///     "dilithium_pubkey_hex..."
+///     "saras_epoch_state_hex..."
 /// );
 ///
-/// identity.add_authentication(CrestVerificationMethod::dilithium3(
+/// identity.add_authentication(CrestVerificationMethod::saras256(
 ///     "#auth-1",
 ///     &identity.id,
 ///     "z...multibase...",
@@ -422,7 +422,7 @@ pub struct CrestDocument {
     /// Associated CSM blockchain address (for token transfers, staking, etc.)
     pub csm_address: String,
 
-    /// Raw Dilithium3 public key in hex format (for on-chain signature verification)
+    /// Encoded SARAS-256-W16 authorization state in hex format
     pub public_key_hex: String,
 }
 
@@ -461,7 +461,7 @@ impl CrestDocument {
     ///
     /// * `did` - Full DID identifier (e.g., "did:sahyadri:Wxyz...")
     /// * `csm_address` - Associated CSM blockchain address
-    /// * `public_key_hex` - Dilithium3 public key in hex format
+    /// * `public_key_hex` - SARAS-256-W16 authorization state in hex format
     ///
     /// # Example
     ///
@@ -469,7 +469,7 @@ impl CrestDocument {
     /// let doc = CrestDocument::new(
     ///     "did:sahyadri:WxyzAbc123",
     ///     "sahyadri:qrp8jXhK7LmNoPqRsTuVwXyZ",
-    ///     "dilithium3_hex_public_key_here..."
+    ///     "saras_epoch_state_hex_here..."
     /// );
     /// assert!(doc.active()); // New identities are active by default
     /// ```
@@ -831,17 +831,17 @@ impl CrestBuilder {
         Self { inner: CrestDocument::new(did, csm_address, public_key_hex) }
     }
 
-    /// Add Dilithium3 authentication key
+    /// Add SARAS-256-W16 authentication key
     pub fn with_authentication(mut self, id: &str, multibase_pubkey: &str) -> Self {
-        let vm = CrestVerificationMethod::dilithium3(id, &self.inner.id, multibase_pubkey, CrestPurpose::Authentication);
+        let vm = CrestVerificationMethod::saras256(id, &self.inner.id, multibase_pubkey, CrestPurpose::Authentication);
         // Ignore errors during build — validate at end
         let _ = self.inner.add_authentication(vm);
         self
     }
 
-    /// Add Dilithium3 key agreement key
+    /// Add SARAS-256-W16 key agreement key
     pub fn with_key_agreement(mut self, id: &str, multibase_pubkey: &str) -> Self {
-        let vm = CrestVerificationMethod::dilithium3(id, &self.inner.id, multibase_pubkey, CrestPurpose::KeyAgreement);
+        let vm = CrestVerificationMethod::saras256(id, &self.inner.id, multibase_pubkey, CrestPurpose::KeyAgreement);
         let _ = self.inner.add_key_agreement(vm);
         self
     }

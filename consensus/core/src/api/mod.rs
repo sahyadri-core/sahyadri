@@ -62,7 +62,7 @@ pub struct DidDocumentDto {
     pub did: String,
     /// Associated CSM blockchain address
     pub csm_address: String,
-    /// Dilithium public key (hex encoded)
+    /// SARAS authorization state (hex encoded)
     pub public_key: String,
     /// DID Document JSON content
     pub document: String,

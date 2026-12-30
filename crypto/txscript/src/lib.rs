@@ -52,12 +52,12 @@ type DynOpcodeImplementation<Tx, Reused> = Box<dyn OpCodeImplementation<Tx, Reus
 
 #[derive(Clone, Hash, PartialEq, Eq)]
 enum Signature {
-    Dilithium(Vec<u8>),
+    Legacy(Vec<u8>),
 }
 
 #[derive(Clone, Hash, PartialEq, Eq)]
 enum PublicKey {
-    Dilithium(Vec<u8>),
+    Legacy(Vec<u8>),
 }
 
 // TODO: Make it pub(crate)
@@ -501,7 +501,7 @@ impl<'a, T: VerifiableTransaction, Reused: SigHashReusedValues> TxScriptEngine<'
                 }
                 // SAFETY: we just checked the len
                 let pub_key = pub_key_iter.next().unwrap();
-                let check_signature_result = self.check_dilithium_signature_legacy(hash_type, pub_key.as_slice(), signature);
+                let check_signature_result = self.check_legacy_signature_with_hash_type(hash_type, pub_key.as_slice(), signature);
                 match check_signature_result {
                     Ok(valid) => {
                         if valid {
@@ -525,7 +525,7 @@ impl<'a, T: VerifiableTransaction, Reused: SigHashReusedValues> TxScriptEngine<'
     }
 
     #[inline]
-    fn check_dilithium_signature(&mut self, pk_hash: &[u8], sig_blob: &[u8]) -> Result<bool, TxScriptError> {
+    fn check_legacy_signature(&mut self, pk_hash: &[u8], sig_blob: &[u8]) -> Result<bool, TxScriptError> {
         self.runtime_sig_op_counter.consume_sig_op()?;
         match self.script_source {
             ScriptSource::TxInput { tx, idx, .. } => {
@@ -541,7 +541,7 @@ impl<'a, T: VerifiableTransaction, Reused: SigHashReusedValues> TxScriptEngine<'
                     .map_err(|_| TxScriptError::InvalidSigHashType(*sig_blob.last().unwrap()))?;
                 // Parse pk and sig from sig_blob (last byte is sighash, before that sig, before that pk)
                 // We need to know pk size to split
-                let pk_size = 1952; // Dilithium3 pubkey size
+                let pk_size = 1952; // Legacy pubkey size
                 let expected_min = pk_size + 1 + 1; // pk + at least 1 byte sig + sighash
                 if sig_blob_len < expected_min {
                     return Err(TxScriptError::InvalidSignature("sig blob too short".into()));
@@ -557,8 +557,8 @@ impl<'a, T: VerifiableTransaction, Reused: SigHashReusedValues> TxScriptEngine<'
                 let sig_hash = calc_signature_hash(tx, idx, sighash_type, self.reused_values);
                 let msg_bytes = sig_hash.as_bytes().as_slice().to_vec();
                 let sig_cache_key = SigCacheKey {
-                    signature: Signature::Dilithium(sig_bytes.to_vec()),
-                    pub_key: PublicKey::Dilithium(pk_bytes.to_vec()),
+                    signature: Signature::Legacy(sig_bytes.to_vec()),
+                    pub_key: PublicKey::Legacy(pk_bytes.to_vec()),
                     message: msg_bytes.clone(),
                 };
                 match self.sig_cache.get(&sig_cache_key) {
@@ -566,7 +566,7 @@ impl<'a, T: VerifiableTransaction, Reused: SigHashReusedValues> TxScriptEngine<'
                     None => {
                         let _ = (pk_bytes, sig_bytes, msg_bytes, sig_cache_key);
                         return Err(TxScriptError::InvalidSignature(
-                            "Legacy Dilithium signatures are disabled; use SARAS-256-W16".into(),
+                            "Legacy signatures are disabled; use SARAS-256-W16".into(),
                         ));
                     }
                 }
@@ -575,7 +575,7 @@ impl<'a, T: VerifiableTransaction, Reused: SigHashReusedValues> TxScriptEngine<'
         }
     }
 
-    fn check_dilithium_signature_legacy(&mut self, hash_type: SigHashType, key: &[u8], sig: &[u8]) -> Result<bool, TxScriptError> {
+    fn check_legacy_signature_with_hash_type(&mut self, hash_type: SigHashType, key: &[u8], sig: &[u8]) -> Result<bool, TxScriptError> {
         // The signature blob ends with the sighash type that was used at
         // signing time. If that type differs from the type expected by the
         // calling script, the signature was produced under a different
@@ -591,7 +591,7 @@ impl<'a, T: VerifiableTransaction, Reused: SigHashReusedValues> TxScriptEngine<'
         if embedded.to_u8() != hash_type.to_u8() {
             return Ok(false);
         }
-        self.check_dilithium_signature(key, sig)
+        self.check_legacy_signature(key, sig)
     }
 }
 
@@ -1045,7 +1045,7 @@ mod tests {
         /// Single signature script with one signature and its corresponding public key.
         Single(SignatureData),
 
-        /// Mixed signature script that mix different signature types (e.g., ECDSA and Dilithium3)
+        /// Mixed signature script that mix different signature types (e.g., ECDSA and Legacy)
         Mixed(Vec<SignatureData>),
 
         /// Empty signature script builder
@@ -1096,16 +1096,16 @@ mod tests {
     //     fn test_runtime_sig_op_count() -> ScriptBuilderResult<()> {
     //         // Setup keys and test environment
     //         let (secret_key, _) = secp.generate_keypair(&mut rand::thread_rng());
-    //         let keypair = Dilithium::Keypair::from_seckey_slice(Dilithium::DILITHIUM3, &secret_key.secret_bytes()).unwrap();
+    //         let keypair = Legacy::Keypair::from_seckey_slice(Legacy::LEGACY, &secret_key.secret_bytes()).unwrap();
     //
     //         let sig_cache = Cache::new(10_000);
     //         let reused_values = SigHashReusedValuesUnsync::new();
     //
     //         // Helper functions for creating signatures
-    //         let create_Dilithium3_signature = move |tx: &MutableTransaction<Transaction>, reused: &SigHashReusedValuesUnsync| {
+    //         let create_Legacy_signature = move |tx: &MutableTransaction<Transaction>, reused: &SigHashReusedValuesUnsync| {
     //             let hash = calc_signature_hash(&tx.as_verifiable(), 0, SIG_HASH_ALL, reused);
-    //             let msg = Dilithium::Message::from_digest_slice(hash.as_bytes().as_slice()).unwrap();
-    //             let sig = keypair.sign_Dilithium3(msg);
+    //             let msg = Legacy::Message::from_digest_slice(hash.as_bytes().as_slice()).unwrap();
+    //             let sig = keypair.sign_Legacy(msg);
     //             let mut signature = sig.as_ref().to_vec();
     //             signature.push(SIG_HASH_ALL.to_u8());
     //             SignatureData { signature, public_key: keypair.x_only_public_key().0.serialize().to_vec() }
@@ -1113,7 +1113,7 @@ mod tests {
     //
     //         let create_ecdsa_signature = move |tx: &MutableTransaction<Transaction>, reused: &SigHashReusedValuesUnsync| {
     //             let hash = calc_ecdsa_signature_hash(&tx.as_verifiable(), 0, SIG_HASH_ALL, reused);
-    //             let msg = Dilithium::Message::from_digest_slice(hash.as_bytes().as_slice()).unwrap();
+    //             let msg = Legacy::Message::from_digest_slice(hash.as_bytes().as_slice()).unwrap();
     //             let sig = keypair.secret_key().sign_ecdsa(msg);
     //             let mut signature = sig.serialize_compact().to_vec();
     //             signature.push(SIG_HASH_ALL.to_u8());
@@ -1121,11 +1121,11 @@ mod tests {
     //         };
     //
     //         let test_cases = vec![
-    //             // Basic Dilithium3 CheckSig
+    //             // Basic Legacy CheckSig
     //             TestCase {
-    //                 name: "Basic Dilithium3 CheckSig - Single signature",
+    //                 name: "Basic Legacy CheckSig - Single signature",
     //                 script_builder: Box::new(|sb| sb.add_op(OpCheckSig)),
-    //                 sig_builder: Box::new(move |tx, reused| SignatureScriptBuilder::Single(create_Dilithium3_signature(tx, reused))),
+    //                 sig_builder: Box::new(move |tx, reused| SignatureScriptBuilder::Single(create_Legacy_signature(tx, reused))),
     //                 expected_sig_ops: 1,
     //                 sig_op_limit: 1,
     //                 should_pass: true,
@@ -1139,12 +1139,12 @@ mod tests {
     //                 sig_op_limit: 1,
     //                 should_pass: true,
     //             },
-    //             // Mixed Dilithium3 and ECDSA
+    //             // Mixed Legacy and ECDSA
     //             TestCase {
-    //                 name: "Mixed Dilithium3 and ECDSA - Within limit",
+    //                 name: "Mixed Legacy and ECDSA - Within limit",
     //                 script_builder: Box::new(|sb| sb.add_op(OpCheckSigVerify)?.add_op(OpCheckSigECDSA)),
     //                 sig_builder: Box::new(move |tx, reused| {
-    //                     SignatureScriptBuilder::Mixed(vec![create_ecdsa_signature(tx, reused), create_Dilithium3_signature(tx, reused)])
+    //                     SignatureScriptBuilder::Mixed(vec![create_ecdsa_signature(tx, reused), create_Legacy_signature(tx, reused)])
     //                 }),
     //                 expected_sig_ops: 2,
     //                 sig_op_limit: 2,
@@ -1162,7 +1162,7 @@ mod tests {
     //                         .add_op(OpCheckMultiSig)
     //                 }),
     //                 sig_builder: Box::new(move |tx, reused| {
-    //                     let sig = create_Dilithium3_signature(tx, reused);
+    //                     let sig = create_Legacy_signature(tx, reused);
     //                     SignatureScriptBuilder::Multisig(vec![sig.clone(), sig])
     //                 }),
     //                 expected_sig_ops: 2,
@@ -1170,10 +1170,10 @@ mod tests {
     //                 should_pass: true,
     //             },
     //             TestCase {
-    //                 name: "Mixed Dilithium3 and ECDSA - Exceeds limit",
+    //                 name: "Mixed Legacy and ECDSA - Exceeds limit",
     //                 script_builder: Box::new(|sb| sb.add_op(OpCheckSigVerify)?.add_op(OpCheckSigECDSA)),
     //                 sig_builder: Box::new(move |tx, reused| {
-    //                     SignatureScriptBuilder::Mixed(vec![create_ecdsa_signature(tx, reused), create_Dilithium3_signature(tx, reused)])
+    //                     SignatureScriptBuilder::Mixed(vec![create_ecdsa_signature(tx, reused), create_Legacy_signature(tx, reused)])
     //                 }),
     //                 expected_sig_ops: 2,
     //                 sig_op_limit: 1,

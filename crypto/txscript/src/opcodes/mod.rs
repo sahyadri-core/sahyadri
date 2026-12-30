@@ -745,9 +745,9 @@ opcode_list! {
     }
 
     opcode OpCheckSigECDSA<0xab, 1>(self, vm) {
-        // Deprecated: now same as OpCheckSig (Dilithium)
+        // Deprecated: legacy OpCheckSig
         let [sig_blob, pk_hash] = vm.dstack.pop_raw()?;
-        match vm.check_dilithium_signature(pk_hash.as_slice(), sig_blob.as_slice()) {
+        match vm.check_legacy_signature(pk_hash.as_slice(), sig_blob.as_slice()) {
             Ok(valid) => {
                 vm.dstack.push_item(valid)?;
                 Ok(())
@@ -760,7 +760,7 @@ opcode_list! {
 
     opcode OpCheckSig<0xac, 1>(self, vm) {
         let [sig_blob, pk_hash] = vm.dstack.pop_raw()?;
-        match vm.check_dilithium_signature(pk_hash.as_slice(), sig_blob.as_slice()) {
+        match vm.check_legacy_signature(pk_hash.as_slice(), sig_blob.as_slice()) {
             Ok(valid) => {
                 vm.dstack.push_item(valid)?;
                 Ok(())

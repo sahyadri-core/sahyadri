@@ -67,7 +67,7 @@ pub fn multisig_redeem_script_ecdsa(pub_keys: impl Iterator<Item = impl Borrow<[
     Ok(builder.drain())
 }
 
-// // TODO: Rewrite multisig tests for Dilithium
+// // TODO: Rewrite multisig tests for Legacy
 // // #[cfg(test)]
 // // mod tests {
 //     use super::*;
@@ -75,14 +75,14 @@ pub fn multisig_redeem_script_ecdsa(pub_keys: impl Iterator<Item = impl Borrow<[
 //     use core::str::FromStr;
 //     use sahyadri_consensus_core::{
 //         hashing::{
-//             sighash::{SigHashReusedValuesUnsync, calc_ecdsa_signature_hash, calc_Dilithium3_signature_hash},
+//             sighash::{SigHashReusedValuesUnsync, calc_ecdsa_signature_hash, calc_Legacy_signature_hash},
 //             sighash_type::SIG_HASH_ALL,
 //         },
 //         subnets::SubnetworkId,
 //         tx::*,
 //     };
 //     use rand::thread_rng;
-//     use Dilithium::Keypair;
+//     use Legacy::Keypair;
 //     use std::{iter, iter::empty};
 //
 //     struct Input {
@@ -93,16 +93,16 @@ pub fn multisig_redeem_script_ecdsa(pub_keys: impl Iterator<Item = impl Borrow<[
 //
 //     fn kp() -> [Keypair; 3] {
 //         let kp1 = Keypair::from_seckey_slice(
-//             Dilithium::DILITHIUM3,
+//             Legacy::LEGACY,
 //             hex::decode("1d99c236b1f37b3b845336e6c568ba37e9ced4769d83b7a096eec446b940d160").unwrap().as_slice(),
 //         )
 //         .unwrap();
 //         let kp2 = Keypair::from_seckey_slice(
-//             Dilithium::DILITHIUM3,
+//             Legacy::LEGACY,
 //             hex::decode("349ca0c824948fed8c2c568ce205e9d9be4468ef099cad76e3e5ec918954aca4").unwrap().as_slice(),
 //         )
 //         .unwrap();
-//         let kp3 = Keypair::new(Dilithium::DILITHIUM3, &mut thread_rng());
+//         let kp3 = Keypair::new(Legacy::LEGACY, &mut thread_rng());
 //         [kp1, kp2, kp3]
 //     }
 //
@@ -157,17 +157,17 @@ pub fn multisig_redeem_script_ecdsa(pub_keys: impl Iterator<Item = impl Borrow<[
 //
 //         let reused_values = SigHashReusedValuesUnsync::new();
 //         let sig_hash = if !is_ecdsa {
-//             calc_Dilithium3_signature_hash(&tx.as_verifiable(), 0, SIG_HASH_ALL, &reused_values)
+//             calc_Legacy_signature_hash(&tx.as_verifiable(), 0, SIG_HASH_ALL, &reused_values)
 //         } else {
 //             calc_ecdsa_signature_hash(&tx.as_verifiable(), 0, SIG_HASH_ALL, &reused_values)
 //         };
-//         let msg = Dilithium::Message::from_digest_slice(sig_hash.as_bytes().as_slice()).unwrap();
+//         let msg = Legacy::Message::from_digest_slice(sig_hash.as_bytes().as_slice()).unwrap();
 //         let signatures: Vec<_> = inputs
 //             .iter()
 //             .filter(|input| input.sign)
 //             .flat_map(|input| {
 //                 if !is_ecdsa {
-//                     let sig = *input.kp.sign_Dilithium3(msg).as_ref();
+//                     let sig = *input.kp.sign_Legacy(msg).as_ref();
 //                     iter::once(OpData65).chain(sig).chain([SIG_HASH_ALL.to_u8()])
 //                 } else {
 //                     let sig = input.kp.secret_key().sign_ecdsa(msg).serialize_compact();

@@ -98,7 +98,7 @@ impl TransactionValidator {
     /// 1. Expiry (u64 compare — fail fast)
     /// 2. Fee minimum
     /// 3. Replay (bounded `recent_flashes` lookup)
-    /// 4. Signature (ML-DSA-65 — CPU heavy)
+    /// 4. Authorization (SARAS-256-W16)
     /// 5. Balance (state read + compare)
     /// Validate a pure signatureless FlashTransaction.
     /// Check order (cheap -> expensive):

@@ -12,15 +12,15 @@ pub trait PrivateKey: Sized {
     fn public_key(&self) -> Self::PublicKey;
 }
 
-/// Dilithium seed-based private key for BIP32 derivation.
+/// Seed-based private key for BIP32 derivation.
 #[derive(Clone)]
-pub struct DilithiumSeed(pub [u8; 32]);
+pub struct Bip32Seed(pub [u8; 32]);
 
-impl PrivateKey for DilithiumSeed {
-    type PublicKey = crate::DilithiumPkHash;
+impl PrivateKey for Bip32Seed {
+    type PublicKey = crate::Bip32PkHash;
 
     fn from_bytes(bytes: &PrivateKeyBytes) -> Result<Self> {
-        Ok(DilithiumSeed(*bytes))
+        Ok(Bip32Seed(*bytes))
     }
 
     fn to_bytes(&self) -> PrivateKeyBytes {
@@ -34,13 +34,13 @@ impl PrivateKey for DilithiumSeed {
         let hash = hasher.finalize();
         let mut child_seed = [0u8; 32];
         child_seed.copy_from_slice(&hash[..32]);
-        Ok(DilithiumSeed(child_seed))
+        Ok(Bip32Seed(child_seed))
     }
 
     fn public_key(&self) -> Self::PublicKey {
         let hash = Sha256::digest(self.0);
         let mut pk_bytes = [0u8; 32];
         pk_bytes.copy_from_slice(&hash[..32]);
-        crate::DilithiumPkHash(pk_bytes)
+        crate::Bip32PkHash(pk_bytes)
     }
 }

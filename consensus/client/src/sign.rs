@@ -21,6 +21,6 @@ impl<'a> Signed<'a> {
 #[allow(clippy::result_large_err)]
 pub fn sign_with_multiple_v3<'a>(_tx: &'a Transaction, _seeds: &[[u8; 32]]) -> crate::result::Result<Signed<'a>> {
     Err(crate::imports::Error::Custom(
-        "Legacy Dilithium signing is removed; use SARAS-256-W16 Flash Transactions".to_string(),
+        "Legacy signing is removed; use SARAS-256-W16 Flash Transactions".to_string(),
     ))
 }
