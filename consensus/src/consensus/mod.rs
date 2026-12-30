@@ -644,7 +644,8 @@ impl ConsensusApi for Consensus {
 
     fn get_account_balance(&self, address: &sahyadri_addresses::Address) -> Option<u64> {
         let script_public_key = sahyadri_txscript::pay_to_address_script(address);
-        self.storage.account_store.get(&script_public_key).ok().map(|state| state.balance)
+        let daa_score = self.get_virtual_daa_score();
+        self.storage.account_store.get(&script_public_key).ok().map(|state| state.spendable_balance(daa_score))
     }
 
     fn export_sync_wave(

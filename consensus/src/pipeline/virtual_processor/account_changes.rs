@@ -24,7 +24,7 @@ use crate::model::stores::account_states::AccountStatesStoreReader;
 use crate::model::stores::account_store::AccountState;
 
 use sahyadri_consensus_core::model::proof::{
-    AccountProof, AccountProofFlashEntry, AccountProofPayload, AccountProofState, AccountProofTerminal,
+    AccountProof, AccountProofFlashEntry, AccountProofPayload, AccountProofPendingReward, AccountProofState, AccountProofTerminal,
 };
 
 #[derive(Debug)]
@@ -124,6 +124,32 @@ pub fn compute_block_account_changes_with_saras_flash_context(
     saras_net_id: u32,
     saras_network_domain: &[u8],
 ) -> Result<(H256, Vec<(ScriptPublicKey, AccountState)>), AccountError> {
+    compute_block_account_changes_with_saras_flash_maturity(
+        parent_root,
+        smt_overlay,
+        state_store,
+        flash_txs,
+        rewards,
+        daa_score,
+        fee_sinks,
+        saras_net_id,
+        saras_network_domain,
+        0,
+    )
+}
+
+pub fn compute_block_account_changes_with_saras_flash_maturity(
+    parent_root: H256,
+    smt_overlay: &mut impl NodeStore,
+    state_store: &dyn AccountStatesStoreReader,
+    flash_txs: &[FlashTransaction],
+    rewards: &[(ScriptPublicKey, u64)],
+    daa_score: u64,
+    fee_sinks: Option<&FeeSinks>,
+    saras_net_id: u32,
+    saras_network_domain: &[u8],
+    coinbase_maturity: u64,
+) -> Result<(H256, Vec<(ScriptPublicKey, AccountState)>), AccountError> {
     use std::collections::HashMap;
 
     let mut touched: HashMap<ScriptPublicKey, AccountState> = HashMap::new();
@@ -167,12 +193,19 @@ pub fn compute_block_account_changes_with_saras_flash_context(
             touched.insert(miner_spk.clone(), s);
         }
         let miner = touched.get_mut(miner_spk).unwrap();
-        miner.balance = miner.balance.checked_add(*amount).ok_or(AccountError::ArithmeticOverflow)?;
+        miner.mature_pending_rewards(daa_score).map_err(|_| AccountError::ArithmeticOverflow)?;
+        if coinbase_maturity == 0 {
+            miner.balance = miner.balance.checked_add(*amount).ok_or(AccountError::ArithmeticOverflow)?;
+        } else {
+            let mature_daa = daa_score.saturating_add(coinbase_maturity);
+            miner.add_pending_reward(*amount, mature_daa).map_err(|_| AccountError::ArithmeticOverflow)?;
+        }
     }
 
-    // ── 3. Prune expired flashes on all touched accounts ───────
+    // ── 3. Prune expired flashes & promote mature rewards ──────
     for state in touched.values_mut() {
         state.prune_recent_flashes(daa_score);
+        state.mature_pending_rewards(daa_score).map_err(|_| AccountError::ArithmeticOverflow)?;
     }
 
     // ── 4. Update SMT and produce the new root ─────────────────
@@ -314,6 +347,14 @@ pub fn prove_account<S: NodeStore>(
                             saras_index: s.saras_index,
                             saras_commitment: s.saras_commitment,
                             saras_used_bitmap: s.saras_used_bitmap,
+                            pending_rewards: s
+                                .pending_rewards
+                                .iter()
+                                .map(|r| AccountProofPendingReward {
+                                    amount: r.amount,
+                                    mature_daa_score: r.mature_daa_score,
+                                })
+                                .collect(),
                         }),
                         *value,
                     ),
@@ -369,7 +410,7 @@ mod proof_generation_tests {
     }
 
     fn test_state(balance: u64) -> AccountState {
-        AccountState { balance, recent_flashes: vec![], saras_index: 0, saras_commitment: None, saras_used_bitmap: 0 }
+        AccountState::new(balance)
     }
 
     /// Insert an account into a fresh SMT, return (store, root, state_hash, state_store).
@@ -587,6 +628,11 @@ pub fn apply_flash_transactions(
         };
 
         let Some(total_debit) = tx.amount.checked_add(tx.fee) else { continue };
+        touched
+            .get_mut(&sender_spk)
+            .unwrap()
+            .mature_pending_rewards(daa_score)
+            .map_err(|_| AccountError::ArithmeticOverflow)?;
         let Some(sender_after) = touched.get(&sender_spk).unwrap().balance.checked_sub(total_debit) else {
             return Err(AccountError::InvalidFlashAuthorization);
         };

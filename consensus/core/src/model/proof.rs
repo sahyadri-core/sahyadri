@@ -60,6 +60,15 @@ pub struct AccountProofState {
     #[serde(default)]
     pub saras_commitment: Option<[u8; 32]>,
     pub saras_used_bitmap: u64,
+    #[serde(default)]
+    pub pending_rewards: Vec<AccountProofPendingReward>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct AccountProofPendingReward {
+    pub amount: u64,
+    pub mature_daa_score: u64,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]

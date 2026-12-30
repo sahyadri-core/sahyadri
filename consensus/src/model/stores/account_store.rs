@@ -16,6 +16,12 @@ pub struct FlashEntry {
     pub block_hash: sahyadri_hashes::Hash,
 }
 
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+pub struct PendingReward {
+    pub amount: u64,
+    pub mature_daa_score: u64,
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq, Default)]
 pub struct AccountState {
     pub balance: u64,
@@ -26,17 +32,78 @@ pub struct AccountState {
     pub saras_commitment: Option<[u8; 32]>,
     #[serde(default)]
     pub saras_used_bitmap: u64,
+    #[serde(default)]
+    pub pending_rewards: Vec<PendingReward>,
 }
 
 impl AccountState {
     pub fn new(balance: u64) -> Self {
-        Self { balance, recent_flashes: Vec::new(), saras_index: 0, saras_commitment: None, saras_used_bitmap: 0 }
+        Self {
+            balance,
+            recent_flashes: Vec::new(),
+            saras_index: 0,
+            saras_commitment: None,
+            saras_used_bitmap: 0,
+            pending_rewards: Vec::new(),
+        }
     }
 
-    /// Canonical byte encoding — deterministic, order-independent for flashes.
+    /// Balance spendable at `current_daa_score` (matured balance + pending rewards
+    /// whose `mature_daa_score <= current_daa_score`).
+    pub fn spendable_balance(&self, current_daa_score: u64) -> u64 {
+        let mut total = self.balance;
+        for r in &self.pending_rewards {
+            if r.mature_daa_score <= current_daa_score {
+                total = total.saturating_add(r.amount);
+            }
+        }
+        total
+    }
+
+    /// Total balance including immature coinbase rewards.
+    pub fn total_balance(&self) -> u64 {
+        let mut total = self.balance;
+        for r in &self.pending_rewards {
+            total = total.saturating_add(r.amount);
+        }
+        total
+    }
+
+    /// Record an immature coinbase reward, coalescing entries with the same maturity DAA score.
+    pub fn add_pending_reward(&mut self, amount: u64, mature_daa_score: u64) -> Result<(), ()> {
+        if amount == 0 {
+            return Ok(());
+        }
+        if let Some(existing) = self.pending_rewards.iter_mut().find(|r| r.mature_daa_score == mature_daa_score) {
+            existing.amount = existing.amount.checked_add(amount).ok_or(())?;
+        } else {
+            self.pending_rewards.push(PendingReward { amount, mature_daa_score });
+            self.pending_rewards.sort_by_key(|r| r.mature_daa_score);
+        }
+        Ok(())
+    }
+
+    /// Promote all pending rewards with `mature_daa_score <= current_daa_score` into `balance`.
+    pub fn mature_pending_rewards(&mut self, current_daa_score: u64) -> Result<(), ()> {
+        if self.pending_rewards.is_empty() {
+            return Ok(());
+        }
+        let mut remaining = Vec::with_capacity(self.pending_rewards.len());
+        for r in self.pending_rewards.drain(..) {
+            if r.mature_daa_score <= current_daa_score {
+                self.balance = self.balance.checked_add(r.amount).ok_or(())?;
+            } else {
+                remaining.push(r);
+            }
+        }
+        self.pending_rewards = remaining;
+        Ok(())
+    }
+
+    /// Canonical byte encoding — deterministic, order-independent for flashes and pending rewards.
     /// `block_hash` excluded — it is reorg-local, not committed state.
     pub fn to_canonical_bytes(&self) -> Vec<u8> {
-        let mut out = Vec::with_capacity(12 + self.recent_flashes.len() * 40);
+        let mut out = Vec::with_capacity(12 + self.recent_flashes.len() * 40 + self.pending_rewards.len() * 16);
         out.extend_from_slice(&self.balance.to_le_bytes());
         let mut flashes: Vec<&FlashEntry> = self.recent_flashes.iter().collect();
         flashes.sort_by(|a, b| a.flash_id.as_bytes().cmp(&b.flash_id.as_bytes()));
@@ -54,6 +121,15 @@ impl AccountState {
             None => out.push(0),
         }
         out.extend_from_slice(&self.saras_used_bitmap.to_le_bytes());
+        if !self.pending_rewards.is_empty() {
+            let mut rewards: Vec<&PendingReward> = self.pending_rewards.iter().collect();
+            rewards.sort_by_key(|r| (r.mature_daa_score, r.amount));
+            out.extend_from_slice(&(rewards.len() as u32).to_le_bytes());
+            for r in rewards {
+                out.extend_from_slice(&r.mature_daa_score.to_le_bytes());
+                out.extend_from_slice(&r.amount.to_le_bytes());
+            }
+        }
         out
     }
 
@@ -68,15 +144,20 @@ impl AccountState {
 
     /// Empty state must be absent from the SMT, not a zero-leaf.
     pub fn is_empty(&self) -> bool {
-        self.balance == 0 && self.recent_flashes.is_empty() && self.saras_index == 0 && self.saras_commitment.is_none() && self.saras_used_bitmap == 0
+        self.balance == 0
+            && self.recent_flashes.is_empty()
+            && self.saras_index == 0
+            && self.saras_commitment.is_none()
+            && self.saras_used_bitmap == 0
+            && self.pending_rewards.is_empty()
     }
 }
 
 // RocksDB needs to know how much memory this struct takes for caching
 impl MemSizeEstimator for AccountState {
     fn estimate_mem_bytes(&self) -> usize {
-        // 16 bytes base + 40 bytes per recent_flash entry
-        64 + self.recent_flashes.len() * 40
+        // 64 bytes base + 40 bytes per recent_flash entry + 16 bytes per pending reward
+        64 + self.recent_flashes.len() * 40 + self.pending_rewards.len() * 16
     }
 }
 
@@ -571,5 +652,40 @@ mod account_key_index_migration_tests {
 
         assert_eq!(recovered_spk.version(), spk.version());
         assert_eq!(recovered_spk.script(), spk.script());
+    }
+
+    #[test]
+    fn coinbase_maturity_pending_rewards_lifecycle() {
+        let mut st = AccountState::new(0);
+        assert!(st.is_empty());
+
+        // Reward mined at DAA 10 with maturity 100 -> matures at DAA 110
+        st.add_pending_reward(8_318_123, 110).unwrap();
+        assert!(!st.is_empty());
+        assert_eq!(st.balance, 0);
+        assert_eq!(st.total_balance(), 8_318_123);
+        assert_eq!(st.spendable_balance(10), 0);
+        assert_eq!(st.spendable_balance(109), 0);
+        assert_eq!(st.spendable_balance(110), 8_318_123);
+
+        // Coalescing same-maturity rewards + deterministic content_hash
+        st.add_pending_reward(1_000, 110).unwrap();
+        st.add_pending_reward(500, 210).unwrap();
+        assert_eq!(st.pending_rewards.len(), 2);
+        assert_eq!(st.spendable_balance(110), 8_319_123);
+        assert_eq!(st.total_balance(), 8_319_623);
+
+        // Promote matured rewards at DAA 110
+        st.mature_pending_rewards(110).unwrap();
+        assert_eq!(st.balance, 8_319_123);
+        assert_eq!(st.pending_rewards.len(), 1);
+        assert_eq!(st.pending_rewards[0].mature_daa_score, 210);
+        assert_eq!(st.spendable_balance(209), 8_319_123);
+        assert_eq!(st.spendable_balance(210), 8_319_623);
+
+        // Promote remaining at DAA 210 -> canonical bytes match plain AccountState::new
+        st.mature_pending_rewards(210).unwrap();
+        assert!(st.pending_rewards.is_empty());
+        assert_eq!(st.content_hash(), AccountState::new(8_319_623).content_hash());
     }
 }

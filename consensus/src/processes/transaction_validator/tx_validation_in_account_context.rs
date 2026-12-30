@@ -153,8 +153,9 @@ impl TransactionValidator {
         }
 
         let total_required = tx.amount.checked_add(tx.fee).ok_or(TxRuleError::InputAmountOverflow)?;
-        if account_state.balance < total_required {
-            return Err(TxRuleError::SpendTooHigh(tx.amount, account_state.balance));
+        let spendable = account_state.spendable_balance(current_daa_score);
+        if spendable < total_required {
+            return Err(TxRuleError::SpendTooHigh(tx.amount, spendable));
         }
 
         let payload = saras::epoch::SarasEpochPayload::from_bytes(&tx.auth_payload, epoch == 0)

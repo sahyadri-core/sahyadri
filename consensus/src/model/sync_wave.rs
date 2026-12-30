@@ -14,7 +14,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use sahyadri_consensus_core::model::sync_wave::{
-    SyncWaveDidState, SyncWaveFlashEntry, SyncWaveMetadata, SyncWaveNode, SyncWaveSnapshot, SyncWaveState,
+    SyncWaveDidState, SyncWaveFlashEntry, SyncWavePendingReward, SyncWaveMetadata, SyncWaveNode, SyncWaveSnapshot, SyncWaveState,
 };
 use sahyadri_consensus_core::{Hash, tx::ScriptPublicKey};
 use sahyadri_database::prelude::StoreError;
@@ -23,7 +23,7 @@ use sahyadri_smt::{H256, Node as SmtNode, NodeStore as SmtNodeStoreTrait};
 
 use crate::model::stores::account_roots::AccountRootsStore;
 use crate::model::stores::account_states::{AccountStatesStore, AccountStatesStoreReader, DbAccountStatesStore};
-use crate::model::stores::account_store::{AccountState, AccountStore, DbAccountStore, FlashEntry};
+use crate::model::stores::account_store::{PendingReward, AccountState, AccountStore, DbAccountStore, FlashEntry};
 use crate::model::stores::did_states::{DbDidStatesStore, DidStatesStore, DidStatesStoreReader};
 use crate::model::stores::did_store::DidDocument;
 use crate::model::stores::headers::{DbHeadersStore, HeaderStoreReader};
@@ -394,6 +394,11 @@ fn to_sync_state(s: &AccountState, spk: &ScriptPublicKey) -> SyncWaveState {
         saras_index: s.saras_index,
         saras_commitment: s.saras_commitment,
         saras_used_bitmap: s.saras_used_bitmap,
+        pending_rewards: s
+            .pending_rewards
+            .iter()
+            .map(|r| SyncWavePendingReward { amount: r.amount, mature_daa_score: r.mature_daa_score })
+            .collect(),
         script_public_key_version: spk.version(),
         script_public_key: spk.script().to_vec(),
     }
@@ -412,6 +417,11 @@ fn from_sync_state(s: &SyncWaveState) -> AccountState {
         saras_index: s.saras_index,
         saras_commitment: s.saras_commitment,
         saras_used_bitmap: s.saras_used_bitmap,
+        pending_rewards: s
+            .pending_rewards
+            .iter()
+            .map(|r| PendingReward { amount: r.amount, mature_daa_score: r.mature_daa_score })
+            .collect(),
     }
 }
 
@@ -463,7 +473,7 @@ mod tests {
 
         for i in 0..num_leaves {
             // Real AccountState → real content-hash → real SMT leaf value.
-            let state = AccountState { balance: (i as u64) + 1, recent_flashes: vec![], saras_index: i as u64, saras_commitment: Some([i; 32]), saras_used_bitmap: 1u64 << (i % 16) };
+            let state = AccountState { balance: (i as u64) + 1, recent_flashes: vec![], saras_index: i as u64, saras_commitment: Some([i; 32]), saras_used_bitmap: 1u64 << (i % 16), pending_rewards: vec![] };
             let state_hash = state.content_hash();
             let value: H256 = state_hash.as_bytes();
 

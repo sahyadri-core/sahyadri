@@ -158,3 +158,25 @@ mod tests {
         */
     }
 }
+
+#[cfg(test)]
+mod mergeset_and_maturity_tests {
+    use super::*;
+
+    #[test]
+    fn mergeset_size_limit_and_maturity_invariants() {
+        let limit_1bps = Bps::<1>::mergeset_size_limit();
+        assert!((180..=512).contains(&limit_1bps));
+        assert_eq!(limit_1bps, 180);
+
+        let limit_10bps = Bps::<10>::mergeset_size_limit();
+        assert!((180..=512).contains(&limit_10bps));
+        assert_eq!(limit_10bps, (Bps::<10>::sahyadri_consensus_k() as u64) * 2);
+
+        let limit_32bps = Bps::<32>::mergeset_size_limit();
+        assert_eq!(limit_32bps, 512);
+
+        assert_eq!(Bps::<1>::coinbase_maturity(), COINBASE_MATURITY_SECONDS);
+        assert!(Bps::<1>::pruning_depth() > Bps::<1>::finality_depth() + Bps::<1>::merge_depth_bound());
+    }
+}

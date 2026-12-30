@@ -217,7 +217,7 @@ impl VirtualStateProcessor {
             .collect();
 
         let (accounts_root, mut changes) =
-            crate::pipeline::virtual_processor::account_changes::compute_block_account_changes_with_saras_flash_context(
+            crate::pipeline::virtual_processor::account_changes::compute_block_account_changes_with_saras_flash_maturity(
                 parent_root,
                 &mut smt_overlay,
                 &*self.account_states_store,
@@ -227,6 +227,7 @@ impl VirtualStateProcessor {
                 fee_sinks.as_ref(),
                 self.transaction_validator.saras_net_id(),
                 self.transaction_validator.saras_network_domain(),
+                self.transaction_validator.coinbase_maturity(),
             )
         .map_err(|e| {
             log::error!("SAHYADRI: account commitment compute failed during verify: {:?}", e);

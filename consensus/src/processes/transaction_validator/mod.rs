@@ -18,9 +18,8 @@ pub struct TransactionValidator {
     max_signature_script_len: usize,
     max_script_public_key_len: usize,
     coinbase_payload_script_public_key_max_len: u8,
-    /// Coinbase maturity window in blocks. Configured but not yet enforced
-    /// in the account model — enforcing it requires tracking unmaturred rewards
-    /// per account (pending_rewards field on AccountState).
+    /// Coinbase maturity window in blocks, enforced in the account model via
+    /// `AccountState::pending_rewards`.
     coinbase_maturity: u64,
     sig_cache: Cache<SigCacheKey, bool>,
 
@@ -84,8 +83,6 @@ impl TransactionValidator {
     }
 
     /// Returns the configured coinbase maturity window in blocks.
-    /// Maturity enforcement is not yet implemented in the account model.
-    /// Full remediation requires tracking unmaturred rewards per account.
     pub fn coinbase_maturity(&self) -> u64 {
         self.coinbase_maturity
     }

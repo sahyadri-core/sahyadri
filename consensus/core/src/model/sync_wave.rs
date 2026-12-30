@@ -75,6 +75,8 @@ pub struct SyncWaveState {
     pub saras_commitment: Option<[u8; 32]>,
     #[serde(default)]
     pub saras_used_bitmap: u64,
+    #[serde(default)]
+    pub pending_rewards: Vec<SyncWavePendingReward>,
 
     /// Original ScriptPublicKey version used to derive the SMT leaf key.
     pub script_public_key_version: u16,
@@ -199,3 +201,10 @@ impl std::fmt::Display for SyncWaveError {
 impl std::error::Error for SyncWaveError {}
 
 pub type SyncWaveResult<T> = Result<T, SyncWaveError>;
+
+#[derive(Clone, Debug, Serialize, Deserialize, BorshSerialize, BorshDeserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct SyncWavePendingReward {
+    pub amount: u64,
+    pub mature_daa_score: u64,
+}

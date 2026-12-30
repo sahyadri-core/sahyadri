@@ -936,6 +936,7 @@ mod tests {
             saras_index,
             saras_commitment: sc,
             saras_used_bitmap: bitmap,
+            pending_rewards: vec![],
         }
     }
 

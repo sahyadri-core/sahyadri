@@ -2243,7 +2243,7 @@ pub fn dhara_pose_last_receipt(
                         .filter_map(|tx| crate::pipeline::virtual_processor::did_changes::parse_did_op(&tx.payload))
                         .collect();
 
-                    match crate::pipeline::virtual_processor::account_changes::compute_block_account_changes_with_saras_flash_context(
+                    match crate::pipeline::virtual_processor::account_changes::compute_block_account_changes_with_saras_flash_maturity(
                         parent_root,
                         &mut overlay,
                         &*self.account_states_store,
@@ -2253,6 +2253,7 @@ pub fn dhara_pose_last_receipt(
                         fee_sinks.as_ref(),
                         self.transaction_validator.saras_net_id(),
                         self.transaction_validator.saras_network_domain(),
+                        self.transaction_validator.coinbase_maturity(),
                     ) {
                         Ok((accounts_root, mut changes)) => {
                             match crate::pipeline::virtual_processor::did_changes::compute_block_did_changes(
@@ -3358,7 +3359,7 @@ pub fn dhara_pose_last_receipt(
 
         let db_base = crate::model::stores::smt_nodes::DbSmtNodeStoreBase::new(&*self.smt_nodes_store);
         let mut smt_overlay = sahyadri_smt::OverlayStore::new(&db_base);
-        let (accounts_root_h256, mut account_changes) = crate::pipeline::virtual_processor::account_changes::compute_block_account_changes_with_saras_flash_context(
+        let (accounts_root_h256, mut account_changes) = crate::pipeline::virtual_processor::account_changes::compute_block_account_changes_with_saras_flash_maturity(
             parent_root,
             &mut smt_overlay,
             &*self.account_states_store,
@@ -3368,6 +3369,7 @@ pub fn dhara_pose_last_receipt(
             fee_sinks.as_ref(),
             self.transaction_validator.saras_net_id(),
             self.transaction_validator.saras_network_domain(),
+            self.transaction_validator.coinbase_maturity(),
         )
         .map_err(|e| {
             log::error!("SAHYADRI: account commitment compute failed while building template: {:?}", e);
