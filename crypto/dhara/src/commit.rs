@@ -13,8 +13,7 @@ pub struct AjtaiParams {
 }
 
 impl AjtaiParams {
-    /// Deterministic setup from a seed (use a real CSPRNG seed in production;
-    /// never hand-roll randomness for commitment parameters).
+    /// Deterministic setup from a caller-supplied seed for transparent SIS parameters.
     pub fn setup(kappa: usize, m: usize, seed: [u8; 32]) -> Self {
         let matrix: Vec<Vec<RingElem>> = (0..kappa)
             .into_par_iter()
