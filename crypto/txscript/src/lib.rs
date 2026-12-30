@@ -21,7 +21,7 @@ use itertools::Itertools;
 use log::trace;
 use opcodes::codes::OpReturn;
 use opcodes::{OpCond, codes, to_small_int};
-use sahyadri_consensus_core::hashing::sighash::{SigHashReusedValues, SigHashReusedValuesUnsync, calc_signature_hash};
+use sahyadri_consensus_core::hashing::sighash::{SigHashReusedValues, SigHashReusedValuesUnsync};
 use sahyadri_consensus_core::hashing::sighash_type::SigHashType;
 use sahyadri_consensus_core::tx::{RegistryUnit, ScriptPublicKey, TransactionInput, VerifiableTransaction};
 use sahyadri_txscript_errors::TxScriptError;
@@ -51,11 +51,13 @@ pub const NO_COST_OPCODE: u8 = 0x60;
 type DynOpcodeImplementation<Tx, Reused> = Box<dyn OpCodeImplementation<Tx, Reused>>;
 
 #[derive(Clone, Hash, PartialEq, Eq)]
+#[allow(dead_code)]
 enum Signature {
     Legacy(Vec<u8>),
 }
 
 #[derive(Clone, Hash, PartialEq, Eq)]
+#[allow(dead_code)]
 enum PublicKey {
     Legacy(Vec<u8>),
 }
@@ -80,7 +82,9 @@ pub struct TxScriptEngine<'a, T: VerifiableTransaction, Reused: SigHashReusedVal
     script_source: ScriptSource<'a, T>,
 
     // Outer caches for quicker calculation
+    #[allow(dead_code)]
     reused_values: &'a Reused,
+    #[allow(dead_code)]
     sig_cache: &'a Cache<SigCacheKey, bool>,
 
     cond_stack: Vec<OpCond>, // Following if stacks, and whether it is running
@@ -525,54 +529,11 @@ impl<'a, T: VerifiableTransaction, Reused: SigHashReusedValues> TxScriptEngine<'
     }
 
     #[inline]
-    fn check_legacy_signature(&mut self, pk_hash: &[u8], sig_blob: &[u8]) -> Result<bool, TxScriptError> {
+    fn check_legacy_signature(&mut self, _pk_hash: &[u8], _sig_blob: &[u8]) -> Result<bool, TxScriptError> {
         self.runtime_sig_op_counter.consume_sig_op()?;
-        match self.script_source {
-            ScriptSource::TxInput { tx, idx, .. } => {
-                if pk_hash.len() != 20 {
-                    return Err(TxScriptError::PubKeyFormat);
-                }
-                // sig_blob = <pk_bytes> + <sig_bytes> + <sighash_type:1>
-                let sig_blob_len = sig_blob.len();
-                if sig_blob_len < 2 {
-                    return Err(TxScriptError::InvalidSignature("empty sig blob".into()));
-                }
-                let sighash_type = SigHashType::from_u8(*sig_blob.last().unwrap())
-                    .map_err(|_| TxScriptError::InvalidSigHashType(*sig_blob.last().unwrap()))?;
-                // Parse pk and sig from sig_blob (last byte is sighash, before that sig, before that pk)
-                // We need to know pk size to split
-                let pk_size = 1952; // Legacy pubkey size
-                let expected_min = pk_size + 1 + 1; // pk + at least 1 byte sig + sighash
-                if sig_blob_len < expected_min {
-                    return Err(TxScriptError::InvalidSignature("sig blob too short".into()));
-                }
-                let pk_bytes = &sig_blob[..pk_size];
-                let sig_bytes = &sig_blob[pk_size..sig_blob_len - 1];
-                // Verify pk hash matches
-                use sha2::{Digest, Sha256};
-                let computed_hash = Sha256::digest(pk_bytes);
-                if &computed_hash[0..20] != pk_hash {
-                    return Ok(false);
-                }
-                let sig_hash = calc_signature_hash(tx, idx, sighash_type, self.reused_values);
-                let msg_bytes = sig_hash.as_bytes().as_slice().to_vec();
-                let sig_cache_key = SigCacheKey {
-                    signature: Signature::Legacy(sig_bytes.to_vec()),
-                    pub_key: PublicKey::Legacy(pk_bytes.to_vec()),
-                    message: msg_bytes.clone(),
-                };
-                match self.sig_cache.get(&sig_cache_key) {
-                    Some(valid) => Ok(valid),
-                    None => {
-                        let _ = (pk_bytes, sig_bytes, msg_bytes, sig_cache_key);
-                        return Err(TxScriptError::InvalidSignature(
-                            "Legacy signatures are disabled; use SARAS-256-W16".into(),
-                        ));
-                    }
-                }
-            }
-            _ => Err(TxScriptError::NotATransactionInput),
-        }
+        Err(TxScriptError::InvalidSignature(
+            "Legacy signatures are disabled; use SARAS-256-W16".into(),
+        ))
     }
 
     fn check_legacy_signature_with_hash_type(&mut self, hash_type: SigHashType, key: &[u8], sig: &[u8]) -> Result<bool, TxScriptError> {

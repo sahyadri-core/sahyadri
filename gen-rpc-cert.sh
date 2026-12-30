@@ -1,4 +1,7 @@
 #!/bin/bash
+set -euo pipefail
+umask 077
+
 # Generates a self-signed TLS certificate for RPC.
 # Usage: ./gen-rpc-cert.sh [network]   (default: mainnet)
 NET="${1:-mainnet}"
@@ -15,12 +18,10 @@ openssl req -x509 -newkey rsa:4096 -nodes \
   -out "$DIR/rpc.cert" \
   -days 365 \
   -subj "/CN=localhost" \
-  -addext "subjectAltName=DNS:localhost,IP:127.0.0.1" 2>&1
+  -addext "subjectAltName=DNS:localhost,IP:127.0.0.1"
 
-if [ $? -eq 0 ]; then
-  echo "Done. Add to your .sh script for mainnet:"
-  echo "  --rpccert=$DIR/rpc.cert --rpckey=$DIR/rpc.key --rpcauth=admin:CHANGE_THIS"
-else
-  echo "Failed. Is openssl installed?"
-  exit 1
-fi
+chmod 600 "$DIR/rpc.key"
+chmod 644 "$DIR/rpc.cert"
+
+echo "Done. Create a 0600 credentials file (e.g. $DIR/rpc.auth with user:<strong-password>) and pass:"
+echo "  --rpccert=$DIR/rpc.cert --rpckey=$DIR/rpc.key --rpcauth=@$DIR/rpc.auth"

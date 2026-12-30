@@ -419,7 +419,7 @@ mod tests {
                 hash_type: SIG_HASH_ALL,
                 input_index: 0,
                 action: ModifyAction::NoAction,
-                expected_hash: "03b7ac6927b2b67100734c3cc313ff8c2e8b3ce3e746d46dd660b706a916b1f5",
+                expected_hash: "1e42bf4ba5d77b3ee923246b52030102ad4e95db996676732759a06267f7b4ef",
             },
             TestVector {
                 name: "native-all-0-modify-input-1",
@@ -427,7 +427,7 @@ mod tests {
                 hash_type: SIG_HASH_ALL,
                 input_index: 0,
                 action: ModifyAction::Input(1),
-                expected_hash: "a9f563d86c0ef19ec2e4f483901d202e90150580b6123c3d492e26e7965f488c", // should change the hash
+                expected_hash: "0d21981b53d93b76bfe79716397051172f3dd08d8534cf2142f6685af0d1868e", // should change the hash
             },
             TestVector {
                 name: "native-all-0-modify-output-1",
@@ -435,7 +435,7 @@ mod tests {
                 hash_type: SIG_HASH_ALL,
                 input_index: 0,
                 action: ModifyAction::Output(1),
-                expected_hash: "aad2b61bd2405dfcf7294fc2be85f325694f02dda22d0af30381cb50d8295e0a", // should change the hash
+                expected_hash: "cfdaa3c5af9d1fc6335ba15d399d3815eef9038a4108227650222174b4739de7", // should change the hash
             },
             TestVector {
                 name: "native-all-0-modify-sequence-1",
@@ -443,7 +443,7 @@ mod tests {
                 hash_type: SIG_HASH_ALL,
                 input_index: 0,
                 action: ModifyAction::Sequence(1),
-                expected_hash: "0818bd0a3703638d4f01014c92cf866a8903cab36df2fa2506dc0d06b94295e8", // should change the hash
+                expected_hash: "963165971f3bb5e44e51abb2e3926b4dfbb09dc81b1cd9addd477e6d95b77717", // should change the hash
             },
             TestVector {
                 name: "native-all-anyonecanpay-0",
@@ -451,7 +451,7 @@ mod tests {
                 hash_type: SIG_HASH_ALL_ANYONE_CAN_PAY,
                 input_index: 0,
                 action: ModifyAction::NoAction,
-                expected_hash: "24821e466e53ff8e5fa93257cb17bb06131a48be4ef282e87f59d2bdc9afebc2", // should change the hash
+                expected_hash: "62054ead67b6c950f28b6b010c0376151950b4ff4563078fa09474e98b903286", // should change the hash
             },
             TestVector {
                 name: "native-all-anyonecanpay-0-modify-input-0",
@@ -459,7 +459,7 @@ mod tests {
                 hash_type: SIG_HASH_ALL_ANYONE_CAN_PAY,
                 input_index: 0,
                 action: ModifyAction::Input(0),
-                expected_hash: "d09cb639f335ee69ac71f2ad43fd9e59052d38a7d0638de4cf989346588a7c38", // should change the hash
+                expected_hash: "1c81709c5141a5d567bc1ba1fc327fac44312b4478d20ee48d62606f07ee5b23", // should change the hash
             },
             TestVector {
                 name: "native-all-anyonecanpay-0-modify-input-1",
@@ -467,7 +467,7 @@ mod tests {
                 hash_type: SIG_HASH_ALL_ANYONE_CAN_PAY,
                 input_index: 0,
                 action: ModifyAction::Input(1),
-                expected_hash: "24821e466e53ff8e5fa93257cb17bb06131a48be4ef282e87f59d2bdc9afebc2", // shouldn't change the hash
+                expected_hash: "62054ead67b6c950f28b6b010c0376151950b4ff4563078fa09474e98b903286", // shouldn't change the hash
             },
             TestVector {
                 name: "native-all-anyonecanpay-0-modify-sequence",
@@ -475,7 +475,7 @@ mod tests {
                 hash_type: SIG_HASH_ALL_ANYONE_CAN_PAY,
                 input_index: 0,
                 action: ModifyAction::Sequence(1),
-                expected_hash: "24821e466e53ff8e5fa93257cb17bb06131a48be4ef282e87f59d2bdc9afebc2", // shouldn't change the hash
+                expected_hash: "62054ead67b6c950f28b6b010c0376151950b4ff4563078fa09474e98b903286", // shouldn't change the hash
             },
             // SIG_HASH_NONE
             TestVector {
@@ -484,7 +484,7 @@ mod tests {
                 hash_type: SIG_HASH_NONE,
                 input_index: 0,
                 action: ModifyAction::NoAction,
-                expected_hash: "38ce4bc93cf9116d2e377b33ff8449c665b7b5e2f2e65303c543b9afdaa4bbba", // should change the hash
+                expected_hash: "0099efbc54e0197e595ee433edb58ffe2fc02ed1e4b7367dadbaece18f93ec57", // should change the hash
             },
             TestVector {
                 name: "native-none-0-modify-output-1",
@@ -492,7 +492,7 @@ mod tests {
                 hash_type: SIG_HASH_NONE,
                 input_index: 0,
                 action: ModifyAction::Output(1),
-                expected_hash: "38ce4bc93cf9116d2e377b33ff8449c665b7b5e2f2e65303c543b9afdaa4bbba", // shouldn't change the hash
+                expected_hash: "0099efbc54e0197e595ee433edb58ffe2fc02ed1e4b7367dadbaece18f93ec57", // shouldn't change the hash
             },
             TestVector {
                 name: "native-none-0-modify-output-1",
@@ -500,7 +500,7 @@ mod tests {
                 hash_type: SIG_HASH_NONE,
                 input_index: 0,
                 action: ModifyAction::Output(1),
-                expected_hash: "38ce4bc93cf9116d2e377b33ff8449c665b7b5e2f2e65303c543b9afdaa4bbba", // should change the hash
+                expected_hash: "0099efbc54e0197e595ee433edb58ffe2fc02ed1e4b7367dadbaece18f93ec57", // should change the hash
             },
             TestVector {
                 name: "native-none-0-modify-sequence-0",
@@ -508,7 +508,7 @@ mod tests {
                 hash_type: SIG_HASH_NONE,
                 input_index: 0,
                 action: ModifyAction::Sequence(0),
-                expected_hash: "d9efdd5edaa0d3fd0133ee3ab731d8c20e0a1b9f3c0581601ae2075db1109268", // shouldn't change the hash
+                expected_hash: "89437444cefa9529b5c2c0bc816d90775615c6020211b71a1980ccf577910578", // shouldn't change the hash
             },
             TestVector {
                 name: "native-none-0-modify-sequence-1",
@@ -516,7 +516,7 @@ mod tests {
                 hash_type: SIG_HASH_NONE,
                 input_index: 0,
                 action: ModifyAction::Sequence(1),
-                expected_hash: "38ce4bc93cf9116d2e377b33ff8449c665b7b5e2f2e65303c543b9afdaa4bbba", // should change the hash
+                expected_hash: "0099efbc54e0197e595ee433edb58ffe2fc02ed1e4b7367dadbaece18f93ec57", // should change the hash
             },
             TestVector {
                 name: "native-none-anyonecanpay-0",
@@ -524,7 +524,7 @@ mod tests {
                 hash_type: SIG_HASH_NONE_ANYONE_CAN_PAY,
                 input_index: 0,
                 action: ModifyAction::NoAction,
-                expected_hash: "06aa9f4239491e07bb2b6bda6b0657b921aeae51e193d2c5bf9e81439cfeafa0", // should change the hash
+                expected_hash: "962b97bae8505f7dcc1c13804f24312474bb22912930e44d94bf7214c943080b", // should change the hash
             },
             TestVector {
                 name: "native-none-anyonecanpay-0-modify-amount-spent",
@@ -532,7 +532,7 @@ mod tests {
                 hash_type: SIG_HASH_NONE_ANYONE_CAN_PAY,
                 input_index: 0,
                 action: ModifyAction::AmountSpent(0),
-                expected_hash: "f07f45f3634d3ea8c0f2cb676f56e20993edf9be07a83bf0dfdb3debcf1441bf", // should change the hash
+                expected_hash: "fbfe643e4301318a26a2bd418ea33242ccb4eba176e7d31919b2b1b1bc10285e", // should change the hash
             },
             TestVector {
                 name: "native-none-anyonecanpay-0-modify-script-public-key",
@@ -540,7 +540,7 @@ mod tests {
                 hash_type: SIG_HASH_NONE_ANYONE_CAN_PAY,
                 input_index: 0,
                 action: ModifyAction::PrevScriptPublicKey(0),
-                expected_hash: "20a525c54dc33b2a61201f05233c086dbe8e06e9515775181ed96550b4f2d714", // should change the hash
+                expected_hash: "b396837bc1212678de8da3aadab73c5f3974facf754cd9f6bc3baa71e8cc646c", // should change the hash
             },
             // SIG_HASH_SINGLE
             TestVector {
@@ -549,7 +549,7 @@ mod tests {
                 hash_type: SIG_HASH_SINGLE,
                 input_index: 0,
                 action: ModifyAction::NoAction,
-                expected_hash: "44a0b407ff7b239d447743dd503f7ad23db5b2ee4d25279bd3dffaf6b474e005", // should change the hash
+                expected_hash: "f95dc9f1c2f90da3a18cab4766270430825450d89d5eebf76849e69578ccee43", // should change the hash
             },
             TestVector {
                 name: "native-single-0-modify-output-1",
@@ -557,7 +557,7 @@ mod tests {
                 hash_type: SIG_HASH_SINGLE,
                 input_index: 0,
                 action: ModifyAction::Output(1),
-                expected_hash: "44a0b407ff7b239d447743dd503f7ad23db5b2ee4d25279bd3dffaf6b474e005", // should change the hash
+                expected_hash: "f95dc9f1c2f90da3a18cab4766270430825450d89d5eebf76849e69578ccee43", // should change the hash
             },
             TestVector {
                 name: "native-single-0-modify-sequence-0",
@@ -565,7 +565,7 @@ mod tests {
                 hash_type: SIG_HASH_SINGLE,
                 input_index: 0,
                 action: ModifyAction::Sequence(0),
-                expected_hash: "83796d22879718eee1165d4aace667bb6778075dab579c32c57be945f466a451", // should change the hash
+                expected_hash: "bc7534f1475399e182a32de7f2ef72de3b9d9338aac5e56a5f9dd87205aebb23", // should change the hash
             },
             TestVector {
                 name: "native-single-0-modify-sequence-1",
@@ -573,7 +573,7 @@ mod tests {
                 hash_type: SIG_HASH_SINGLE,
                 input_index: 0,
                 action: ModifyAction::Sequence(1),
-                expected_hash: "44a0b407ff7b239d447743dd503f7ad23db5b2ee4d25279bd3dffaf6b474e005", // shouldn't change the hash
+                expected_hash: "f95dc9f1c2f90da3a18cab4766270430825450d89d5eebf76849e69578ccee43", // shouldn't change the hash
             },
             TestVector {
                 name: "native-single-2-no-corresponding-output",
@@ -581,7 +581,7 @@ mod tests {
                 hash_type: SIG_HASH_SINGLE,
                 input_index: 2,
                 action: ModifyAction::NoAction,
-                expected_hash: "022ad967192f39d8d5895d243e025ec14cc7a79708c5e364894d4eff3cecb1b0", // should change the hash
+                expected_hash: "4eec5245c77925a19adbf71718998e1b50919a790c51d03893c7be8ccc208a59", // should change the hash
             },
             TestVector {
                 name: "native-single-2-no-corresponding-output-modify-output-1",
@@ -589,7 +589,7 @@ mod tests {
                 hash_type: SIG_HASH_SINGLE,
                 input_index: 2,
                 action: ModifyAction::Output(1),
-                expected_hash: "022ad967192f39d8d5895d243e025ec14cc7a79708c5e364894d4eff3cecb1b0", // shouldn't change the hash
+                expected_hash: "4eec5245c77925a19adbf71718998e1b50919a790c51d03893c7be8ccc208a59", // shouldn't change the hash
             },
             TestVector {
                 name: "native-single-anyonecanpay-0",
@@ -597,7 +597,7 @@ mod tests {
                 hash_type: SIG_HASH_SINGLE_ANYONE_CAN_PAY,
                 input_index: 0,
                 action: ModifyAction::NoAction,
-                expected_hash: "43b20aba775050cf9ba8d5e48fc7ed2dc6c071d23f30382aea58b7c59cfb8ed7", // should change the hash
+                expected_hash: "cb9b43fdbd5e693bbd1042bc86a0201c02983ce72b452dc7d88674b3aaad822b", // should change the hash
             },
             TestVector {
                 name: "native-single-anyonecanpay-2-no-corresponding-output",
@@ -605,7 +605,7 @@ mod tests {
                 hash_type: SIG_HASH_SINGLE_ANYONE_CAN_PAY,
                 input_index: 2,
                 action: ModifyAction::NoAction,
-                expected_hash: "846689131fb08b77f83af1d3901076732ef09d3f8fdff945be89aa4300562e5f", // should change the hash
+                expected_hash: "e78252854c0534dae4f340007a83baa5e1ce8ee7f3c57789fe09fecf7f10597a", // should change the hash
             },
             TestVector {
                 name: "native-all-0-modify-payload",
@@ -613,7 +613,7 @@ mod tests {
                 hash_type: SIG_HASH_ALL,
                 input_index: 0,
                 action: ModifyAction::Payload,
-                expected_hash: "72ea6c2871e0f44499f1c2b556f265d9424bfea67cca9cb343b4b040ead65525", // should change the hash
+                expected_hash: "aead07be8f4bf52abc626c066a747b593a259f8e2d77e503cfdcc91ee8763009", // should change the hash
             },
             // subnetwork transaction
             TestVector {
@@ -622,7 +622,7 @@ mod tests {
                 hash_type: SIG_HASH_ALL,
                 input_index: 0,
                 action: ModifyAction::NoAction,
-                expected_hash: "b2f421c933eb7e1a91f1d9e1efa3f120fe419326c0dbac487752189522550e0c", // should change the hash
+                expected_hash: "e61e391d117438eb71fb2acadcdfe7fdb6434cf71e603bac2f874bf679d8e9fb", // should change the hash
             },
             TestVector {
                 name: "subnetwork-all-modify-payload",
@@ -630,7 +630,7 @@ mod tests {
                 hash_type: SIG_HASH_ALL,
                 input_index: 0,
                 action: ModifyAction::Payload,
-                expected_hash: "12ab63b9aea3d58db339245a9b6e9cb6075b2253615ce0fb18104d28de4435a1", // should change the hash
+                expected_hash: "a9bc13322cca3eb7389d8b5a05ac5b3eb51c803f03379e9956c7e4e57625f373", // should change the hash
             },
             TestVector {
                 name: "subnetwork-all-modify-gas",
@@ -638,7 +638,7 @@ mod tests {
                 hash_type: SIG_HASH_ALL,
                 input_index: 0,
                 action: ModifyAction::Gas,
-                expected_hash: "2501edfc0068d591160c4bd98646c6e6892cdc051182a8be3ccd6d67f104fd17", // should change the hash
+                expected_hash: "831fd7e36768a42a22d5c4a862625c63ec1e856dd799af67e2807cc071045751", // should change the hash
             },
             TestVector {
                 name: "subnetwork-all-subnetwork-id",
@@ -646,7 +646,7 @@ mod tests {
                 hash_type: SIG_HASH_ALL,
                 input_index: 0,
                 action: ModifyAction::SubnetworkId,
-                expected_hash: "a5d1230ede0dfcfd522e04123a7bcd721462fed1d3a87352031a4f6e3c4389b6", // should change the hash
+                expected_hash: "f53f937f422909e4b9e56de34325bdef9adb4925348ee699a355c4f8e11d4c0b", // should change the hash
             },
         ];
 

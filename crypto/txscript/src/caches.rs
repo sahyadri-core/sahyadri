@@ -36,6 +36,7 @@ impl<TKey: Clone + std::hash::Hash + Eq + Send + Sync, TData: Clone + Send + Syn
         self.map.write().clear();
     }
 
+    #[allow(dead_code)]
     pub(crate) fn get(&self, key: &TKey) -> Option<TData> {
         self.map.read().get(key).cloned().inspect(|_data| {
             self.counters.get_counts.fetch_add(1, Ordering::Relaxed);

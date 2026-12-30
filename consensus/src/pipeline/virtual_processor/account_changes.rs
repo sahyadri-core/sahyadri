@@ -627,7 +627,7 @@ pub fn apply_flash_transactions(
             }
         };
 
-        let Some(total_debit) = tx.amount.checked_add(tx.fee) else { continue };
+        let Some(total_debit) = tx.amount.checked_add(tx.fee) else { return Err(AccountError::ArithmeticOverflow); };
         touched
             .get_mut(&sender_spk)
             .unwrap()
@@ -647,7 +647,7 @@ pub fn apply_flash_transactions(
             return Err(AccountError::InvalidFlashAuthorization);
         }
 
-        let Some(new_fee_total) = applied_fee_total.checked_add(tx.fee) else { continue };
+        let Some(new_fee_total) = applied_fee_total.checked_add(tx.fee) else { return Err(AccountError::ArithmeticOverflow); };
 
         {
             let sender = touched.get_mut(&sender_spk).unwrap();

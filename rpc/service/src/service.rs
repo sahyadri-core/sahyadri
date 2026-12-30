@@ -945,9 +945,9 @@ NOTE: This error usually indicates an RPC conversion error between the node and 
     ) -> RpcResult<GetSyncWaveMetadataResponse> {
         // SyncWave serving exposes the full ledger to any caller. It is
         // disabled by default and must be explicitly opted into via
-        // `--unsafe-rpc` so a public-facing node doesn't leak bulk state.
+        // `--unsaferpc` so a public-facing node doesn't leak bulk state.
         if !self.config.unsafe_rpc {
-            return Err(RpcError::General("sync wave serving disabled; enable with --unsafe-rpc".into()));
+            return Err(RpcError::General("sync wave serving disabled; enable with --unsaferpc".into()));
         }
         let block_hash = match request.block_hash {
             Some(h) => h,
@@ -985,7 +985,7 @@ NOTE: This error usually indicates an RPC conversion error between the node and 
     ) -> RpcResult<DownloadSyncWaveChunkResponse> {
         // Same gate as metadata.
         if !self.config.unsafe_rpc {
-            return Err(RpcError::General("sync wave serving disabled; enable with --unsafe-rpc".into()));
+            return Err(RpcError::General("sync wave serving disabled; enable with --unsaferpc".into()));
         }
         let snapshot = self.get_or_export_sync_wave(request.block_hash).await?;
 

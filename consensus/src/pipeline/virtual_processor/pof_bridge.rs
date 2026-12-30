@@ -424,7 +424,9 @@ impl PofStateEngine {
                 });
                 cur_parent = step_new_root;
             }
-            debug_assert_eq!(fp4_to_bytes32(&cur_parent), self.tree.root_bytes());
+            if fp4_to_bytes32(&cur_parent) != self.tree.root_bytes() {
+                return Err("PoF step root mismatch with local tree root");
+            }
         }
 
         Ok(PofBlockReceipt {

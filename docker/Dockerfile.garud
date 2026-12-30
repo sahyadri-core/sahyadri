@@ -35,7 +35,7 @@ RUN --mount=type=cache,id=cargo-registry,target=/usr/local/cargo/registry,sharin
 
 
 # ---------------------------------------- Runtime image ----------------------------------------
-FROM alpine AS runtime
+FROM alpine:3.21 AS runtime
 WORKDIR /app
 
 RUN apk --no-cache add \

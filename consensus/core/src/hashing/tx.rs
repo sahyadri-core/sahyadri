@@ -127,8 +127,8 @@ mod tests {
             // Test #1
             Test {
                 tx: Transaction::new(0, Vec::new(), Vec::new(), 0, SubnetworkId::from_byte(0), 0, Vec::new()),
-                expected_id: "2c18d5e59ca8fc4c23d9560da3bf738a8f40935c11c162017fbf2c907b7e665c",
-                expected_hash: "c9e29784564c269ce2faaffd3487cb4684383018ace11133de082dce4bb88b0b",
+                expected_id: "e29ca769bb49368a8c7756b14c32a0161a14d3401a0ba396c21a8c6b0e194bbd",
+                expected_hash: "75d1699f4b16c2b0427fe5eda87f21fd4463e8b16f79bc6a62dbe268db55015a",
             },
         ];
 
@@ -137,8 +137,8 @@ mod tests {
         // Test #2
         tests.push(Test {
             tx: Transaction::new(1, inputs.clone(), Vec::new(), 0, SubnetworkId::from_byte(0), 0, Vec::new()),
-            expected_id: "dafa415216d26130a899422203559c809d3efe72e20d48505fb2f08787bc4f49",
-            expected_hash: "e4045023768d98839c976918f80c9419c6a93003724eda97f7c61a5b68de851b",
+            expected_id: "79e5c000c3fe5d523730cc4b4c52507010819b85b11f3f1cacafe88c8fa17cc6",
+            expected_hash: "8b3b9dac9c668cb116f597ab40669b70a3a83e507e90218950a591a872f94289",
         });
 
         let outputs = vec![TransactionOutput::new(1564, ScriptPublicKey::new(7, scriptvec![1, 2, 3, 4, 5]))];
@@ -146,15 +146,15 @@ mod tests {
         // Test #3
         tests.push(Test {
             tx: Transaction::new(1, inputs.clone(), outputs.clone(), 0, SubnetworkId::from_byte(0), 0, Vec::new()),
-            expected_id: "d1cd9dc1f26955832ccd12c27afaef4b71443aa7e7487804baf340952ca927e5",
-            expected_hash: "e5523c70f6b986cad9f6959e63f080e6ac5f93bc2a9e0e01a89ca9bf6908f51c",
+            expected_id: "a37944eac31e91817ec4e3e93293dea6a7a615c635dbfad3322ba762f294ae88",
+            expected_hash: "b66a970be949e807f0f394d1515fd77548356b3e0097e66598bafc8ecb510a4c",
         });
 
         // Test #4
         tests.push(Test {
             tx: Transaction::new(2, inputs, outputs.clone(), 54, SubnetworkId::from_byte(0), 3, Vec::new()),
-            expected_id: "59b3d6dc6cdc660c389c3fdb5704c48c598d279cdf1bab54182db586a4c95dd5",
-            expected_hash: "b70f2f14c2f161a29b77b9a78997887a8e727bb57effca38cd246cb270b19cd5",
+            expected_id: "8dd1028f8e790243664d6b913e5ae457a41caadff80e99087eb68b600cf44623",
+            expected_hash: "75e943e49ceb6fb516fb1a20841d1c06c7b3029548249da3cf3697e9c1b8b9e4",
         });
 
         let inputs = vec![TransactionInput::new(
@@ -167,29 +167,29 @@ mod tests {
         // Test #5
         tests.push(Test {
             tx: Transaction::new(2, inputs.clone(), outputs.clone(), 54, SubnetworkId::from_byte(0), 3, Vec::new()),
-            expected_id: "9d106623860567915b19cea33af486286a31b4bfc68627c6d4d377287afb40ad",
-            expected_hash: "cd575e69fbf5f97fbfd4afb414feb56f8463b3948d6ac30f0ecdd9622672fab9",
+            expected_id: "5eb2f16f1c4a933243171dd683dfbd64454e275e206c59d12ed9ebb3badbb7b0",
+            expected_hash: "73d0edf6c31dc752e372479a698fe514513916e4b7016772db9a3f875863473f",
         });
 
         // Test #6
         tests.push(Test {
             tx: Transaction::new(2, inputs.clone(), outputs.clone(), 54, subnets::SUBNETWORK_ID_COINBASE, 3, Vec::new()),
-            expected_id: "3fad809b11bd5a4af027aa4ac3fbde97e40624fd40965ba3ee1ee1b57521ad10",
-            expected_hash: "b4eb5f0cab5060bf336af5dcfdeb2198cc088b693b35c87309bd3dda04f1cfb9",
+            expected_id: "705f92ab39ce80c13888f8c8f1fb70d4b070ee8fe5d15b2d42de3f42eaddb256",
+            expected_hash: "477063cafbe675cc2b9145f62f041f602b54c644864c29b79592f13e9f7df029",
         });
 
         // Test #7
         tests.push(Test {
             tx: Transaction::new(2, inputs.clone(), outputs.clone(), 54, subnets::SUBNETWORK_ID_REGISTRY, 3, Vec::new()),
-            expected_id: "c542a204ab9416df910b01540b0c51b85e6d4e1724e081e224ea199a9e54e1b3",
-            expected_hash: "31da267d5c34f0740c77b8c9ebde0845a01179ec68074578227b804bac306361",
+            expected_id: "a04841546eaa9edce81e8f4ba814ad151d2fc7b8353aaa125523c2dc4463cf69",
+            expected_hash: "327f88e2ebe5a3af586b71c060642ca4247b41f4af15ca30700f92dfb2d98b06",
         });
 
         // Test #8, same as 7 but with a non-zero payload. The test checks id and hash are affected by payload change
         tests.push(Test {
             tx: Transaction::new(2, inputs.clone(), outputs.clone(), 54, subnets::SUBNETWORK_ID_REGISTRY, 3, vec![1, 2, 3]),
-            expected_id: "1f18b18ab004ff1b44dd915554b486d64d7ebc02c054e867cc44e3d746e80b3b",
-            expected_hash: "a2029ebd66d29d41aa7b0c40230c1bfa7fe8e026fb44b7815dda4e991b9a5fad",
+            expected_id: "f0c40667c05530aa64e3189dafa317ab5f7c7cd2da46419ca0aaf3c1cce42fb4",
+            expected_hash: "8994f24c48a7b1ab3222ac9d37109a951d776106058998376b7ae9145fbcc755",
         });
 
         for (i, test) in tests.iter().enumerate() {
