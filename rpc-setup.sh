@@ -11,6 +11,8 @@ if [ "$SECURE" = "1" ]; then
 
   if [ ! -f "$RPC_DIR/rpc.cert" ] || [ ! -f "$RPC_DIR/rpc.key" ]; then
     openssl req -x509 -newkey rsa:2048 -nodes -days 825 -subj "/CN=localhost" \
+      -addext "basicConstraints=critical,CA:FALSE" \
+      -addext "extendedKeyUsage=serverAuth" \
       -addext "subjectAltName=DNS:localhost,IP:127.0.0.1" \
       -keyout "$RPC_DIR/rpc.key" -out "$RPC_DIR/rpc.cert" 2>/dev/null
     chmod 600 "$RPC_DIR/rpc.key"
