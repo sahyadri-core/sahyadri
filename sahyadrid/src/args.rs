@@ -56,7 +56,6 @@ pub struct Args {
     #[serde(rename = "rpcmaxclients")]
     pub rpc_max_clients: usize,
     pub max_tracked_addresses: usize,
-    pub enable_unsynced_mining: bool,
     /// Enable Sahyadri Flash Transaction (SFT) nonce-less tx path.
     pub enable_saras_tx: bool,
     pub enable_mainnet_mining: bool,
@@ -119,7 +118,6 @@ impl Default for Args {
             inbound_limit: 128,
             rpc_max_clients: 128,
             max_tracked_addresses: 1000,
-            enable_unsynced_mining: false,
             enable_saras_tx: true,
             enable_mainnet_mining: true,
             testnet: false,
@@ -169,7 +167,6 @@ impl Args {
         config.registry_unitindex = self.registry_unitindex;
         config.disable_upnp = self.disable_upnp;
         config.unsafe_rpc = self.unsafe_rpc;
-        config.enable_unsynced_mining = self.enable_unsynced_mining;
         config.enable_saras_tx = self.enable_saras_tx;
         config.enable_mainnet_mining = self.enable_mainnet_mining;
         config.is_archival = self.archival;
@@ -324,7 +321,6 @@ pub fn cli() -> Command {
                 .help("Max number of RPC clients for standard connections (default: 128)."),
         )
         .arg(arg!(--"reset-db" "Reset database before starting node. It's needed when switching between subnetworks.").env("SAHYADRID_RESET_DB"))
-        .arg(arg!(--"enable-unsynced-mining" "Allow the node to accept blocks from RPC while not synced (this flag is mainly used for testing)").env("SAHYADRID_ENABLE_UNSYNCED_MINING"))
         .arg(arg!(--"enable-saras-tx" "Enable Sahyadri SARAS Transaction (SST) nonce-less tx path").env("SAHYADRID_ENABLE_SARAS_TX"))
         .arg(
             Arg::new("enable-mainnet-mining")
@@ -517,7 +513,6 @@ impl Args {
             rpc_max_clients: arg_match_unwrap_or::<usize>(&m, "rpcmaxclients", defaults.rpc_max_clients),
             max_tracked_addresses: arg_match_unwrap_or::<usize>(&m, "max-tracked-addresses", defaults.max_tracked_addresses),
             reset_db: arg_match_unwrap_or::<bool>(&m, "reset-db", defaults.reset_db),
-            enable_unsynced_mining: arg_match_unwrap_or::<bool>(&m, "enable-unsynced-mining", defaults.enable_unsynced_mining),
             enable_saras_tx: true,
             enable_mainnet_mining: arg_match_unwrap_or::<bool>(&m, "enable-mainnet-mining", defaults.enable_mainnet_mining),
             registry_unitindex: arg_match_unwrap_or::<bool>(&m, "registry_unitindex", defaults.registry_unitindex),
@@ -648,8 +643,6 @@ fn arg_match_many_unwrap_or<T: Clone + Send + Sync + 'static>(m: &clap::ArgMatch
       --archival                            Run as an archival node: don't delete old block data when moving the
                                             pruning point (Warning: heavy disk usage)'
       --protocol-version=                   Use non default p2p protocol version (default: 5)
-      --enable-unsynced-mining              Allow the node to accept blocks from RPC while not synced
-                                            (required when initiating a new network from genesis)
       --testnet                             Use the test network
       --override-dag-params-file=           Overrides DAG params (allowed only on devnet)
   -s, --service=                            Service command {install, remove, start, stop}

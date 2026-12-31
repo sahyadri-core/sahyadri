@@ -87,17 +87,40 @@ impl MemSizeEstimator for PofBlob {
     }
 }
 
+/// How long a per-block receipt is kept. Receipts are only needed while a block is fresh,
+/// so older ones are dropped to keep the node light.
+pub const RECEIPT_RETENTION_MS: u64 = 60_000;
+
+/// How often the proof worker sweeps expired receipts.
+const RECEIPT_SWEEP_INTERVAL: std::time::Duration = std::time::Duration::from_secs(5);
+
+fn now_ms() -> u64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0)
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+struct ReceiptRecord {
+    saved_ms: u64,
+    bytes: Vec<u8>,
+}
+
+impl MemSizeEstimator for ReceiptRecord {
+    fn estimate_mem_bytes(&self) -> usize {
+        self.bytes.len() + std::mem::size_of::<Self>()
+    }
+}
+
 /// RocksDB-backed persistence for DHARA PoF runtime state and SyncWave/Pruning checkpoints.
 #[derive(Clone)]
 pub struct DbPoseStore {
     db: Arc<DB>,
     access: CachedDbAccess<Hash, PofBlob, BlockHasher>,
-    receipts: CachedDbAccess<Hash, PofBlob, BlockHasher>,
+    receipts: CachedDbAccess<Hash, ReceiptRecord, BlockHasher>,
 }
 
 impl DbPoseStore {
-    const PREFIX: &'static [u8] = b"dhara-pof-v1";
-    const RECEIPT_PREFIX: &'static [u8] = b"dhara-pof-rcpt-v1";
+    const PREFIX: &'static [u8] = b"dhara-pof-state";
+    const RECEIPT_PREFIX: &'static [u8] = b"dhara-pof-receipt";
 
     pub fn new(db: Arc<DB>, cache_policy: CachePolicy) -> Self {
         Self {
@@ -113,18 +136,43 @@ impl DbPoseStore {
         block_hash: Hash,
         receipt_bytes: Vec<u8>,
     ) -> Result<(), StoreError> {
-        self.receipts.write(BatchDbWriter::new(batch), block_hash, PofBlob(receipt_bytes))
+        self.receipts.write(BatchDbWriter::new(batch), block_hash, ReceiptRecord { saved_ms: now_ms(), bytes: receipt_bytes })
     }
 
     pub fn save_receipt(&self, block_hash: Hash, receipt_bytes: Vec<u8>) -> Result<(), StoreError> {
-        self.receipts.write(DirectDbWriter::new(&self.db), block_hash, PofBlob(receipt_bytes))
+        self.receipts.write(DirectDbWriter::new(&self.db), block_hash, ReceiptRecord { saved_ms: now_ms(), bytes: receipt_bytes })
     }
 
+    /// Returns the receipt of a block while it is still within the retention period.
     pub fn get_receipt(&self, block_hash: Hash) -> Result<Option<Vec<u8>>, StoreError> {
         if !self.receipts.has(block_hash)? {
             return Ok(None);
         }
-        Ok(Some(self.receipts.read(block_hash)?.0))
+        let record = self.receipts.read(block_hash)?;
+        if now_ms().saturating_sub(record.saved_ms) > RECEIPT_RETENTION_MS {
+            return Ok(None);
+        }
+        Ok(Some(record.bytes))
+    }
+
+    /// Deletes every receipt older than the retention period. Returns how many were removed.
+    pub fn prune_expired_receipts(&self) -> Result<usize, StoreError> {
+        let now = now_ms();
+        let mut expired = Vec::new();
+        for entry in self.receipts.iterator() {
+            let (key, record) = entry.map_err(|e| StoreError::DataInconsistency(format!("pof receipt scan: {e}")))?;
+            if now.saturating_sub(record.saved_ms) > RECEIPT_RETENTION_MS {
+                expired.push(Hash::from_slice(&key));
+            }
+        }
+        if expired.is_empty() {
+            return Ok(0);
+        }
+        let count = expired.len();
+        let mut batch = WriteBatch::default();
+        self.receipts.delete_many(BatchDbWriter::new(&mut batch), &mut expired.into_iter())?;
+        self.db.write(batch)?;
+        Ok(count)
     }
 
     fn runtime_key() -> Hash {
@@ -790,7 +838,24 @@ impl AsyncDharaPoseRuntime {
         std::thread::Builder::new()
             .name("dhara-pof-worker".to_string())
             .spawn(move || {
-                while let Ok(job) = rx.recv() {
+                let mut last_sweep = std::time::Instant::now() - RECEIPT_SWEEP_INTERVAL;
+                loop {
+                    let job = match rx.recv_timeout(RECEIPT_SWEEP_INTERVAL) {
+                        Ok(job) => Some(job),
+                        Err(std::sync::mpsc::RecvTimeoutError::Timeout) => None,
+                        Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break,
+                    };
+                    if last_sweep.elapsed() >= RECEIPT_SWEEP_INTERVAL {
+                        last_sweep = std::time::Instant::now();
+                        if let Some(ref store) = rt.store {
+                            match store.prune_expired_receipts() {
+                                Ok(0) => {}
+                                Ok(n) => log::debug!("DHARA PoF: pruned {} expired receipts", n),
+                                Err(e) => log::warn!("DHARA PoF: receipt prune failed: {:?}", e),
+                            }
+                        }
+                    }
+                    let Some(job) = job else { continue };
                     if job.block_hash == rt.last_block_hash {
                         continue;
                     }
@@ -977,6 +1042,32 @@ mod tests {
 
         verifier.verify_block_receipt(&r2).expect("block 2 verify failed");
         assert_eq!(verifier.current_root(), engine.root_bytes());
+    }
+
+    #[test]
+    fn expired_receipts_are_hidden_and_pruned() {
+        let (_lifetime, db) = create_temp_db!(ConnBuilder::default().with_files_limit(10));
+        let store = DbPoseStore::new(db.clone(), CachePolicy::Empty);
+        let fresh = Hash::from(1u64);
+        let stale = Hash::from(2u64);
+
+        store.save_receipt(fresh, vec![1, 2, 3]).unwrap();
+        store
+            .receipts
+            .write(
+                DirectDbWriter::new(&db),
+                stale,
+                ReceiptRecord { saved_ms: now_ms() - RECEIPT_RETENTION_MS - 1, bytes: vec![9] },
+            )
+            .unwrap();
+
+        assert_eq!(store.get_receipt(fresh).unwrap(), Some(vec![1, 2, 3]));
+        assert_eq!(store.get_receipt(stale).unwrap(), None);
+
+        assert_eq!(store.prune_expired_receipts().unwrap(), 1);
+        assert!(!store.receipts.has(stale).unwrap());
+        assert!(store.receipts.has(fresh).unwrap());
+        assert_eq!(store.prune_expired_receipts().unwrap(), 0);
     }
 
     #[test]

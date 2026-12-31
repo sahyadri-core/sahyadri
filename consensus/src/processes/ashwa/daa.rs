@@ -33,7 +33,7 @@ use std::{
     sync::{Arc, Mutex},
 };
 
-use crate::processes::ashwa::daa_asert::{AsertParams, asert_target};
+use crate::processes::ashwa::daa_asert::{ChainPoint, RetargetParams, next_target};
 use sahyadri_consensus_core::network::NetworkType;
 use sahyadri_math::Uint256;
 
@@ -747,10 +747,6 @@ pub fn build_ashwa_candidate_daa_window<R: AshwaDaaReader>(
 pub struct AshwaDifficultyParams {
     pub genesis_hash: Hash,
     pub genesis_bits: u32,
-    /// Genesis timestamp (ms): fixed ASERT anchor, so no genesis header read is needed.
-    pub anchor_timestamp: u64,
-    /// Genesis daa_score: fixed ASERT anchor.
-    pub anchor_daa_score: u64,
     pub max_difficulty_target: Uint256,
     pub min_window_size: usize,
     pub target_time_per_block: u64,
@@ -870,29 +866,9 @@ pub fn verify_persisted_daa_score<R: AshwaDaaReader>(
     Ok(calculated)
 }
 
-/// Calculate the next compact difficulty bits using the existing Sahyadri
-/// sampled-window target formula, but with Ashwa cumulative-work-ranked
-/// samples.
-///
-/// This preserves:
-/// - average target over all samples except the minimum-timestamp sample;
-/// - measured timestamp span;
-/// - target_time_per_block * sample_rate * remaining_sample_count;
-/// - Testnet-only genesis difficulty floor;
-/// - configured maximum target.
-// ASHWA_ASERT_DIFFICULTY_V1
-/// ASERT-style O(1) difficulty: depends only on the chain parent's
-/// (timestamp, daa_score) and a fixed genesis anchor. No window scan.
-const ASHWA_ASERT_TAU_MS: u64 = 600_000;
-
-fn ashwa_asert_tau_ms() -> u64 {
-    // Test-only experiment knob: compiled out of every non-test build.
-    #[cfg(test)]
-    if let Some(v) = std::env::var("SAHYADRI_TEST_ASERT_TAU_MS").ok().and_then(|v| v.parse::<u64>().ok()).filter(|v| *v > 0) {
-        return v;
-    }
-    ASHWA_ASERT_TAU_MS
-}
+/// O(1) retarget: depends only on the selected chain parent and its own
+/// chain parent (see daa_asert). No window scan and no fixed start time.
+const ASHWA_RETARGET_TAU_MS: u64 = 60_000;
 
 pub fn calculate_difficulty_bits<R: AshwaDaaReader>(
     reader: &R,
@@ -904,20 +880,34 @@ pub fn calculate_difficulty_bits<R: AshwaDaaReader>(
         return Err(AshwaDaaError::InvalidDifficultyParameters);
     }
     let chain_parent = reader.get_chain_parent(block)?.ok_or(AshwaDaaError::MissingChainParent(block))?;
-    let (parent_timestamp, _) = reader.get_header_time_and_bits(chain_parent)?;
+    let (parent_timestamp, parent_bits) = reader.get_header_time_and_bits(chain_parent)?;
     let parent_daa_score = reader.get_daa_score(chain_parent)?;
-    let anchor_timestamp = params.anchor_timestamp;
-    let anchor_daa_score = params.anchor_daa_score;
 
-    let asert = AsertParams {
-        anchor_bits: params.genesis_bits,
-        anchor_timestamp,
-        anchor_daa_score,
+    let retarget = RetargetParams {
         ideal_ms_per_block: params.target_time_per_block,
-        tau_ms: ashwa_asert_tau_ms(),
+        tau_ms: ASHWA_RETARGET_TAU_MS,
         pow_limit: params.max_difficulty_target,
     };
-    let mut target = asert_target(&asert, parent_timestamp, parent_daa_score);
+
+    // Genesis and the first block above it carry no usable timing, so they keep the parent's target.
+    let grandparent = match reader.get_chain_parent(chain_parent) {
+        Ok(Some(g)) if !g.is_origin() && g != params.genesis_hash => Some(g),
+        Ok(_) | Err(StoreError::KeyNotFound(_)) => None,
+        Err(error) => return Err(error.into()),
+    };
+    let grandparent_point = match grandparent {
+        Some(g) => match (reader.get_header_time_and_bits(g), reader.get_daa_score(g)) {
+            (Ok((timestamp, _)), Ok(daa_score)) => Some(ChainPoint { timestamp, daa_score }),
+            (Err(StoreError::KeyNotFound(_)), _) | (_, Err(StoreError::KeyNotFound(_))) => None,
+            (Err(error), _) | (_, Err(error)) => return Err(error.into()),
+        },
+        None => None,
+    };
+
+    let mut target = match grandparent_point {
+        Some(gp) => next_target(&retarget, parent_bits, ChainPoint { timestamp: parent_timestamp, daa_score: parent_daa_score }, gp),
+        None => Uint256::from_compact_target_bits(parent_bits).min(params.max_difficulty_target),
+    };
     if params.network_type == NetworkType::Testnet {
         target = target.max(Uint256::from_compact_target_bits(params.genesis_bits));
     }
@@ -1594,7 +1584,7 @@ mod tests {
 #[cfg(test)]
 mod asert_wiring_tests {
     use super::*;
-    use crate::processes::ashwa::daa_asert::asert_bits;
+    use crate::processes::ashwa::daa_asert::{ChainPoint, RetargetParams, next_bits};
     use std::collections::HashMap;
 
     const T0: u64 = 1_000_000;
@@ -1648,8 +1638,6 @@ mod asert_wiring_tests {
         AshwaDifficultyParams {
             genesis_hash: h(0),
             genesis_bits: GENESIS_BITS,
-            anchor_timestamp: T0,
-            anchor_daa_score: 0,
             max_difficulty_target: Uint256::from_compact_target_bits(GENESIS_BITS) << 8u32,
             min_window_size: ASHWA_DAA_MIN_ACTIVATION_SAMPLES,
             target_time_per_block: 1000,
@@ -1691,10 +1679,21 @@ mod asert_wiring_tests {
     }
 
     #[test]
-    fn long_stall_clamps_to_max_target() {
+    fn long_stall_raises_target_by_a_bounded_step() {
         let p = params();
         let bits = bits_for(&chain(5, 3_600_000), 5, params());
-        assert_eq!(bits, p.max_difficulty_target.compact_target_bits());
+        assert!(target(bits) > target(GENESIS_BITS));
+        assert!(target(bits) <= target(GENESIS_BITS) << 2u32);
+        assert!(target(bits) <= p.max_difficulty_target);
+    }
+
+    #[test]
+    fn first_two_blocks_above_genesis_keep_genesis_bits() {
+        // Genesis may be arbitrarily old; its timestamp must not feed the retarget.
+        let mut c = chain(2, 1000);
+        c.header.insert(h(0), (1, GENESIS_BITS));
+        assert_eq!(bits_for(&c, 1, params()), GENESIS_BITS);
+        assert_eq!(bits_for(&c, 2, params()), GENESIS_BITS);
     }
 
     #[test]
@@ -1708,15 +1707,17 @@ mod asert_wiring_tests {
     #[test]
     fn reader_path_matches_pure_function_and_is_deterministic() {
         let c = chain(77, 900);
-        let a = AsertParams {
-            anchor_bits: GENESIS_BITS,
-            anchor_timestamp: T0,
-            anchor_daa_score: 0,
+        let r = RetargetParams {
             ideal_ms_per_block: 1000,
-            tau_ms: ashwa_asert_tau_ms(),
+            tau_ms: ASHWA_RETARGET_TAU_MS,
             pow_limit: params().max_difficulty_target,
         };
-        let expected = asert_bits(&a, T0 + 77 * 900, 77);
+        let expected = next_bits(
+            &r,
+            GENESIS_BITS,
+            ChainPoint { timestamp: T0 + 77 * 900, daa_score: 77 },
+            ChainPoint { timestamp: T0 + 76 * 900, daa_score: 76 },
+        );
         assert_eq!(bits_for(&c, 77, params()), expected);
         assert_eq!(bits_for(&c, 77, params()), expected);
     }

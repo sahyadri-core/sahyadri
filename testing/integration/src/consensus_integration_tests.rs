@@ -2333,8 +2333,8 @@ mod asert_end_to_end {
     }
 
     /// Adds one block on `parent` with timestamp parent+step_ms (never below the PMT bound),
-    /// checks the accepted bits against closed-form ASERT, returns (header, deviation_ms).
-    async fn add(consensus: &TestConsensus, g: &GenesisRef, parent: Hash, step_ms: u64) -> (Header, f64) {
+    /// checks the accepted bits against the closed-form retarget, returns (header, lag_ms of the parent step).
+    async fn add(consensus: &TestConsensus, g: &GenesisRef, parent: Hash, grandparent: Option<Hash>, step_ms: u64) -> (Header, f64) {
         let mut block = consensus.build_registry_unit_valid_block_with_parents(
             new_unique(),
             vec![parent],
@@ -2354,9 +2354,18 @@ mod asert_end_to_end {
 
         let t = consensus.params().target_time_per_block() as f64;
         let parent_daa = consensus.headers_store().get_daa_score(parent).unwrap();
-        let dev = (parent_ts as f64 - g.timestamp as f64) - (parent_daa as f64 - g.daa_score as f64) * t;
-        // tau must match ASHWA_ASERT_TAU_MS (30 s)
-        let expected = bits_f64(g.bits) * 2f64.powf(dev / 30_000.0);
+        let (expected, dev) = match grandparent {
+            // genesis and the first block above it keep the genesis target
+            None => (bits_f64(g.bits), 0.0),
+            Some(gp) => {
+                let gp_ts = consensus.headers_store().get_timestamp(gp).unwrap();
+                let gp_daa = consensus.headers_store().get_daa_score(gp).unwrap();
+                let dev = (parent_ts as f64 - gp_ts as f64) - (parent_daa as f64 - gp_daa as f64) * t;
+                // tau must match ASHWA_RETARGET_TAU_MS (60 s)
+                let parent_bits = consensus.headers_store().get_bits(parent).unwrap();
+                (bits_f64(parent_bits) * 2f64.powf((dev / 60_000.0).clamp(-2.0, 2.0)), dev)
+            }
+        };
         let ratio = bits_f64(header.bits) / expected;
         assert!((ratio - 1.0).abs() < 0.02, "bits {:#x} deviate from closed-form ASERT: dev_ms={dev} ratio={ratio}", header.bits);
         (header, dev)
@@ -2372,12 +2381,14 @@ mod asert_end_to_end {
         let g = GenesisRef { bits: config.genesis.bits, timestamp: config.genesis.timestamp, daa_score: config.genesis.daa_score };
 
         let mut tip = config.genesis.hash;
+        let mut prev: Option<Hash> = None;
         let mut last = None;
         let mut dev = 0.0;
 
         // Phase A: exactly on schedule -> difficulty stays at genesis.
         for _ in 0..10 {
-            let (h, d) = add(&consensus, &g, tip, t).await;
+            let (h, d) = add(&consensus, &g, tip, prev.filter(|p| *p != config.genesis.hash), t).await;
+            prev = Some(tip);
             tip = h.hash;
             dev = d;
             last = Some(h);
@@ -2386,17 +2397,19 @@ mod asert_end_to_end {
 
         // Phase B: faster than target -> target falls.
         for _ in 0..30 {
-            let (h, d) = add(&consensus, &g, tip, t / 2).await;
+            let (h, d) = add(&consensus, &g, tip, prev.filter(|p| *p != config.genesis.hash), t / 2).await;
+            prev = Some(tip);
             tip = h.hash;
             dev = d;
             last = Some(h);
         }
-        assert!(dev < -5000.0, "phase B deviation {dev}");
+        assert!(dev < 0.0, "phase B deviation {dev}");
         assert!(bits_f64(last.as_ref().unwrap().bits) < bits_f64(g.bits), "target must fall under fast blocks");
 
         // Phase C: slower than target -> target rises above genesis.
         for _ in 0..30 {
-            let (h, d) = add(&consensus, &g, tip, 3 * t).await;
+            let (h, d) = add(&consensus, &g, tip, prev.filter(|p| *p != config.genesis.hash), 3 * t).await;
+            prev = Some(tip);
             tip = h.hash;
             dev = d;
             last = Some(h);

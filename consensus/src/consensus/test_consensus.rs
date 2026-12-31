@@ -149,8 +149,6 @@ impl TestConsensus {
         let difficulty_params = crate::processes::ashwa::daa::AshwaDifficultyParams {
             genesis_hash: self.params.genesis.hash,
             genesis_bits: self.params.genesis.bits,
-            anchor_timestamp: self.params.genesis.timestamp,
-            anchor_daa_score: self.params.genesis.daa_score,
             max_difficulty_target: self.params.max_difficulty_target,
             min_window_size: crate::processes::ashwa::daa::ASHWA_DAA_MIN_ACTIVATION_SAMPLES,
             target_time_per_block: self.params.target_time_per_block(),
@@ -404,8 +402,6 @@ impl TestConsensus {
         let difficulty_params = AshwaDifficultyParams {
             genesis_hash: self.params.genesis.hash,
             genesis_bits: self.params.genesis.bits,
-            anchor_timestamp: self.params.genesis.timestamp,
-            anchor_daa_score: self.params.genesis.daa_score,
             max_difficulty_target: self.params.max_difficulty_target,
             min_window_size: crate::processes::ashwa::daa::ASHWA_DAA_MIN_ACTIVATION_SAMPLES,
             target_time_per_block: self.params.target_time_per_block(),

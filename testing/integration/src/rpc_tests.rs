@@ -46,7 +46,6 @@ async fn sanity_test() {
     let args = Args {
         simnet: true,
         disable_upnp: true, // UPnP registration might take some time and is not needed for this test
-        enable_unsynced_mining: true,
         block_template_cache_lifetime: Some(0),
         registry_unitindex: true,
         unsafe_rpc: true,
@@ -114,7 +113,8 @@ async fn sanity_test() {
                         )
                         .await
                         .unwrap();
-                    assert!(!is_synced);
+                    // an isolated node on a young chain is bootstrapping and may mine
+                    assert!(is_synced);
 
                     // Compute the expected block hash for the received block
                     let header: Header = (&block.header).try_into().unwrap();

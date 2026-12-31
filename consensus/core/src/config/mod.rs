@@ -43,10 +43,6 @@ pub struct Config {
     /// Enable RPC commands which affect the state of the node
     pub unsafe_rpc: bool,
 
-    /// Allow the node to accept blocks from RPC while not synced
-    /// (required when initiating a new network from genesis)
-    pub enable_unsynced_mining: bool,
-
     /// Enable Sahyadri Flash Transaction (SFT) nonce-less tx path.
     pub enable_saras_tx: bool,
 
@@ -85,7 +81,6 @@ impl Config {
             enable_sanity_checks: false,
             registry_unitindex: false,
             unsafe_rpc: false,
-            enable_unsynced_mining: false,
             enable_saras_tx: true,
             enable_mainnet_mining: false,
             user_agent_comments: Default::default(),

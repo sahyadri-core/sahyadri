@@ -239,8 +239,8 @@ impl Factory {
         let network_bps = network_bps as usize;
         interface.set_method_properties(
             SahyadridPayloadOps::SubmitBlock,
-            4.max(network_bps * 4),
-            64.max(network_bps * 16),
+            16.max(network_bps * 8),
+            1024.max(network_bps * 256),
             SahyadridRoutingPolicy::DropIfFull(Arc::new(Box::new(|_: &SahyadridRequest| {
                 Ok(Ok(SubmitBlockResponse { report: SubmitBlockReport::Reject(SubmitBlockRejectReason::RouteIsFull) }).into())
             }))),

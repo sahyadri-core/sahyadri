@@ -495,10 +495,21 @@ impl FlowContext {
         // Broadcast as soon as the block has been validated and inserted into the DAG
         self.hub.broadcast(make_message!(Payload::InvRelayBlock, InvRelayBlockMessage { hash: Some(hash.into()) }), None).await;
 
-        let t_virt = std::time::Instant::now();
-        self.on_new_block(consensus, Default::default(), block, virtual_state_task).await;
-        let virt_ms = t_virt.elapsed().as_secs_f64() * 1000.0;
-        info!("SUBMIT_TIMING block={} block_task={:.1}ms virtual_on_new={:.1}ms total={:.1}ms", hash, block_task_ms, virt_ms, t_sub.elapsed().as_secs_f64() * 1000.0);
+        // The block is already in the DAG and relayed. Virtual processing and the mempool update continue in
+        // the background, so the RPC task is free again and a burst of submits cannot back up the route.
+        let ctx = self.clone();
+        let consensus = consensus.clone();
+        tokio::spawn(async move {
+            let t_virt = std::time::Instant::now();
+            ctx.on_new_block(&consensus, Default::default(), block, virtual_state_task).await;
+            debug!(
+                "SUBMIT_TIMING block={} block_task={:.1}ms virtual_on_new={:.1}ms total={:.1}ms",
+                hash,
+                block_task_ms,
+                t_virt.elapsed().as_secs_f64() * 1000.0,
+                t_sub.elapsed().as_secs_f64() * 1000.0
+            );
+        });
         self.log_block_event(BlockLogEvent::Submit(hash));
 
         Ok(())

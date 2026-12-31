@@ -78,7 +78,6 @@ if [ "$INSECURE" = "1" ] || [ "$INSECURE" = "true" ]; then
  export SAHYADRI_SYNC_INSECURE=1
 fi
 
-# NOTE: --enable-unsynced-mining REMOVED pending audit P1 ().
 # Flash (--enable-saras-tx) uses canonical SARAS authorization
 # into BOTH verify_block_state and commit_virtual_state, so committed
 # roots and live state stay in sync across all flash outcomes.

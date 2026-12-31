@@ -102,7 +102,7 @@ pub struct DbDhetStore {
 }
 
 impl DbDhetStore {
-    const DHET_PREFIX: &'static [u8] = b"dhara-dhet-v1";
+    const DHET_PREFIX: &'static [u8] = b"dhara-epoch-terminal";
 
     pub fn new(db: Arc<DB>, cache_policy: CachePolicy) -> Self {
         Self {
