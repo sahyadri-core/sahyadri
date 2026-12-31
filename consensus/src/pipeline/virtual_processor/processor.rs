@@ -3078,16 +3078,13 @@ pub fn dhara_pose_last_receipt(
 
         let state_context = self.resolve_state_context_for_virtual_candidate(&virtual_state.parents)?;
 
-        let mut template = self.build_block_template_from_virtual_state_internal(
+        self.build_block_template_from_virtual_state_internal(
             virtual_state,
             miner_data,
             txs,
             calculated_fees,
             Some((state_context, ashwa_dag_score)),
-        )?;
-
-        self.apply_authoritative_ashwa_daa_to_template(&mut template)?;
-        Ok(template)
+        )
     }
 
     /// Template entry point for a context already derived from the
@@ -3101,16 +3098,13 @@ pub fn dhara_pose_last_receipt(
         state_context: crate::model::ashwa_state_context::AshwaStateContextData,
         ashwa_dag_score: u64,
     ) -> Result<BlockTemplate, RuleError> {
-        let mut template = self.build_block_template_from_virtual_state_internal(
+        self.build_block_template_from_virtual_state_internal(
             virtual_state,
             miner_data,
             txs,
             calculated_fees,
             Some((state_context, ashwa_dag_score)),
-        )?;
-
-        self.apply_authoritative_ashwa_daa_to_template(&mut template)?;
-        Ok(template)
+        )
     }
 
     /// Recalculate header DAA metadata from the exact canonical direct-parent
@@ -3118,18 +3112,21 @@ pub fn dhara_pose_last_receipt(
     ///
     /// This is shared by mining templates and test templates so that the
     /// template producer and header validator use identical Ashwa metadata.
-    fn apply_authoritative_ashwa_daa_to_template(&self, template: &mut BlockTemplate) -> Result<(), RuleError> {
-        let direct_parents = template.block.header.direct_parents().iter().copied().collect::<Vec<_>>();
-
-        let (chain_parent, ordered_mergeset, metrics) = self.ashwa_candidate_context(&direct_parents)?;
+    fn calculate_authoritative_ashwa_daa_for_parents(
+        &self,
+        direct_parents: &[Hash],
+        timestamp: u64,
+        fallback_bits: u32,
+    ) -> Result<(u64, u32), RuleError> {
+        let (chain_parent, ordered_mergeset, metrics) = self.ashwa_candidate_context(direct_parents)?;
 
         let candidate = crate::processes::ashwa::daa::AshwaDaaCandidate {
-            hash: template.block.header.hash,
+            hash: sahyadri_hashes::ZERO_HASH,
             chain_parent: (chain_parent != sahyadri_consensus_core::blockhash::ORIGIN).then_some(chain_parent),
             ordered_mergeset,
             metrics,
-            timestamp: template.block.header.timestamp,
-            bits: template.block.header.bits,
+            timestamp,
+            bits: fallback_bits,
             persisted_daa_score: None,
         };
 
@@ -3143,10 +3140,7 @@ pub fn dhara_pose_last_receipt(
             .calculate_candidate_difficulty_bits(&candidate, &window, self.ashwa_difficulty_params)
             .map_err(|error| RuleError::AshwaConsensusFailed(format!("template ASERT difficulty calculation failed: {error:?}")))?;
 
-        template.block.header.daa_score = window.daa_score;
-        template.block.header.bits = expected_bits;
-
-        Ok(())
+        Ok((window.daa_score, expected_bits))
     }
 
     fn build_block_template_from_virtual_state_internal(
@@ -3276,11 +3270,16 @@ pub fn dhara_pose_last_receipt(
 
         let version = BLOCK_VERSION;
         let parents_by_level = self.parents_manager.calc_block_parents(pruning_point, &virtual_state.parents);
+        let min_block_time = virtual_state.past_median_time + 1;
+        let block_timestamp = u64::max(min_block_time, unix_now());
+        let direct_parents = parents_by_level.get(0).map(|p| p.to_vec()).unwrap_or_default();
+        let (authoritative_daa_score, authoritative_bits) =
+            self.calculate_authoritative_ashwa_daa_for_parents(&direct_parents, block_timestamp, virtual_state.bits)?;
         let _hash_merkle_root_full = calc_hash_merkle_root(txs.iter()); // recomputed below over truncated txs
 
         let accepted_id_merkle_root = {
             let mut accept_ctx = BlockProcessingContext::new_with_state_context(state_context.clone(), ashwa_dag_score);
-            self.calculate_block_state(&mut accept_ctx, virtual_state.daa_score);
+            self.calculate_block_state(&mut accept_ctx, authoritative_daa_score);
             self.calc_accepted_id_merkle_root(accept_ctx.accepted_tx_ids.iter().copied(), state_parent)
         };
         // ─── Account commitment ───
@@ -3322,7 +3321,7 @@ pub fn dhara_pose_last_receipt(
                 if !seen_slots.insert((ftx.sender_addr, ftx.state_index)) {
                     continue;
                 }
-                if let Err(e) = self.transaction_validator.validate_saras_flash_transaction(&ftx, virtual_state.daa_score) {
+                if let Err(e) = self.transaction_validator.validate_saras_flash_transaction(&ftx, authoritative_daa_score) {
                     log::warn!("SAHYADRI template: skipping invalid FLASH_TX ({:?}): {}", ftx.flash_id(), e);
                     continue;
                 }
@@ -3382,7 +3381,7 @@ pub fn dhara_pose_last_receipt(
             &*self.account_states_store,
             &actual_flash_txs,
             &template_rewards,
-            virtual_state.daa_score,
+            authoritative_daa_score,
             fee_sinks.as_ref(),
             self.transaction_validator.saras_net_id(),
             self.transaction_validator.saras_network_domain(),
@@ -3410,7 +3409,7 @@ pub fn dhara_pose_last_receipt(
             &*self.account_states_store,
             &mut account_changes,
             &template_did_ops,
-            virtual_state.daa_score,
+            authoritative_daa_score,
             self.network_prefix,
         ) {
             Ok((final_root, _did_docs)) => {
@@ -3428,8 +3427,7 @@ pub fn dhara_pose_last_receipt(
         };
 
         let account_commitment = sahyadri_hashes::Hash::from_bytes(account_commitment_h256);
-        // Past median time is the exclusive lower bound for valid block time, so we increase by 1 to get the valid min
-        let min_block_time = virtual_state.past_median_time + 1;
+
 
         // ASHWA_TEMPLATE_HEADER_METRICS_V2
         // Generate header compatibility fields from the same Ashwa metrics
@@ -3448,10 +3446,10 @@ pub fn dhara_pose_last_receipt(
             hash_merkle_root,
             accepted_id_merkle_root,
             account_commitment,
-            u64::max(min_block_time, unix_now()),
-            virtual_state.bits,
+            block_timestamp,
+            authoritative_bits,
             0,
-            virtual_state.daa_score,
+            authoritative_daa_score,
             virtual_ashwa_cumulative_work,
             blue_score,
             header_pruning_point,
