@@ -497,9 +497,12 @@ impl FlowContext {
 
         // The block is already in the DAG and relayed. Virtual processing and the mempool update continue in
         // the background, so the RPC task is free again and a burst of submits cannot back up the route.
+        static VIRTUAL_BG_LIMIT: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(64);
+        let permit = VIRTUAL_BG_LIMIT.acquire().await.expect("virtual bg semaphore closed");
         let ctx = self.clone();
         let consensus = consensus.clone();
         tokio::spawn(async move {
+            let _permit = permit;
             let t_virt = std::time::Instant::now();
             ctx.on_new_block(&consensus, Default::default(), block, virtual_state_task).await;
             debug!(

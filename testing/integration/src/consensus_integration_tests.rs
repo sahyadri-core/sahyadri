@@ -2322,7 +2322,6 @@ mod asert_end_to_end {
 
     struct GenesisRef {
         bits: u32,
-        timestamp: u64,
         daa_score: u64,
     }
 
@@ -2378,7 +2377,7 @@ mod asert_end_to_end {
         let consensus = TestConsensus::new(&config);
         let wait_handles = consensus.init();
         let t = consensus.params().target_time_per_block();
-        let g = GenesisRef { bits: config.genesis.bits, timestamp: config.genesis.timestamp, daa_score: config.genesis.daa_score };
+        let g = GenesisRef { bits: config.genesis.bits, daa_score: config.genesis.daa_score };
 
         let mut tip = config.genesis.hash;
         let mut prev: Option<Hash> = None;

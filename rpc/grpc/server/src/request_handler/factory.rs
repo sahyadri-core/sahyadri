@@ -1,4 +1,3 @@
-use std::sync::Arc;
 
 use super::{
     handler::RequestHandler,
@@ -14,7 +13,6 @@ use crate::{
 use sahyadri_grpc_core::sahyadri_rpc::{sahyadrid_request::Payload, *};
 use sahyadri_grpc_core::{ops::SahyadridPayloadOps, sahyadri_rpc::NotifyFinalityConflictResponseMessage};
 use sahyadri_notify::{scope::FinalityConflictResolvedScope, subscriber::SubscriptionManager};
-use sahyadri_rpc_core::{SubmitBlockRejectReason, SubmitBlockReport, SubmitBlockResponse};
 use sahyadri_rpc_macros::build_grpc_server_interface;
 
 pub struct Factory {}
@@ -241,9 +239,7 @@ impl Factory {
             SahyadridPayloadOps::SubmitBlock,
             16.max(network_bps * 8),
             1024.max(network_bps * 256),
-            SahyadridRoutingPolicy::DropIfFull(Arc::new(Box::new(|_: &SahyadridRequest| {
-                Ok(Ok(SubmitBlockResponse { report: SubmitBlockReport::Reject(SubmitBlockRejectReason::RouteIsFull) }).into())
-            }))),
+            SahyadridRoutingPolicy::Enqueue,
         );
 
         interface

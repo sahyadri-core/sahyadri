@@ -28,7 +28,7 @@ pub const SNAPSHOT_INTERVAL: u64 = 10;
 
 /// A node with no peers may keep mining for this many DAA blocks past genesis, so the very
 /// first miner can start a network (and keep it going until other nodes connect).
-const BOOTSTRAP_DAA_BLOCKS: u64 = 1_000_000;
+const BOOTSTRAP_DAA_BLOCKS: u64 = 100;
 
 #[derive(Clone)]
 pub struct MiningRuleEngine {
