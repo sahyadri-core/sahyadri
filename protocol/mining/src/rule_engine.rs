@@ -26,10 +26,6 @@ use crate::rules::{ExtraData, mining_rule::MiningRule, sync_rate_rule::SyncRateR
 const RULE_ENGINE: &str = "mining-rule-engine";
 pub const SNAPSHOT_INTERVAL: u64 = 10;
 
-/// A node with no peers may keep mining for this many DAA blocks past genesis, so the very
-/// first miner can start a network (and keep it going until other nodes connect).
-const BOOTSTRAP_DAA_BLOCKS: u64 = 100;
-
 #[derive(Clone)]
 pub struct MiningRuleEngine {
     config: Arc<Config>,
@@ -108,11 +104,11 @@ impl MiningRuleEngine {
     }
 
     pub fn should_mine(&self, sink_daa_score_timestamp: DaaScoreTimestamp) -> bool {
-        if self.is_bootstrapping(&sink_daa_score_timestamp) {
+        // When no peers are connected yet (solo / genesis bootstrap), there is no remote
+        // peer to IBD from, so allow mining without an arbitrary block cap. As soon as any
+        // peer connects, standard sync and IBD checks enforce automatically.
+        if !self.hub.has_peers() {
             return true;
-        }
-        if !self.has_sufficient_peer_connectivity() {
-            return false;
         }
 
         let is_nearly_synced = self.is_nearly_synced(sink_daa_score_timestamp);
@@ -139,14 +135,6 @@ impl MiningRuleEngine {
 
         // Roughly 10mins in all networks
         unix_now() < sink_timestamp + synced_threshold
-    }
-
-    /// True only for a young chain on a node that has no peers: the first miner of a new network.
-    /// As soon as any peer is connected the normal synced rules apply, so a node that is still
-    /// catching up never mines on a stale tip.
-    fn is_bootstrapping(&self, sink_daa_score_timestamp: &DaaScoreTimestamp) -> bool {
-        let genesis_daa_score = self.config.genesis.daa_score;
-        !self.hub.has_peers() && sink_daa_score_timestamp.daa_score < genesis_daa_score.saturating_add(BOOTSTRAP_DAA_BLOCKS)
     }
 
     fn has_sufficient_peer_connectivity(&self) -> bool {
