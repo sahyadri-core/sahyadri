@@ -536,12 +536,7 @@ pub fn dhara_pose_last_receipt(
                match guard.as_ref() {
                    Some((anchor, runner)) if *anchor == window_anchor => runner.clone(),
                    _ => {
-                       let runner = Arc::new(AshwaShadowRunner::new_with_cache_budget(
-                           window_anchor,
-                           crate::processes::ashwa::relations_loader::ASHWA_MAX_WINDOW_BLOCKS,
-                           crate::processes::ashwa::relations_loader::ASHWA_MAX_WINDOW_PARENT_EDGES,
-                           64 * 1024 * 1024,
-                       ));
+                       let runner = Arc::new(self.ashwa_shadow_runner.with_anchor(window_anchor));
                        *guard = Some((window_anchor, runner.clone()));
                        runner
                    }

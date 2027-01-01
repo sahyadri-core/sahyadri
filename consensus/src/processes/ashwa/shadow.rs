@@ -5,6 +5,7 @@
 //! does not mutate relation topology or consensus storage.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
 
 use super::relations_loader::AppendOnlyAshwaParentReader;
 use crate::processes::dagknight::order_dag::{OrderDagCache, OrderDagCacheStats};
@@ -69,7 +70,7 @@ pub struct AshwaPreparedCandidate {
 pub struct AshwaShadowRunner {
     loader: RelationsDagLoader,
     orchestrator: AshwaOrchestrator<AshwaHashOrder>,
-    order_cache: OrderDagCache<Hash>,
+    order_cache: Arc<OrderDagCache<Hash>>,
 }
 
 impl AshwaShadowRunner {
@@ -126,7 +127,18 @@ impl AshwaShadowRunner {
         Self {
             loader: RelationsDagLoader::new(anchor, max_blocks, max_parent_edges),
             orchestrator: AshwaOrchestrator::canonical(),
-            order_cache: OrderDagCache::new(cache_max_bytes),
+            order_cache: Arc::new(OrderDagCache::new(cache_max_bytes)),
+        }
+    }
+
+    /// Creates a lightweight windowed runner sharing this runner's `OrderDagCache`.
+    /// Entries are keyed by `(window_anchor, block_hash)`, so sharing across
+    /// dominator anchors within one immutable original-parent store is sound.
+    pub fn with_anchor(&self, anchor: Hash) -> Self {
+        Self {
+            loader: RelationsDagLoader::new(anchor, self.loader.max_blocks(), self.loader.max_parent_edges()),
+            orchestrator: AshwaOrchestrator::canonical(),
+            order_cache: Arc::clone(&self.order_cache),
         }
     }
 

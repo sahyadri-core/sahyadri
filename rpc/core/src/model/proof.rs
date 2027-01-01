@@ -44,6 +44,15 @@ pub struct RpcAccountProofState {
     pub saras_commitment: Option<String>,
     #[serde(default)]
     pub saras_used_bitmap: u64,
+    #[serde(default)]
+    pub pending_rewards: Vec<RpcAccountProofPendingReward>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, BorshSerialize, BorshDeserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RpcAccountProofPendingReward {
+    pub amount: u64,
+    pub mature_daa_score: u64,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, BorshSerialize, BorshDeserialize)]
@@ -79,6 +88,11 @@ impl From<AccountProof> for RpcAccountProof {
                 saras_index: s.saras_index,
                 saras_commitment: s.saras_commitment.map(|c| hex(&c)),
                 saras_used_bitmap: s.saras_used_bitmap,
+                pending_rewards: s
+                    .pending_rewards
+                    .into_iter()
+                    .map(|r| RpcAccountProofPendingReward { amount: r.amount, mature_daa_score: r.mature_daa_score })
+                    .collect(),
             }),
             state_hash: hex(&p.state_hash),
         }

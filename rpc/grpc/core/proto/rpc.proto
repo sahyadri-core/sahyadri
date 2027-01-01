@@ -624,6 +624,12 @@ message RpcAccountProofState {
   uint64 sarasIndex = 3;
   optional string sarasCommitment = 4;
   uint64 sarasUsedBitmap = 5;
+  repeated RpcAccountProofPendingReward pendingRewards = 6;
+}
+
+message RpcAccountProofPendingReward {
+  uint64 amount = 1;
+  uint64 matureDaaScore = 2;
 }
 
 message RpcAccountProofFlashEntry {

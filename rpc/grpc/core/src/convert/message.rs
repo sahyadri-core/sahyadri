@@ -476,6 +476,13 @@ from!(item: &sahyadri_rpc_core::RpcAccountProofState, sahyadri_rpc::RpcAccountPr
         saras_index: item.saras_index,
         saras_commitment: item.saras_commitment.clone(),
         saras_used_bitmap: item.saras_used_bitmap,
+        pending_rewards: item.pending_rewards.iter().map(|r| r.into()).collect(),
+    }
+});
+from!(item: &sahyadri_rpc_core::RpcAccountProofPendingReward, sahyadri_rpc::RpcAccountProofPendingReward, {
+    Self {
+        amount: item.amount,
+        mature_daa_score: item.mature_daa_score,
     }
 });
 from!(item: &sahyadri_rpc_core::RpcAccountProofFlashEntry, sahyadri_rpc::RpcAccountProofFlashEntry, {
@@ -1213,6 +1220,13 @@ try_from!(item: &sahyadri_rpc::RpcAccountProofState, sahyadri_rpc_core::RpcAccou
         saras_index: item.saras_index,
         saras_commitment: item.saras_commitment.clone(),
         saras_used_bitmap: item.saras_used_bitmap,
+        pending_rewards: item.pending_rewards.iter().map(|r| r.try_into()).collect::<Result<Vec<_>, _>>()?,
+    }
+});
+try_from!(item: &sahyadri_rpc::RpcAccountProofPendingReward, sahyadri_rpc_core::RpcAccountProofPendingReward, {
+    Self {
+        amount: item.amount,
+        mature_daa_score: item.mature_daa_score,
     }
 });
 try_from!(item: &sahyadri_rpc::RpcAccountProofFlashEntry, sahyadri_rpc_core::RpcAccountProofFlashEntry, {

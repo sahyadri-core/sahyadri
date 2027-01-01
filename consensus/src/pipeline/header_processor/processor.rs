@@ -592,14 +592,9 @@ impl HeaderProcessor {
                         None,
                     )
                 } else {
-                    let window_runner = AshwaShadowRunner::new_with_cache_budget(
-                        window_anchor,
-                        crate::processes::ashwa::relations_loader::ASHWA_MAX_WINDOW_BLOCKS,
-                        crate::processes::ashwa::relations_loader::ASHWA_MAX_WINDOW_PARENT_EDGES,
-                        0,
-                    );
+                    let window_runner = runner.with_anchor(window_anchor);
                     let prep = window_runner
-                        .prepare_candidate(&original_parents, ctx.hash, direct_parents.iter().copied())
+                        .prepare_candidate_with_cache(&original_parents, ctx.hash, direct_parents.iter().copied())
                         .map_err(|error| RuleError::AshwaConsensusFailed(format!("windowed candidate DAG context: {error:?}")))?;
                     (prep, Some(window_runner))
                 };
