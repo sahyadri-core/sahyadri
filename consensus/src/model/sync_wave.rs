@@ -233,6 +233,20 @@ impl SyncWaveExporter {
             });
         }
 
+        if let Some(ref wire) = snapshot.metadata.chain_proof_wire {
+            let cp: crate::pipeline::virtual_processor::pof_bridge::SyncWavePoseCheckpoint =
+                bincode::deserialize(wire)
+                    .map_err(|e| SyncWaveError::InvalidSnapshot(format!("invalid DHARA PoF checkpoint wire: {e}")))?;
+            if cp.block_hash != snapshot.metadata.block_hash {
+                return Err(SyncWaveError::InvalidSnapshot(format!(
+                    "DHARA PoF checkpoint block_hash {} != snapshot block_hash {}",
+                    cp.block_hash, snapshot.metadata.block_hash
+                )));
+            }
+            crate::pipeline::virtual_processor::pof_bridge::PofChainVerifier::from_sync_wave_checkpoint(&cp)
+                .map_err(|e| SyncWaveError::InvalidSnapshot(format!("DHARA PoF accumulator verification failed: {e}")))?;
+        }
+
         // NOTE: the previous version compared
         // `computed = root` against `metadata.account_root` — comparing the
         // same value to itself, an unreachable branch. Removed.
@@ -611,5 +625,62 @@ mod tests {
         );
     }
 
+
+
+    #[test]
+    fn test_snapshot_verify_dhara_pof_wire_valid_and_tampered() {
+        use crate::pipeline::virtual_processor::pof_bridge::{DharaPoseRuntime, SyncWavePoseCheckpoint};
+
+        let (_, _, mut snap) = build_snapshot(3);
+        let blk_hash = Hash::from_bytes([7u8; 32]);
+        snap.metadata.block_hash = blk_hash;
+
+        // Build a real DHARA PoF checkpoint
+        let mut rt = DharaPoseRuntime::new(4);
+        let spk = ScriptPublicKey::from_vec(0, vec![0x22; 32]);
+        rt.on_block_committed(blk_hash, 1, &[(spk, AccountState::new(500))])
+            .expect("prove block 1");
+        let cp = rt.export_sync_wave_checkpoint().expect("export checkpoint");
+
+        // 1. Valid checkpoint passes verify()
+        snap.metadata.chain_proof_wire = Some(bincode::serialize(&cp).unwrap());
+        SyncWaveExporter::verify(&snap).expect("valid DHARA PoF checkpoint must pass");
+
+        // 2. Corrupt/garbage bytes rejected
+        snap.metadata.chain_proof_wire = Some(vec![0xde, 0xad, 0xbe, 0xef]);
+        assert!(matches!(
+            SyncWaveExporter::verify(&snap),
+            Err(SyncWaveError::InvalidSnapshot(_))
+        ));
+
+        // 3. Mismatched block_hash rejected
+        let mut wrong_hash_cp = cp.clone();
+        wrong_hash_cp.block_hash = Hash::from_bytes([9u8; 32]);
+        snap.metadata.chain_proof_wire = Some(bincode::serialize(&wrong_hash_cp).unwrap());
+        assert!(matches!(
+            SyncWaveExporter::verify(&snap),
+            Err(SyncWaveError::InvalidSnapshot(_))
+        ));
+
+        // 4a. Non-canonical Fp (>= P) inside verifier_acc_bytes rejected
+        let mut bad_fp_cp: SyncWavePoseCheckpoint = cp.clone();
+        assert!(bad_fp_cp.verifier_acc_bytes.len() >= 16);
+        let tail = bad_fp_cp.verifier_acc_bytes.len() - 8;
+        bad_fp_cp.verifier_acc_bytes[tail..].fill(0xff);
+        snap.metadata.chain_proof_wire = Some(bincode::serialize(&bad_fp_cp).unwrap());
+        assert!(matches!(
+            SyncWaveExporter::verify(&snap),
+            Err(SyncWaveError::InvalidSnapshot(_))
+        ));
+
+        // 4b. Truncated verifier_acc_bytes rejected
+        let mut trunc_cp: SyncWavePoseCheckpoint = cp;
+        trunc_cp.verifier_acc_bytes.truncate(trunc_cp.verifier_acc_bytes.len() / 2);
+        snap.metadata.chain_proof_wire = Some(bincode::serialize(&trunc_cp).unwrap());
+        assert!(matches!(
+            SyncWaveExporter::verify(&snap),
+            Err(SyncWaveError::InvalidSnapshot(_))
+        ));
+    }
 
 }

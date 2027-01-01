@@ -218,6 +218,39 @@ impl VirtualStateProcessor {
         self.dhara_pof.lock().as_ref().and_then(|rt| rt.export_sync_wave_checkpoint())
     }
 
+    pub fn dhara_pose_sync_wave_checkpoint_for_block(
+        &self,
+        block_hash: Hash,
+    ) -> Option<crate::pipeline::virtual_processor::pof_bridge::SyncWavePoseCheckpoint> {
+        if let Some(cp) = self.dhara_pose_sync_wave_checkpoint() {
+            if cp.block_hash == block_hash {
+                return Some(cp);
+            }
+        }
+        let store = crate::pipeline::virtual_processor::pof_bridge::DbPoseStore::new(
+            self.db.clone(),
+            sahyadri_database::prelude::CachePolicy::Empty,
+        );
+        store.get_sync_wave_checkpoint(block_hash).ok().flatten()
+    }
+
+    pub fn import_dhara_pose_sync_wave_checkpoint(
+        &self,
+        cp: &crate::pipeline::virtual_processor::pof_bridge::SyncWavePoseCheckpoint,
+    ) -> Result<(), String> {
+        let _ = crate::pipeline::virtual_processor::pof_bridge::PofChainVerifier::from_sync_wave_checkpoint(cp)
+            .map_err(|e| e.to_string())?;
+        let store = crate::pipeline::virtual_processor::pof_bridge::DbPoseStore::new(
+            self.db.clone(),
+            sahyadri_database::prelude::CachePolicy::Empty,
+        );
+        store.save_sync_wave_checkpoint(cp).map_err(|e| e.to_string())?;
+        if let Some(ref rt) = *self.dhara_pof.lock() {
+            rt.import_sync_wave_checkpoint(cp).map_err(|e| e.to_string())?;
+        }
+        Ok(())
+    }
+
     pub fn get_dhara_pose_receipt(&self, hash: Hash) -> Option<Vec<u8>> {
         if let Some(ref rt) = *self.dhara_pof.lock() {
             if let Some((last_hash, receipt)) = rt.last_receipt() {

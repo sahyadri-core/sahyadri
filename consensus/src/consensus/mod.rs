@@ -607,7 +607,22 @@ impl Consensus {
             self.storage.account_roots_store.clone(),
             self.storage.headers_store.clone(),
         );
-        exporter.export(block_hash)
+        let mut snapshot = exporter.export(block_hash)?;
+        let cp = self
+            .virtual_processor
+            .dhara_pose_sync_wave_checkpoint_for_block(block_hash)
+            .ok_or_else(|| {
+                sahyadri_consensus_core::model::sync_wave::SyncWaveError::InvalidSnapshot(format!(
+                    "DHARA PoF checkpoint missing or pruned for block {block_hash}"
+                ))
+            })?;
+        let wire = bincode::serialize(&cp).map_err(|e| {
+            sahyadri_consensus_core::model::sync_wave::SyncWaveError::InvalidSnapshot(format!(
+                "failed to serialize DHARA PoF checkpoint for block {block_hash}: {e}"
+            ))
+        })?;
+        snapshot.metadata.chain_proof_wire = Some(wire);
+        Ok(snapshot)
     }
 
     /// Load a SyncWave snapshot into local stores.
@@ -627,7 +642,39 @@ impl Consensus {
             self.storage.account_roots_store.clone(),
             self.storage.headers_store.clone(),
         );
-        exporter.load(snapshot)
+        // Validate DHARA PoF checkpoint BEFORE writing any snapshot state to disk.
+        let verified_cp = if let Some(ref wire) = snapshot.metadata.chain_proof_wire {
+            let cp: crate::pipeline::virtual_processor::pof_bridge::SyncWavePoseCheckpoint =
+                bincode::deserialize(wire).map_err(|e| {
+                    sahyadri_consensus_core::model::sync_wave::SyncWaveError::InvalidSnapshot(format!(
+                        "invalid DHARA PoF checkpoint wire: {e}"
+                    ))
+                })?;
+            if cp.block_hash != snapshot.metadata.block_hash {
+                return Err(sahyadri_consensus_core::model::sync_wave::SyncWaveError::InvalidSnapshot(format!(
+                    "DHARA PoF checkpoint block_hash {} != snapshot block_hash {}",
+                    cp.block_hash, snapshot.metadata.block_hash
+                )));
+            }
+            crate::pipeline::virtual_processor::pof_bridge::PofChainVerifier::from_sync_wave_checkpoint(&cp)
+                .map_err(|e| {
+                    sahyadri_consensus_core::model::sync_wave::SyncWaveError::InvalidSnapshot(format!(
+                        "DHARA PoF accumulator verification failed: {e}"
+                    ))
+                })?;
+            Some(cp)
+        } else {
+            None
+        };
+
+        exporter.load(snapshot)?;
+
+        if let Some(cp) = verified_cp {
+            self.virtual_processor
+                .import_dhara_pose_sync_wave_checkpoint(&cp)
+                .map_err(sahyadri_consensus_core::model::sync_wave::SyncWaveError::InvalidSnapshot)?;
+        }
+        Ok(())
     }
 }
 

@@ -161,6 +161,7 @@ pub struct SyncWaveChunkWire {
 /// Errors from SyncWave export / verify / load.
 #[derive(Debug)]
 pub enum SyncWaveError {
+    InvalidSnapshot(String),
     Store(String),
     HeaderNotFound(Hash),
     MissingNode(H256),
@@ -194,6 +195,7 @@ impl std::fmt::Display for SyncWaveError {
             Self::NodeHashMismatch(h) => write!(f, "node content-address mismatch: {h:?}"),
             Self::StateHashMismatch(h) => write!(f, "state content-hash mismatch: {h}"),
             Self::DanglingReference(h) => write!(f, "dangling SMT reference: {h:?}"),
+            Self::InvalidSnapshot(msg) => write!(f, "invalid snapshot: {msg}"),
         }
     }
 }

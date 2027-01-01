@@ -26,7 +26,7 @@ use serde::{Deserialize, Serialize};
 use crate::model::stores::account_store::AccountState;
 
 pub const DEFAULT_EPOCH_LEN_BLOCKS: u64 = 65;
-pub const DEFAULT_EPOCH_CHANNEL_CAP: usize = 256;
+pub const DEFAULT_EPOCH_CHANNEL_CAP: usize = 1024;
 
 static VERIFIER_CACHE: OnceLock<Mutex<HashMap<usize, Arc<EpochTerminalVerifier>>>> = OnceLock::new();
 
