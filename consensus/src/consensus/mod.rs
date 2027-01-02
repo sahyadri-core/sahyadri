@@ -607,7 +607,6 @@ impl Consensus {
             self.storage.account_roots_store.clone(),
             self.storage.headers_store.clone(),
         );
-        let mut snapshot = exporter.export(block_hash)?;
         let cp = self
             .virtual_processor
             .dhara_pose_sync_wave_checkpoint_for_block(block_hash)
@@ -616,6 +615,7 @@ impl Consensus {
                     "DHARA PoF checkpoint missing or pruned for block {block_hash}"
                 ))
             })?;
+        let mut snapshot = exporter.export(cp.block_hash)?;
         let wire = bincode::serialize(&cp).map_err(|e| {
             sahyadri_consensus_core::model::sync_wave::SyncWaveError::InvalidSnapshot(format!(
                 "failed to serialize DHARA PoF checkpoint for block {block_hash}: {e}"

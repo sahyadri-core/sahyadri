@@ -217,8 +217,75 @@ impl DbPoseStore {
         Hash::from_bytes([0xD0; 32])
     }
 
+    const CHECKPOINT_ALIAS_MAGIC: &'static [u8; 8] = b"SWCPAL01";
+
     fn active_sync_wave_key() -> Hash {
         Hash::from_bytes([0xD1; 32])
+    }
+
+    fn checkpoint_index_key() -> Hash {
+        Hash::from_bytes([0xD2; 32])
+    }
+
+    pub fn save_checkpoint_alias_batch(
+        &self,
+        batch: &mut WriteBatch,
+        block_hash: Hash,
+        tip_hash: Hash,
+    ) -> Result<(), StoreError> {
+        let mut ptr = Vec::with_capacity(40);
+        ptr.extend_from_slice(Self::CHECKPOINT_ALIAS_MAGIC);
+        ptr.extend_from_slice(&tip_hash.as_bytes());
+        self.access.write(BatchDbWriter::new(batch), block_hash, PofBlob(ptr))
+    }
+
+    pub fn save_checkpoint_index_batch(
+        &self,
+        batch: &mut WriteBatch,
+        entries: &[(Hash, Vec<Hash>)],
+    ) -> Result<(), StoreError> {
+        let bytes = bincode::serialize(entries)
+            .map_err(|e| StoreError::DataInconsistency(format!("pof checkpoint index encode: {e}")))?;
+        self.access.write(BatchDbWriter::new(batch), Self::checkpoint_index_key(), PofBlob(bytes))
+    }
+
+    pub fn load_or_rebuild_checkpoint_index(&self) -> Result<Vec<(Hash, Vec<Hash>)>, StoreError> {
+        let key = Self::checkpoint_index_key();
+        if self.access.has(key)? {
+            let blob = self.access.read(key)?;
+            if let Ok(entries) = bincode::deserialize::<Vec<(Hash, Vec<Hash>)>>(&blob.0) {
+                return Ok(entries);
+            }
+        }
+        let mut tips: Vec<(u64, Hash)> = Vec::new();
+        let mut aliases: HashMap<Hash, Vec<Hash>> = HashMap::new();
+        let rt_key = Self::runtime_key();
+        let act_key = Self::active_sync_wave_key();
+        for entry in self.access.iterator() {
+            let (raw_key, blob) =
+                entry.map_err(|e| StoreError::DataInconsistency(format!("pof checkpoint scan: {e}")))?;
+            if raw_key.len() != 32 {
+                continue;
+            }
+            let h = Hash::from_slice(&raw_key);
+            if h == rt_key || h == act_key || h == key {
+                continue;
+            }
+            if blob.0.len() == 40 && &blob.0[..8] == Self::CHECKPOINT_ALIAS_MAGIC {
+                let tip = Hash::from_slice(&blob.0[8..40]);
+                aliases.entry(tip).or_default().push(h);
+            } else if let Ok(cp) = bincode::deserialize::<SyncWavePoseCheckpoint>(&blob.0) {
+                tips.push((cp.daa_score, cp.block_hash));
+            }
+        }
+        tips.sort_by_key(|&(daa, _)| daa);
+        Ok(tips
+            .into_iter()
+            .map(|(_, tip)| {
+                let members = aliases.remove(&tip).unwrap_or_default();
+                (tip, members)
+            })
+            .collect())
     }
 
     fn save_runtime_batch(
@@ -290,9 +357,31 @@ impl DbPoseStore {
         block_hash: Hash,
     ) -> Result<Option<SyncWavePoseCheckpoint>, StoreError> {
         if !self.access.has(block_hash)? {
+            if self.receipts.has(block_hash)? {
+                let rec = self.receipts.read(block_hash)?;
+                if rec.bytes.len() == 40 && &rec.bytes[..8] == RECEIPT_ALIAS_MAGIC {
+                    let tip_hash = Hash::from_slice(&rec.bytes[8..40]);
+                    if tip_hash != block_hash && self.access.has(tip_hash)? {
+                        let tip_blob = self.access.read(tip_hash)?;
+                        let cp = bincode::deserialize(&tip_blob.0)
+                            .map_err(|e| StoreError::DataInconsistency(format!("pof checkpoint decode: {e}")))?;
+                        return Ok(Some(cp));
+                    }
+                }
+            }
             return Ok(None);
         }
         let blob = self.access.read(block_hash)?;
+        if blob.0.len() == 40 && &blob.0[..8] == Self::CHECKPOINT_ALIAS_MAGIC {
+            let tip_hash = Hash::from_slice(&blob.0[8..40]);
+            if tip_hash == block_hash || !self.access.has(tip_hash)? {
+                return Ok(None);
+            }
+            let tip_blob = self.access.read(tip_hash)?;
+            let cp = bincode::deserialize(&tip_blob.0)
+                .map_err(|e| StoreError::DataInconsistency(format!("pof checkpoint decode: {e}")))?;
+            return Ok(Some(cp));
+        }
         let cp = bincode::deserialize(&blob.0)
             .map_err(|e| StoreError::DataInconsistency(format!("pof checkpoint decode: {e}")))?;
         Ok(Some(cp))
@@ -1037,6 +1126,15 @@ pub struct AsyncDharaPoseRuntime {
 impl AsyncDharaPoseRuntime {
     pub fn open_or_new(db: Arc<DB>, step_max_changes: usize) -> Self {
         let mut rt = DharaPoseRuntime::open_or_new(Arc::clone(&db), step_max_changes);
+        if rt.blocks_proved() > 0 {
+            if let Some(ref store) = rt.store {
+                if store.get_active_sync_wave_checkpoint().ok().flatten().is_none() {
+                    if let Some(cp) = rt.export_sync_wave_checkpoint() {
+                        let _ = store.save_sync_wave_checkpoint(&cp);
+                    }
+                }
+            }
+        }
 
         let mut peer_verifier = PofChainVerifier::new(step_max_changes);
         if let Some(v_bytes) = rt.verifier.export_accumulator() {
@@ -1076,7 +1174,12 @@ impl AsyncDharaPoseRuntime {
             .name("dhara-pof-worker".to_string())
             .spawn(move || {
                 let mut last_sweep = std::time::Instant::now() - RECEIPT_SWEEP_INTERVAL;
-                let mut recent_checkpoints: std::collections::VecDeque<Hash> = std::collections::VecDeque::with_capacity(MAX_RETAINED_CHECKPOINTS + 1);
+                let mut recent_checkpoints: std::collections::VecDeque<(Hash, Vec<Hash>)> = rt
+                    .store
+                    .as_ref()
+                    .and_then(|s| s.load_or_rebuild_checkpoint_index().ok())
+                    .unwrap_or_default()
+                    .into();
                 loop {
                     let job = match rx.recv_timeout(RECEIPT_SWEEP_INTERVAL) {
                         Ok(job) => Some(job),
@@ -1206,11 +1309,28 @@ impl AsyncDharaPoseRuntime {
                             if store.save_sync_wave_checkpoint_batch(&mut batch, &cp).is_err() {
                                 persist_ok = false;
                             } else {
-                                recent_checkpoints.push_back(cp.block_hash);
-                                while recent_checkpoints.len() > MAX_RETAINED_CHECKPOINTS {
-                                    if let Some(old_hash) = recent_checkpoints.pop_front() {
-                                        let _ = store.delete_sync_wave_checkpoint_batch(&mut batch, old_hash);
+                                let mut alias_members = Vec::new();
+                                for &bh in &batch_hashes {
+                                    if bh != cp.block_hash {
+                                        if store.save_checkpoint_alias_batch(&mut batch, bh, cp.block_hash).is_err() {
+                                            persist_ok = false;
+                                        } else {
+                                            alias_members.push(bh);
+                                        }
                                     }
+                                }
+                                recent_checkpoints.push_back((cp.block_hash, alias_members));
+                                while recent_checkpoints.len() > MAX_RETAINED_CHECKPOINTS {
+                                    if let Some((old_hash, old_members)) = recent_checkpoints.pop_front() {
+                                        let _ = store.delete_sync_wave_checkpoint_batch(&mut batch, old_hash);
+                                        for m in old_members {
+                                            let _ = store.delete_sync_wave_checkpoint_batch(&mut batch, m);
+                                        }
+                                    }
+                                }
+                                let index_snapshot: Vec<(Hash, Vec<Hash>)> = recent_checkpoints.iter().cloned().collect();
+                                if store.save_checkpoint_index_batch(&mut batch, &index_snapshot).is_err() {
+                                    persist_ok = false;
                                 }
                             }
                         }
@@ -1668,4 +1788,76 @@ mod tests {
         }
     }
 
+
+    #[test]
+    fn test_sync_wave_mid_batch_fallback_restart_rebuild_and_export_load() {
+        let (_lt, db) = sahyadri_database::create_temp_db!(
+            sahyadri_database::prelude::ConnBuilder::default().with_files_limit(64)
+        );
+        let store = DbPoseStore::new(Arc::clone(&db), CachePolicy::Empty);
+
+        // 1. Prove a 2-block chain synchronously and write a mid-batch checkpoint alias
+        let mut rt = DharaPoseRuntime::open_or_new(Arc::clone(&db), 8);
+        let spk1 = ScriptPublicKey::from_vec(0, vec![0xA1; 33]);
+        let spk2 = ScriptPublicKey::from_vec(0, vec![0xA2; 33]);
+        let b1 = Hash::from_bytes([0x11; 32]);
+        let b2_tip = Hash::from_bytes([0x22; 32]);
+
+        let mut wb1 = WriteBatch::default();
+        rt.on_block_committed_with_batch(
+            &mut wb1,
+            b2_tip,
+            10,
+            &[
+                (spk1.clone(), AccountState::new(100)),
+                (spk2.clone(), AccountState::new(200)),
+            ],
+        )
+        .expect("prove batch tip");
+        // Alias mid-batch member b1 -> b2_tip
+        store.save_checkpoint_alias_batch(&mut wb1, b1, b2_tip).expect("save alias");
+        db.write(wb1).expect("commit wb1");
+
+        // Gap 1: mid-batch lookup & pin_pruning_checkpoint resolve to b2_tip
+        let cp_from_mid = store.get_sync_wave_checkpoint(b1).expect("mid read").expect("mid alias hit");
+        assert_eq!(cp_from_mid.block_hash, b2_tip);
+        assert!(store.pin_pruning_checkpoint(b1).expect("pin mid"));
+
+        // Gap 2: delete checkpoint index + active key, then verify rebuild & restart recovery
+        let mut wb_del = WriteBatch::default();
+        let _ = store.delete_sync_wave_checkpoint_batch(&mut wb_del, DbPoseStore::active_sync_wave_key());
+        let _ = store.delete_sync_wave_checkpoint_batch(&mut wb_del, DbPoseStore::checkpoint_index_key());
+        db.write(wb_del).expect("clear active+index");
+
+        let rebuilt = store.load_or_rebuild_checkpoint_index().expect("rebuild index");
+        assert_eq!(rebuilt.len(), 1);
+        assert_eq!(rebuilt[0].0, b2_tip);
+        assert_eq!(rebuilt[0].1, vec![b1]);
+
+        let restarted = AsyncDharaPoseRuntime::open_or_new(Arc::clone(&db), 8);
+        assert!(store.get_active_sync_wave_checkpoint().expect("active read").is_some());
+        let exported_cp = restarted.export_sync_wave_checkpoint().expect("export after restart");
+        assert_eq!(exported_cp.block_hash, b2_tip);
+
+        // Gap 3: full wire export -> deserialize -> verify -> load on fresh node + follow-up receipt
+        let wire = bincode::serialize(&exported_cp).expect("serialize wire");
+        let decoded_cp: SyncWavePoseCheckpoint = bincode::deserialize(&wire).expect("deserialize wire");
+        assert_eq!(decoded_cp.block_hash, b2_tip);
+
+        let (_lt2, db2) = sahyadri_database::create_temp_db!(
+            sahyadri_database::prelude::ConnBuilder::default().with_files_limit(64)
+        );
+        let mut fresh_node = AsyncDharaPoseRuntime::open_or_new(db2, 8);
+        fresh_node.import_sync_wave_checkpoint(&decoded_cp).expect("import verified checkpoint");
+        assert!(fresh_node.is_verify_only());
+        assert_eq!(fresh_node.root_bytes(), decoded_cp.pof_root);
+
+        // Prove next block on source runtime and verify receipt on the SyncWave-bootstrapped node
+        let b3 = Hash::from_bytes([0x33; 32]);
+        let next_rcpt = rt
+            .on_block_committed(b3, 11, &[(spk1, AccountState::new(150))])
+            .expect("prove b3")
+            .clone();
+        assert_eq!(fresh_node.verify_peer_receipt(&next_rcpt), Ok(true));
+    }
 }
