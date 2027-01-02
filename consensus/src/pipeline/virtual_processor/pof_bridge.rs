@@ -93,7 +93,7 @@ impl MemSizeEstimator for PofBlob {
 /// so older ones are dropped to keep the node light.
 pub const RECEIPT_RETENTION_MS: u64 = 60_000;
 
-/// Maximum number of per-block SyncWave PoF checkpoints kept on disk (~22 MB at 351 KB each).
+/// Maximum number of per-block SyncWave PoF checkpoints kept on disk (~18 MB at 274.5 KB each).
 pub const MAX_RETAINED_CHECKPOINTS: usize = 64;
 
 /// Maximum number of queued blocks folded into a single DHARA parallel proof pass.

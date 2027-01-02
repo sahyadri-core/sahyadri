@@ -243,6 +243,11 @@ impl SyncWaveExporter {
                     cp.block_hash, snapshot.metadata.block_hash
                 )));
             }
+            if snapshot.metadata.block_height > 0 && cp.daa_score == 0 {
+                return Err(SyncWaveError::InvalidSnapshot(
+                    "DHARA PoF checkpoint has daa_score == 0 for non-genesis snapshot".to_string(),
+                ));
+            }
             crate::pipeline::virtual_processor::pof_bridge::PofChainVerifier::from_sync_wave_checkpoint(&cp)
                 .map_err(|e| SyncWaveError::InvalidSnapshot(format!("DHARA PoF accumulator verification failed: {e}")))?;
         }
@@ -634,6 +639,7 @@ mod tests {
         let (_, _, mut snap) = build_snapshot(3);
         let blk_hash = Hash::from_bytes([7u8; 32]);
         snap.metadata.block_hash = blk_hash;
+        snap.metadata.block_height = 1;
 
         // Build a real DHARA PoF checkpoint
         let mut rt = DharaPoseRuntime::new(4);
@@ -674,9 +680,18 @@ mod tests {
         ));
 
         // 4b. Truncated verifier_acc_bytes rejected
-        let mut trunc_cp: SyncWavePoseCheckpoint = cp;
+        let mut trunc_cp: SyncWavePoseCheckpoint = cp.clone();
         trunc_cp.verifier_acc_bytes.truncate(trunc_cp.verifier_acc_bytes.len() / 2);
         snap.metadata.chain_proof_wire = Some(bincode::serialize(&trunc_cp).unwrap());
+        assert!(matches!(
+            SyncWaveExporter::verify(&snap),
+            Err(SyncWaveError::InvalidSnapshot(_))
+        ));
+
+        // 5. Zero daa_score on non-genesis snapshot rejected
+        let mut zero_daa_cp: SyncWavePoseCheckpoint = cp;
+        zero_daa_cp.daa_score = 0;
+        snap.metadata.chain_proof_wire = Some(bincode::serialize(&zero_daa_cp).unwrap());
         assert!(matches!(
             SyncWaveExporter::verify(&snap),
             Err(SyncWaveError::InvalidSnapshot(_))

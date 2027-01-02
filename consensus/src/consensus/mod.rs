@@ -633,7 +633,11 @@ impl Consensus {
         &self,
         snapshot: &sahyadri_consensus_core::model::sync_wave::SyncWaveSnapshot,
     ) -> Result<(), sahyadri_consensus_core::model::sync_wave::SyncWaveError> {
+        use crate::model::stores::headers::HeaderStoreReader;
         use crate::model::sync_wave::SyncWaveExporter;
+        // Defense-in-depth: always verify SMT, accounts, DIDs, and DHARA PoF wire before writing to disk.
+        SyncWaveExporter::verify(snapshot)?;
+
         let exporter = SyncWaveExporter::new(
             self.storage.smt_nodes_store.clone(),
             self.storage.account_states_store.clone(),
@@ -642,7 +646,25 @@ impl Consensus {
             self.storage.account_roots_store.clone(),
             self.storage.headers_store.clone(),
         );
-        // Validate DHARA PoF checkpoint BEFORE writing any snapshot state to disk.
+
+        // If the PoW-verified header is already present locally, bind snapshot root & height to it.
+        let local_header = self.storage.headers_store.get_header(snapshot.metadata.block_hash).ok();
+        if let Some(ref header) = local_header {
+            if header.account_commitment != snapshot.metadata.account_root {
+                return Err(sahyadri_consensus_core::model::sync_wave::SyncWaveError::InvalidSnapshot(format!(
+                    "snapshot account_root {} != PoW header account_commitment {}",
+                    snapshot.metadata.account_root, header.account_commitment
+                )));
+            }
+            if header.blue_score != snapshot.metadata.block_height {
+                return Err(sahyadri_consensus_core::model::sync_wave::SyncWaveError::InvalidSnapshot(format!(
+                    "snapshot block_height {} != PoW header blue_score {}",
+                    snapshot.metadata.block_height, header.blue_score
+                )));
+            }
+        }
+
+        // Validate DHARA PoF checkpoint binding BEFORE writing any snapshot state to disk.
         let verified_cp = if let Some(ref wire) = snapshot.metadata.chain_proof_wire {
             let cp: crate::pipeline::virtual_processor::pof_bridge::SyncWavePoseCheckpoint =
                 bincode::deserialize(wire).map_err(|e| {
@@ -650,18 +672,14 @@ impl Consensus {
                         "invalid DHARA PoF checkpoint wire: {e}"
                     ))
                 })?;
-            if cp.block_hash != snapshot.metadata.block_hash {
-                return Err(sahyadri_consensus_core::model::sync_wave::SyncWaveError::InvalidSnapshot(format!(
-                    "DHARA PoF checkpoint block_hash {} != snapshot block_hash {}",
-                    cp.block_hash, snapshot.metadata.block_hash
-                )));
+            if let Some(ref header) = local_header {
+                if cp.daa_score != header.daa_score {
+                    return Err(sahyadri_consensus_core::model::sync_wave::SyncWaveError::InvalidSnapshot(format!(
+                        "DHARA PoF checkpoint daa_score {} != PoW header daa_score {}",
+                        cp.daa_score, header.daa_score
+                    )));
+                }
             }
-            crate::pipeline::virtual_processor::pof_bridge::PofChainVerifier::from_sync_wave_checkpoint(&cp)
-                .map_err(|e| {
-                    sahyadri_consensus_core::model::sync_wave::SyncWaveError::InvalidSnapshot(format!(
-                        "DHARA PoF accumulator verification failed: {e}"
-                    ))
-                })?;
             Some(cp)
         } else {
             None
