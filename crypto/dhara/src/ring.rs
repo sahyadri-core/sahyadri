@@ -74,27 +74,52 @@ impl RingElem {
     //   X^i = -(X^(i-27) + X^(i-54))
     // Folding from the highest degree down is safe because every target
     // index (i-27, i-54) is strictly smaller than i.
-    pub fn mul(&self, other: &RingElem) -> RingElem {
-        let mut wide = [Fp::ZERO; 2 * D - 1];
+    #[inline]
+    pub fn mul_acc_wide(
+        &self,
+        other: &RingElem,
+        lo: &mut [u128; 2 * D - 1],
+        hi: &mut [u64; 2 * D - 1],
+    ) {
         for i in 0..D {
-            if self.coeffs[i] == Fp::ZERO {
+            let a = self.coeffs[i].0;
+            if a == 0 {
                 continue;
             }
+            let a128 = a as u128;
             for j in 0..D {
-                wide[i + j] = wide[i + j].add(self.coeffs[i].mul(other.coeffs[j]));
+                let prod = a128 * (other.coeffs[j].0 as u128);
+                let idx = i + j;
+                let (sum, carry) = lo[idx].overflowing_add(prod);
+                lo[idx] = sum;
+                hi[idx] += carry as u64;
             }
+        }
+    }
+
+    #[inline]
+    pub fn reduce_wide(lo: &[u128; 2 * D - 1], hi: &[u64; 2 * D - 1]) -> RingElem {
+        let mut wide = [Fp::ZERO; 2 * D - 1];
+        for k in 0..(2 * D - 1) {
+            wide[k] = Fp(crate::field::reduce192(lo[k], hi[k]));
         }
         for i in (D..wide.len()).rev() {
             let c = wide[i];
             if c == Fp::ZERO {
                 continue;
             }
-            wide[i] = Fp::ZERO;
-            let lo = i - D;
-            wide[lo + 27] = wide[lo + 27].sub(c);
-            wide[lo] = wide[lo].sub(c);
+            let lo_idx = i - D;
+            wide[lo_idx + 27] = wide[lo_idx + 27].sub(c);
+            wide[lo_idx] = wide[lo_idx].sub(c);
         }
         RingElem::from_coeffs(&wide[0..D])
+    }
+
+    pub fn mul(&self, other: &RingElem) -> RingElem {
+        let mut lo = [0u128; 2 * D - 1];
+        let mut hi = [0u64; 2 * D - 1];
+        self.mul_acc_wide(other, &mut lo, &mut hi);
+        Self::reduce_wide(&lo, &hi)
     }
 
     pub fn pow(&self, mut exp: u64) -> RingElem {
@@ -194,5 +219,56 @@ impl RingElemK {
 
     pub fn mul_base(&self, other: &RingElem) -> RingElemK {
         self.mul(&RingElemK::from_ring_elem(other))
+    }
+}
+
+#[cfg(test)]
+mod lazy_mul_tests {
+    use super::*;
+    use crate::field::P;
+
+    fn naive_ring_mul(a: &RingElem, b: &RingElem) -> RingElem {
+        let mut wide = [Fp::ZERO; 2 * D - 1];
+        for i in 0..D {
+            for j in 0..D {
+                wide[i + j] = wide[i + j].add(a.coeffs[i].mul(b.coeffs[j]));
+            }
+        }
+        for i in (D..wide.len()).rev() {
+            let c = wide[i];
+            let lo = i - D;
+            wide[lo + 27] = wide[lo + 27].sub(c);
+            wide[lo] = wide[lo].sub(c);
+        }
+        RingElem::from_coeffs(&wide[0..D])
+    }
+
+    #[test]
+    fn test_lazy_ring_mul_and_reduce192_bit_exact() {
+        // Max edge case: all coeffs = P - 1 (forces carries into hi)
+        let max_r = RingElem::from_coeffs(&[Fp(P - 1); D]);
+        assert_eq!(max_r.mul(&max_r), naive_ring_mul(&max_r, &max_r));
+
+        // Multi-term accumulation across 32 worst-case pairs
+        let mut lo = [0u128; 2 * D - 1];
+        let mut hi = [0u64; 2 * D - 1];
+        let mut naive_acc = RingElem::ZERO;
+        let mut s = 0x9E37_79B9_7F4A_7C15u64;
+        for _ in 0..32 {
+            let mut a = [Fp::ZERO; D];
+            let mut b = [Fp::ZERO; D];
+            for k in 0..D {
+                s = s.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+                a[k] = Fp::new(s);
+                s = s.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+                b[k] = Fp::new(s);
+            }
+            let ra = RingElem::from_coeffs(&a);
+            let rb = RingElem::from_coeffs(&b);
+            assert_eq!(ra.mul(&rb), naive_ring_mul(&ra, &rb));
+            ra.mul_acc_wide(&rb, &mut lo, &mut hi);
+            naive_acc = naive_acc.add(&naive_ring_mul(&ra, &rb));
+        }
+        assert_eq!(RingElem::reduce_wide(&lo, &hi), naive_acc);
     }
 }

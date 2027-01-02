@@ -30,27 +30,32 @@ impl Fp {
         Fp(x % P)
     }
 
+    #[inline(always)]
     pub fn add(self, other: Fp) -> Fp {
         let (sum, carry) = self.0.overflowing_add(other.0);
         let sum = if carry || sum >= P { sum.wrapping_sub(P) } else { sum };
         Fp(sum)
     }
 
+    #[inline(always)]
     pub fn sub(self, other: Fp) -> Fp {
         let (diff, borrow) = self.0.overflowing_sub(other.0);
         let diff = if borrow { diff.wrapping_add(P) } else { diff };
         Fp(diff)
     }
 
+    #[inline(always)]
     pub fn neg(self) -> Fp {
         if self.0 == 0 { self } else { Fp(P - self.0) }
     }
 
+    #[inline(always)]
     pub fn mul(self, other: Fp) -> Fp {
         let product = (self.0 as u128) * (other.0 as u128);
         Fp(reduce128(product))
     }
 
+    #[inline(always)]
     pub fn square(self) -> Fp {
         self.mul(self)
     }
@@ -80,6 +85,18 @@ impl Fp {
 // Fast reduction for the Goldilocks prime p = 2^64 - 2^32 + 1.
 // For a 128-bit product x = hi*2^64 + lo, split hi into hi_hi (top 32 bits)
 // and hi_lo (bottom 32 bits), then fold using 2^64 = 2^32 - 1 (mod p).
+#[inline(always)]
+pub fn reduce192(lo: u128, hi: u64) -> u64 {
+    let lo_red = Fp(reduce128(lo));
+    if hi == 0 {
+        return lo_red.0;
+    }
+    // Goldilocks identity: 2^96 = -1 (mod P) => 2^128 = -2^32 (mod P).
+    let hi_red = Fp(reduce128((hi as u128) << 32));
+    lo_red.sub(hi_red).0
+}
+
+#[inline(always)]
 fn reduce128(x: u128) -> u64 {
     let lo = x as u64;
     let hi = (x >> 64) as u64;

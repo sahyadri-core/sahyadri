@@ -459,6 +459,7 @@ impl EpochProver {
         let z_ring = pack_f(&z_flat);
         drop(z_flat);
         let pub_in = ep_witness.public_inputs();
+        drop(ep_witness);
         let priv_comm = self
             .epoch_params
             .ajtai
@@ -485,6 +486,7 @@ impl EpochProver {
             1,
         )?;
         drop(prev_acc);
+        drop(fresh);
         let fold_ms = t_fold.elapsed().as_secs_f64() * 1000.0;
         let k_run = prev_ep_pub.as_ref().map_or(0, |p| p.claims.len());
         let rss_mb = std::fs::read_to_string("/proc/self/status")
@@ -979,7 +981,23 @@ impl AsyncEpochWorker {
         let latest_terminal = Arc::new(RwLock::new(None));
         let shared = Arc::clone(&latest_terminal);
 
+        let epoch_threads: usize = std::env::var("SAHYADRI_DHARA_EPOCH_THREADS")
+            .ok()
+            .and_then(|v| v.parse::<usize>().ok())
+            .filter(|&n| n > 0)
+            .unwrap_or_else(|| {
+                std::thread::available_parallelism()
+                    .map(|n| (n.get() / 2).max(1))
+                    .unwrap_or(2)
+            });
+        let epoch_pool = rayon::ThreadPoolBuilder::new()
+            .num_threads(epoch_threads)
+            .thread_name(|i| format!("dhara-epoch-rayon-{i}"))
+            .build()
+            .expect("failed to build dedicated DHARA Epoch rayon pool");
+
         let handle = thread::spawn(move || {
+            epoch_pool.install(move || {
             let mut prover = EpochProver::with_kappa(kappa, genesis_hash, genesis_root);
             let mut pending: Vec<BlockStepWitness> = Vec::with_capacity(IVC_FAST_MAX_BATCH);
             let mut blocks_in_epoch = 0u64;
@@ -1033,6 +1051,7 @@ impl AsyncEpochWorker {
                     }
                 }
             }
+            });
         });
 
         Self {

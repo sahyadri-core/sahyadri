@@ -204,19 +204,23 @@ fn collapse_sparse_matrix(
 }
 
 fn dot_collapsed(v: &[(RingElem, RingElem)], z_ring: &[RingElem]) -> RingElemK {
-    let mut acc0 = RingElem::ZERO;
-    let mut acc1 = RingElem::ZERO;
+    let mut lo0 = [0u128; 2 * D - 1];
+    let mut hi0 = [0u64; 2 * D - 1];
+    let mut lo1 = [0u128; 2 * D - 1];
+    let mut hi1 = [0u64; 2 * D - 1];
     for (vb, zb) in v.iter().zip(z_ring.iter()) {
         if *zb == RingElem::ZERO {
             continue;
         }
         if vb.0 != RingElem::ZERO {
-            acc0 = acc0.add(&vb.0.mul(zb));
+            zb.mul_acc_wide(&vb.0, &mut lo0, &mut hi0);
         }
         if vb.1 != RingElem::ZERO {
-            acc1 = acc1.add(&vb.1.mul(zb));
+            zb.mul_acc_wide(&vb.1, &mut lo1, &mut hi1);
         }
     }
+    let acc0 = RingElem::reduce_wide(&lo0, &hi0);
+    let acc1 = RingElem::reduce_wide(&lo1, &hi1);
     let mut coeffs = [Fp2::ZERO; D];
     for l in 0..D {
         coeffs[l] = Fp2 {

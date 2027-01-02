@@ -194,13 +194,6 @@ pub fn nc_poly_b6_lc<S: CcsSink>(sink: &mut S, v: &Fp2Lc) -> Fp2Lc {
     t1.mul(sink, &t2)
 }
 
-pub fn nc_poly_b4_lc<S: CcsSink>(sink: &mut S, x: &Fp2Lc) -> Fp2Lc {
-    let x2 = x.mul(sink, x);
-    let t1 = x2.sub(&Fp2Lc::one());
-    let t2 = x2.sub(&Fp2Lc::from_const(Fp2::from_base(Fp::new(4))));
-    let p = x.mul(sink, &t1);
-    p.mul(sink, &t2)
-}
 
 pub fn interpolate_deg8_lc<S: CcsSink>(
     sink: &mut S,

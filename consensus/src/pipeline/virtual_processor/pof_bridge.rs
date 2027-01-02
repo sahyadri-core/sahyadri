@@ -1063,7 +1063,7 @@ impl AsyncDharaPoseRuntime {
             .filter(|&n| n > 0)
             .unwrap_or_else(|| {
                 std::thread::available_parallelism()
-                    .map(|n| (n.get() / 2).max(1))
+                    .map(|n| (n.get() / 2).clamp(1, 4))
                     .unwrap_or(2)
             });
         let pof_pool = rayon::ThreadPoolBuilder::new()

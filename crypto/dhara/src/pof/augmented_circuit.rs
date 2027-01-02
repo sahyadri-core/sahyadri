@@ -8,7 +8,7 @@ use crate::pof::consensus_gadget::{
     verify_sahyadrix_pow_gadget, DAG_TREE_DEPTH,
 };
 use crate::pof::ivc_verifier_gadget::{
-    eq_point_eval_lc, nc_poly_b4_lc, pow7_fp2_lc, squeeze_fp2_lc,
+    eq_point_eval_lc, nc_poly_b6_lc, pow7_fp2_lc, squeeze_fp2_lc,
     verify_sumcheck_rounds_gadget, verify_sz_rlc_decomp_mixed_gadget, Fp2Lc,
 };
 use crate::pof::poseidon2_gadget::{
@@ -22,7 +22,7 @@ use crate::ring::{RingElem, RingElemK, D};
 use crate::sparse::SparseCcs;
 
 pub const AUG_PUBLIC_INPUT_LEN: usize = 45;
-pub const AUG_SUMCHECK_ELL: usize = 18;
+pub const AUG_SUMCHECK_ELL: usize = 17;
 pub const AUG_MAX_BATCH: usize = IVC_FS_MAX_BATCH;
 pub const AUG_FOLD_CLAIMS: usize = AUG_MAX_BATCH + DECOMP_K;
 pub const AUG_DECOMP_K: usize = DECOMP_K;
@@ -39,7 +39,7 @@ pub fn compute_pp_digest(ajtai_seed: &[u8; 32], kappa: usize, max_changes: usize
         seed_fp[3],
         Fp::new(kappa as u64),
         Fp::new(D as u64),
-        Fp::new(4),
+        Fp::new(crate::params::NORM_B),
         Fp::new(DECOMP_K as u64),
         Fp::new(max_changes as u64),
     ];
@@ -716,7 +716,7 @@ pub fn synthesize_augmented_constraints<S: CcsSink>(
     let mut nc_eval = Fp2Lc::zero();
     let mut gp = fg;
     for j in 0..AUG_DECOMP_K {
-        let nc = nc_poly_b4_lc(sink, &eval_claims_lc[0][AUG_MAX_BATCH + j][0]);
+        let nc = nc_poly_b6_lc(sink, &eval_claims_lc[0][AUG_MAX_BATCH + j][0]);
         nc_eval = nc_eval.add(&gp.mul(sink, &nc));
         if j + 1 < AUG_DECOMP_K {
             gp = gp.mul(sink, &gamma_lc);
@@ -778,7 +778,7 @@ pub fn synthesize_augmented_constraints<S: CcsSink>(
         &eval_claims_lc,
         &eval_decomps_lc,
         &q_batch,
-        4,
+        crate::params::NORM_B,
         &fold_active,
     );
 }

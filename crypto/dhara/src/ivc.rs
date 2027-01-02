@@ -258,13 +258,6 @@ pub(crate) fn eval_comb_public(claims: &[PublicEvalClaim], gamma: Fp2, t: usize)
     total
 }
 
-#[inline]
-fn nc_poly_b4(v: Fp2) -> Fp2 {
-    let v2 = v.mul(v);
-    let f1 = v2.sub(Fp2::ONE);
-    let f4 = v2.sub(Fp2::from_base(Fp::new(4)));
-    v.mul(f1).mul(f4)
-}
 
 #[inline]
 fn pow7_fp(x: Fp) -> Fp {
@@ -415,8 +408,9 @@ fn run_pose_sumcheck(
                     let r0_i64 = rv0 as i64;
                     for x in 2..=MAX_DEGREE {
                         let v = r0_i64 + (x as i64) * diff;
-                        let v2 = v * v;
-                        let nc_fp = Fp::from_signed((v * (v2 - 1) * (v2 - 4)) as i128);
+                        let v128 = v as i128;
+                        let v2_128 = v128 * v128;
+                        let nc_fp = Fp::from_signed(v128 * (v2_128 - 1) * (v2_128 - 4) * (v2_128 - 9));
                         nc_acc[x].c0 = nc_acc[x].c0.add(rg.c0.mul(nc_fp));
                         nc_acc[x].c1 = nc_acc[x].c1.add(rg.c1.mul(nc_fp));
                     }
@@ -544,7 +538,7 @@ fn run_pose_sumcheck(
                         let mut rv = rz[i0];
                         let d_rv = rz[i1].sub(rv);
                         for x in 0..=MAX_DEGREE {
-                            nc_acc[x] = nc_acc[x].add(rg.mul(nc_poly_b4(rv)));
+                            nc_acc[x] = nc_acc[x].add(rg.mul(nc_poly_b6(rv)));
                             rv = rv.add(d_rv);
                         }
                     }
@@ -742,7 +736,7 @@ pub fn prove_ivc_step(
     prev_acc: Option<&IvcAccumulator>,
     params: &FoldParams,
 ) -> Result<(IvcStepProof, IvcAccumulator), &'static str> {
-    assert_eq!(params.b, 4, "IVC norm check is specialized for b=4");
+    assert_eq!(params.b, 6, "IVC norm check is specialized for b=6");
     assert_eq!(ccs.matrices.len(), 4, "PoF CCS expects 4 matrices");
 
     let m_pow2 = ccs.m.max(n_f).next_power_of_two();
@@ -884,7 +878,7 @@ pub fn verify_ivc_step(
     b: u64,
     k: usize,
 ) -> Result<PublicAccumulator, &'static str> {
-    if b != 4 {
+    if b != 6 {
         return Err("unsupported norm bound b");
     }
     let ell = m_pow2.trailing_zeros() as usize;
@@ -953,7 +947,7 @@ pub fn verify_ivc_step(
     let mut nc_eval = Fp2::ZERO;
     let mut gp = gamma;
     for rc in &proof.eval_claims[1..] {
-        nc_eval = nc_eval.add(gp.mul(nc_poly_b4(rc.y.coeffs[0])));
+        nc_eval = nc_eval.add(gp.mul(nc_poly_b6(rc.y.coeffs[0])));
         gp = gp.mul(gamma);
     }
 
@@ -1132,8 +1126,9 @@ fn run_pose_sumcheck_batch(
                     let r0_i64 = rv0 as i64;
                     for x in 2..=MAX_DEGREE {
                         let v = r0_i64 + (x as i64) * diff;
-                        let v2 = v * v;
-                        let nc_fp = Fp::from_signed((v * (v2 - 1) * (v2 - 4)) as i128);
+                        let v128 = v as i128;
+                        let v2_128 = v128 * v128;
+                        let nc_fp = Fp::from_signed(v128 * (v2_128 - 1) * (v2_128 - 4) * (v2_128 - 9));
                         inner[x].c0 = inner[x].c0.add(rg.c0.mul(nc_fp));
                         inner[x].c1 = inner[x].c1.add(rg.c1.mul(nc_fp));
                     }
@@ -1259,7 +1254,7 @@ fn run_pose_sumcheck_batch(
                 let mut rv = rz[i0];
                 let d_rv = rz[i1].sub(rv);
                 for x in 0..=MAX_DEGREE {
-                    inner[x] = inner[x].add(rg.mul(nc_poly_b4(rv)));
+                    inner[x] = inner[x].add(rg.mul(nc_poly_b6(rv)));
                     rv = rv.add(d_rv);
                 }
             }
@@ -1340,7 +1335,7 @@ pub fn prove_ivc_batch(
     if fresh_batch.is_empty() {
         return Err("empty fresh batch");
     }
-    assert_eq!(params.b, 4, "IVC norm check is specialized for b=4");
+    assert_eq!(params.b, 6, "IVC norm check is specialized for b=6");
     assert_eq!(ccs.matrices.len(), 4, "PoF CCS expects 4 matrices");
 
     let m_pow2 = ccs.m.max(n_f).next_power_of_two();
@@ -1498,7 +1493,7 @@ pub fn verify_ivc_batch(
     if expected_fresh_comms.is_empty() {
         return Err("empty fresh batch");
     }
-    if b != 4 {
+    if b != 6 {
         return Err("unsupported norm bound b");
     }
     let ell = m_pow2.trailing_zeros() as usize;
@@ -1579,7 +1574,7 @@ pub fn verify_ivc_batch(
     let mut nc_eval = Fp2::ZERO;
     let mut gp = gamma;
     for rc in &proof.eval_claims[p_cnt..] {
-        nc_eval = nc_eval.add(gp.mul(nc_poly_b4(rc.y.coeffs[0])));
+        nc_eval = nc_eval.add(gp.mul(nc_poly_b6(rc.y.coeffs[0])));
         gp = gp.mul(gamma);
     }
 
@@ -1801,8 +1796,9 @@ fn run_pose_sumcheck_fs(
                     let r0_i64 = rv0 as i64;
                     for x in 2..=MAX_DEGREE {
                         let v = r0_i64 + (x as i64) * diff;
-                        let v2 = v * v;
-                        let nc_fp = Fp::from_signed((v * (v2 - 1) * (v2 - 4)) as i128);
+                        let v128 = v as i128;
+                        let v2_128 = v128 * v128;
+                        let nc_fp = Fp::from_signed(v128 * (v2_128 - 1) * (v2_128 - 4) * (v2_128 - 9));
                         inner[x].c0 = inner[x].c0.add(rg.c0.mul(nc_fp));
                         inner[x].c1 = inner[x].c1.add(rg.c1.mul(nc_fp));
                     }
@@ -1913,7 +1909,7 @@ fn run_pose_sumcheck_fs(
                 let mut rv = rz[i0];
                 let d_rv = rz[i1].sub(rv);
                 for x in 0..=MAX_DEGREE {
-                    inner[x] = inner[x].add(rg.mul(nc_poly_b4(rv)));
+                    inner[x] = inner[x].add(rg.mul(nc_poly_b6(rv)));
                     rv = rv.add(d_rv);
                 }
             }
@@ -1987,7 +1983,7 @@ pub fn prove_ivc_step_fs(
     prev_acc: Option<&IvcAccumulator>,
     params: &FoldParams,
 ) -> Result<(IvcStepProof, IvcAccumulator), &'static str> {
-    assert_eq!(params.b, 4);
+    assert_eq!(params.b, 6);
     assert_eq!(ccs.matrices.len(), 4);
 
     let m_pow2 = ccs.m.max(n_f).next_power_of_two();
@@ -2133,7 +2129,7 @@ pub fn verify_ivc_step_fs(
     b: u64,
     k: usize,
 ) -> Result<PublicAccumulator, &'static str> {
-    if b != 4 {
+    if b != 6 {
         return Err("unsupported norm bound b");
     }
     let ell = m_pow2.trailing_zeros() as usize;
@@ -2204,7 +2200,7 @@ pub fn verify_ivc_step_fs(
     let mut nc_eval = Fp2::ZERO;
     let mut gp = gamma;
     for rc in &proof.eval_claims[1..] {
-        nc_eval = nc_eval.add(gp.mul(nc_poly_b4(rc.y.coeffs[0])));
+        nc_eval = nc_eval.add(gp.mul(nc_poly_b6(rc.y.coeffs[0])));
         gp = gp.mul(gamma);
     }
 
@@ -2390,8 +2386,9 @@ fn run_pose_batch_sumcheck_fs(
                     let r0_i64 = rv0 as i64;
                     for x in 2..=MAX_DEGREE {
                         let v = r0_i64 + (x as i64) * diff;
-                        let v2 = v * v;
-                        let nc_fp = Fp::from_signed((v * (v2 - 1) * (v2 - 4)) as i128);
+                        let v128 = v as i128;
+                        let v2_128 = v128 * v128;
+                        let nc_fp = Fp::from_signed(v128 * (v2_128 - 1) * (v2_128 - 4) * (v2_128 - 9));
                         inner[x].c0 = inner[x].c0.add(rg_k.c0.mul(nc_fp));
                         inner[x].c1 = inner[x].c1.add(rg_k.c1.mul(nc_fp));
                     }
@@ -2510,7 +2507,7 @@ fn run_pose_batch_sumcheck_fs(
                 let mut rv = rz[i0];
                 let d_rv = rz[i1].sub(rv);
                 for x in 0..=MAX_DEGREE {
-                    inner[x] = inner[x].add(rg_k.mul(nc_poly_b4(rv)));
+                    inner[x] = inner[x].add(rg_k.mul(nc_poly_b6(rv)));
                     rv = rv.add(d_rv);
                 }
             }
@@ -2585,7 +2582,7 @@ pub fn prove_ivc_batch_fs(
     prev_acc: Option<&IvcAccumulator>,
     params: &FoldParams,
 ) -> Result<(IvcStepProof, IvcAccumulator), &'static str> {
-    assert_eq!(params.b, 4);
+    assert_eq!(params.b, 6);
     assert_eq!(ccs.matrices.len(), 4);
     if fresh_batch.is_empty() || fresh_batch.len() > IVC_FS_MAX_BATCH {
         return Err("invalid batch size");
@@ -2752,7 +2749,7 @@ pub fn verify_ivc_batch_fs(
     b: u64,
     k: usize,
 ) -> Result<PublicAccumulator, &'static str> {
-    if b != 4 {
+    if b != 6 {
         return Err("unsupported norm bound b");
     }
     let p_cnt = expected_fresh_comms.len();
@@ -2834,7 +2831,7 @@ pub fn verify_ivc_batch_fs(
     let mut nc_eval = Fp2::ZERO;
     let mut gp = gamma.pow(IVC_FS_MAX_BATCH as u64);
     for rc in &proof.eval_claims[p_cnt..] {
-        nc_eval = nc_eval.add(gp.mul(nc_poly_b4(rc.y.coeffs[0])));
+        nc_eval = nc_eval.add(gp.mul(nc_poly_b6(rc.y.coeffs[0])));
         gp = gp.mul(gamma);
     }
 
@@ -3031,7 +3028,7 @@ pub fn prove_ivc_batch_r8(
     prev_acc: Option<&IvcAccumulator>,
     params: &FoldParams,
 ) -> Result<(IvcStepProof, IvcAccumulator), &'static str> {
-    assert_eq!(params.b, 4);
+    assert_eq!(params.b, 6);
     assert_eq!(ccs.matrices.len(), 4);
     if fresh_batch.is_empty() || fresh_batch.len() > IVC_FS_MAX_BATCH {
         return Err("invalid batch size");
@@ -3198,7 +3195,7 @@ pub fn verify_ivc_batch_r8(
     b: u64,
     k: usize,
 ) -> Result<PublicAccumulator, &'static str> {
-    if b != 4 {
+    if b != 6 {
         return Err("unsupported norm bound b");
     }
     let p_cnt = expected_fresh_comms.len();
@@ -3280,7 +3277,7 @@ pub fn verify_ivc_batch_r8(
     let mut nc_eval = Fp2::ZERO;
     let mut gp = gamma.pow(IVC_FS_MAX_BATCH as u64);
     for rc in &proof.eval_claims[p_cnt..] {
-        nc_eval = nc_eval.add(gp.mul(nc_poly_b4(rc.y.coeffs[0])));
+        nc_eval = nc_eval.add(gp.mul(nc_poly_b6(rc.y.coeffs[0])));
         gp = gp.mul(gamma);
     }
 
@@ -3530,8 +3527,9 @@ fn run_pose_batch_sumcheck_fs_cfg(
                     let r0_i64 = rv0 as i64;
                     for x in 2..=MAX_DEGREE {
                         let v = r0_i64 + (x as i64) * diff;
-                        let v2 = v * v;
-                        let nc_fp = Fp::from_signed((v * (v2 - 1) * (v2 - 4)) as i128);
+                        let v128 = v as i128;
+                        let v2_128 = v128 * v128;
+                        let nc_fp = Fp::from_signed(v128 * (v2_128 - 1) * (v2_128 - 4) * (v2_128 - 9));
                         inner[x].c0 = inner[x].c0.add(rg_k.c0.mul(nc_fp));
                         inner[x].c1 = inner[x].c1.add(rg_k.c1.mul(nc_fp));
                     }
@@ -3653,7 +3651,7 @@ fn run_pose_batch_sumcheck_fs_cfg(
                 let mut rv = rz[i0];
                 let d_rv = rz[i1].sub(rv);
                 for x in 0..=MAX_DEGREE {
-                    inner[x] = inner[x].add(rg_k.mul(nc_poly_b4(rv)));
+                    inner[x] = inner[x].add(rg_k.mul(nc_poly_b6(rv)));
                     rv = rv.add(d_rv);
                 }
             }
@@ -3741,7 +3739,7 @@ pub fn prove_ivc_batch_r8_cfg(
     params: &FoldParams,
     max_batch: usize,
 ) -> Result<(IvcStepProof, IvcAccumulator), &'static str> {
-    assert_eq!(params.b, 4);
+    assert_eq!(params.b, 6);
     assert_eq!(ccs.matrices.len(), 4);
     if fresh_batch.is_empty() || fresh_batch.len() > max_batch {
         return Err("invalid batch size");
@@ -4674,7 +4672,7 @@ mod tests {
         let n_f = n_r * D;
         let m_pow2 = circuit.ccs.m.max(n_f).next_power_of_two();
         let ajtai = AjtaiParams::setup(4, n_r, [42u8; 32]);
-        let params = FoldParams { b: 4, k: 32, ajtai };
+        let params = FoldParams { b: 6, k: 25, ajtai };
 
         let mut tree = IndexedMerkleTree::new();
         let mut prover_acc: Option<IvcAccumulator> = None;
